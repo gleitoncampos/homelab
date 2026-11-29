@@ -1,0 +1,157 @@
+# Regras de alerta de métrica do Prometheus da stack `monitoring`.
+#
+# Testadas por alertas_test.yml (`make gates-alertas`). O rótulo `severity` decide o
+# tópico de notificação: `critico` (acorda) ou `aviso` (lê quando puder).
+#
+# ⚠️ Regra só existe se a métrica existe: os nomes abaixo foram conferidos contra o
+# Prometheus em produção. Sem sinal hoje, a regra não entra (nenhum exporter é
+# alterado para servir alerta).
+groups:
+  # Avaliado a cada 15 s: o que não pode esperar um minuto para disparar.
+  - name: alertas-criticos
+    interval: 15s
+    rules:
+      # `role!="gpu"`: o hulk é sob demanda, desligado é o estado normal. O `!=` casa
+      # também a série SEM rótulo `role` (nós do Swarm). `statuspage_*` são páginas
+      # de status de terceiros: `up==0` ali é problema deles, e o painel já mostra.
+      - alert: AlvoFora
+        expr: up{job!~"statuspage_.*", role!="gpu"} == 0
+        for: 5m
+        labels:
+          severity: critico
+        annotations:
+          summary: "{{ $labels.instance }} fora do ar"
+          description: "O alvo {{ $labels.instance }} (job {{ $labels.job }}) não responde ao scrape há mais de 5 minutos."
+
+      # Sem espera: faltou energia, cada segundo de bateria conta.
+      - alert: NobreakNaBateria
+        expr: network_ups_tools_ups_status{flag="OB"} == 1
+        for: 0m
+        labels:
+          severity: critico
+        annotations:
+          summary: "{{ $labels.instance }} na bateria"
+          description: "O nobreak {{ $labels.instance }} está na bateria: faltou energia na rede. Confira o nível da bateria."
+
+      # Carga baixa OU o próprio sinal LB (low battery) do nobreak.
+      - alert: NobreakBateriaBaixa
+        expr: |
+          (network_ups_tools_battery_charge < 30)
+            or on (instance, job)
+          (max by (instance, job) (network_ups_tools_ups_status{flag="LB"}) == 1)
+        for: 1m
+        labels:
+          severity: critico
+        annotations:
+          summary: "Bateria do {{ $labels.instance }} baixa"
+          description: "O nobreak {{ $labels.instance }} está com a bateria baixa (carga abaixo de 30% ou sinal LB)."
+
+      - alert: WanGatewayDown
+        expr: opnsense_gateway_up == 0
+        for: 1m
+        labels:
+          severity: critico
+        annotations:
+          summary: "Gateway {{ $labels.gateway }} fora em {{ $labels.instance }}"
+          description: "O gateway {{ $labels.gateway }} do firewall {{ $labels.instance }} está marcado como fora pelo dpinger há mais de 1 minuto."
+
+      # Quando um nó do Swarm sai, o dns_sd tira o alvo e a série `up` DEIXA DE
+      # EXISTIR: `up == 0` (AlvoFora) nunca dispara. O que denuncia é a contagem.
+      # `or vector(0)` cobre o caso de nenhum alvo de pé (count vazio).
+      # ⚠️ 2 = nós do Swarm hoje; mudou o tamanho do cluster, muda aqui.
+      - alert: NoDoSwarmSumiu
+        expr: (count(up{job="cadvisor"} == 1) or vector(0)) < 2
+        for: 2m
+        labels:
+          severity: critico
+        annotations:
+          summary: "Nó do Swarm sumiu"
+          description: "O cAdvisor responde em menos de 2 nós do Swarm: um nó saiu do cluster ou ficou inalcançável."
+
+      # Faixa acima de 90%; a de 80% a 90% é DiscoEnchendo (faixas disjuntas: um
+      # disco não notifica nos dois tópicos). `max by (device)` junta os bind mounts
+      # do container, que repetem o mesmo dispositivo.
+      - alert: DiscoQuaseCheio
+        expr: |
+          max by (instance, job, device) (
+            1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nullfs|fuse.*|nsfs|proc|sysfs|efivarfs|vfat", mountpoint!~"/etc/.*|/var/lib/docker/.*|/run.*"}
+              / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nullfs|fuse.*|nsfs|proc|sysfs|efivarfs|vfat", mountpoint!~"/etc/.*|/var/lib/docker/.*|/run.*"}
+          ) > 0.9
+        for: 5m
+        labels:
+          severity: critico
+        annotations:
+          summary: "Disco quase cheio em {{ $labels.instance }}"
+          description: "O dispositivo {{ $labels.device }} de {{ $labels.instance }} está com {{ $value | humanizePercentage }} de uso."
+
+  - name: alertas-avisos
+    interval: 1m
+    rules:
+      # Alerta que dispara sempre: prova que Prometheus, Alertmanager e o caminho
+      # até o celular estão vivos. O roteamento o trata à parte (por alertname).
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Watchdog: a cadeia de alertas está viva"
+          description: "Alerta que dispara sempre. Se ele para de chegar, o Prometheus, o Alertmanager ou o caminho até o celular quebrou."
+
+      - alert: WanPerdaAlta
+        expr: opnsense_gateway_loss_ratio > 0.1
+        for: 5m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Perda alta no gateway {{ $labels.gateway }} de {{ $labels.instance }}"
+          description: "O gateway {{ $labels.gateway }} do firewall {{ $labels.instance }} perde mais de 10% dos pacotes há mais de 5 minutos."
+
+      # O cron do coletor roda a cada 60 s. Arquivo com mais de 5 min E node_exporter
+      # respondendo = o coletor parou e as regras WAN acima ficaram cegas, sem erro.
+      # Com o exporter fora, quem avisa é AlvoFora.
+      - alert: WanTextfileParado
+        expr: |
+          (time() - node_textfile_mtime_seconds{job="opnsense", file=~".*/gateway\\.prom"} > 300)
+            and on (instance) (up{job="opnsense"} == 1)
+        for: 2m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Métricas de gateway paradas em {{ $labels.instance }}"
+          description: "O arquivo {{ $labels.file }} de {{ $labels.instance }} não é atualizado há mais de 5 minutos, mas o node_exporter responde: o coletor de gateway parou e os alertas WAN estão cegos."
+
+      - alert: DiscoEnchendo
+        expr: |
+          (
+            max by (instance, job, device) (
+              1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nullfs|fuse.*|nsfs|proc|sysfs|efivarfs|vfat", mountpoint!~"/etc/.*|/var/lib/docker/.*|/run.*"}
+                / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nullfs|fuse.*|nsfs|proc|sysfs|efivarfs|vfat", mountpoint!~"/etc/.*|/var/lib/docker/.*|/run.*"}
+            ) > 0.8
+          ) <= 0.9
+        for: 30m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Disco enchendo em {{ $labels.instance }}"
+          description: "O dispositivo {{ $labels.device }} de {{ $labels.instance }} está com {{ $value | humanizePercentage }} de uso."
+
+      - alert: MemoriaAlta
+        expr: 1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes > 0.9
+        for: 10m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Memória alta em {{ $labels.instance }}"
+          description: "{{ $labels.instance }} está com {{ $value | humanizePercentage }} da memória em uso há mais de 10 minutos."
+
+      # Alvos do blackbox (job blackbox_http_*) são serviços de terceiros: o aviso é
+      # para saber que a cadeia de certificado do outro lado está velha (a renovação
+      # costuma ocorrer com 30 dias; 7 dias é atraso real).
+      - alert: CertificadoExpirando
+        expr: probe_ssl_earliest_cert_expiry - time() < 7 * 86400
+        for: 1h
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Certificado de {{ $labels.instance }} perto de expirar"
+          description: "O certificado TLS de {{ $labels.instance }} (job {{ $labels.job }}) expira em menos de 7 dias."

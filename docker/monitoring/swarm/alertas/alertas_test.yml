@@ -1,0 +1,455 @@
+# Testes das regras de alertas.yml: `promtool test rules`, com séries sintéticas.
+#
+# Roda por `make gates-alertas` (em container, na imagem do Prometheus que o
+# compose fixa). Cada caso prova UM comportamento; os que provam ausência de
+# alerta (`exp_alerts: []`) são o controle negativo das exclusões: sem eles, apagar
+# o `role!="gpu"` da regra AlvoFora deixaria tudo verde.
+#
+# Passo de 15 s: é o intervalo do grupo crítico, e o que dá resolução para provar
+# `for: 0m` (alerta no primeiro ciclo) contra `for: 5m`.
+rule_files:
+  - alertas.yml
+
+evaluation_interval: 15s
+
+tests:
+  # ---------------------------------------------------------------- Watchdog
+  - name: Watchdog dispara sempre
+    interval: 15s
+    input_series: []
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Watchdog
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+            exp_annotations:
+              summary: "Watchdog: a cadeia de alertas está viva"
+              description: "Alerta que dispara sempre. Se ele para de chegar, o Prometheus, o Alertmanager ou o caminho até o celular quebrou."
+
+  # ---------------------------------------------------------------- AlvoFora
+  - name: AlvoFora dispara com hipervisor fora por 5 min
+    interval: 15s
+    input_series:
+      - series: 'up{job="node_exporter",instance="HV1",role="hipervisor"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AlvoFora
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: AlvoFora
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: node_exporter
+              instance: HV1
+              role: hipervisor
+            exp_annotations:
+              summary: "HV1 fora do ar"
+              description: "O alvo HV1 (job node_exporter) não responde ao scrape há mais de 5 minutos."
+
+  - name: AlvoFora dispara para alvo sem rótulo role (nó do Swarm)
+    interval: 15s
+    input_series:
+      - series: 'up{job="node_exporter",instance="192.0.2.10:9100"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: AlvoFora
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: node_exporter
+              instance: "192.0.2.10:9100"
+            exp_annotations:
+              summary: "192.0.2.10:9100 fora do ar"
+              description: "O alvo 192.0.2.10:9100 (job node_exporter) não responde ao scrape há mais de 5 minutos."
+
+  - name: AlvoFora NÃO dispara com o hulk (role gpu, sob demanda) caído
+    interval: 15s
+    input_series:
+      - series: 'up{job="node_exporter",instance="HULK",role="gpu"}'
+        values: "0x120"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AlvoFora
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AlvoFora
+        exp_alerts: []
+
+  - name: AlvoFora NÃO dispara para status page oficial (terceiro) fora
+    interval: 15s
+    input_series:
+      - series: 'up{job="statuspage_status",instance="provedor-a",nome="provedor-a"}'
+        values: "0x120"
+      - series: 'up{job="statuspage_cstate",instance="provedor-b",nome="provedor-b"}'
+        values: "0x120"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AlvoFora
+        exp_alerts: []
+
+  - name: AlvoFora NÃO dispara com o alvo de pé
+    interval: 15s
+    input_series:
+      - series: 'up{job="node_exporter",instance="HV1",role="hipervisor"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: AlvoFora
+        exp_alerts: []
+
+  # ---------------------------------------------------------------- Nobreak
+  - name: NobreakNaBateria dispara no primeiro ciclo ao entrar OB (for 0m)
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="OB"}'
+        values: "0 0 1 1 1 1 1 1"
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="OL"}'
+        values: "1 1 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: NobreakNaBateria
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: NobreakNaBateria
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: nut
+              instance: NOBREAK
+              flag: OB
+            exp_annotations:
+              summary: "NOBREAK na bateria"
+              description: "O nobreak NOBREAK está na bateria: faltou energia na rede. Confira o nível da bateria."
+
+  - name: NobreakNaBateria NÃO dispara na tomada (OL)
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="OB"}'
+        values: "0x20"
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="OL"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NobreakNaBateria
+        exp_alerts: []
+
+  - name: NobreakBateriaBaixa dispara com carga abaixo de 30% por 1 min
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_battery_charge{job="nut",instance="NOBREAK"}'
+        values: "100 100 20x20"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: NobreakBateriaBaixa
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: NobreakBateriaBaixa
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: nut
+              instance: NOBREAK
+            exp_annotations:
+              summary: "Bateria do NOBREAK baixa"
+              description: "O nobreak NOBREAK está com a bateria baixa (carga abaixo de 30% ou sinal LB)."
+
+  - name: NobreakBateriaBaixa dispara pelo sinal LB mesmo com carga alta informada
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_battery_charge{job="nut",instance="NOBREAK"}'
+        values: "100x20"
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="LB"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NobreakBateriaBaixa
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: nut
+              instance: NOBREAK
+            exp_annotations:
+              summary: "Bateria do NOBREAK baixa"
+              description: "O nobreak NOBREAK está com a bateria baixa (carga abaixo de 30% ou sinal LB)."
+
+  - name: NobreakBateriaBaixa NÃO dispara com bateria cheia
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_battery_charge{job="nut",instance="NOBREAK"}'
+        values: "100x20"
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="LB"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NobreakBateriaBaixa
+        exp_alerts: []
+
+  # ---------------------------------------------------------------- WAN
+  - name: WanGatewayDown dispara com gateway fora por 1 min
+    interval: 15s
+    input_series:
+      - series: 'opnsense_gateway_up{job="opnsense",instance="FW",gateway="WAN_GW"}'
+        values: "1 1 0x30"
+      - series: 'opnsense_gateway_up{job="opnsense",instance="FW",gateway="WAN_GW_B"}'
+        values: "1x32"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: WanGatewayDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: WanGatewayDown
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: opnsense
+              instance: FW
+              gateway: WAN_GW
+            exp_annotations:
+              summary: "Gateway WAN_GW fora em FW"
+              description: "O gateway WAN_GW do firewall FW está marcado como fora pelo dpinger há mais de 1 minuto."
+
+  - name: WanPerdaAlta dispara com perda acima de 10% por 5 min, e não antes
+    interval: 15s
+    input_series:
+      - series: 'opnsense_gateway_loss_ratio{job="opnsense",instance="FW",gateway="WAN_GW"}'
+        values: "0 0 0.3x60"
+      - series: 'opnsense_gateway_loss_ratio{job="opnsense",instance="FW",gateway="WAN_GW_B"}'
+        values: "0.02x62"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: WanPerdaAlta
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: WanPerdaAlta
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: opnsense
+              instance: FW
+              gateway: WAN_GW
+            exp_annotations:
+              summary: "Perda alta no gateway WAN_GW de FW"
+              description: "O gateway WAN_GW do firewall FW perde mais de 10% dos pacotes há mais de 5 minutos."
+
+  - name: WanTextfileParado dispara quando o arquivo envelhece e o node_exporter segue de pé
+    interval: 15s
+    input_series:
+      # mtime fixo em 0: ao tempo de avaliação de 10 min o arquivo tem 600 s.
+      - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW",file="/var/tmp/node_exporter/gateway.prom"}'
+        values: "0x60"
+      - series: 'up{job="opnsense",instance="FW"}'
+        values: "1x60"
+      # Outra instância: arquivo fresco (mtime a 10 s do tempo de avaliação).
+      - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW_FRESCO",file="/var/tmp/node_exporter/gateway.prom"}'
+        values: "590x60"
+      - series: 'up{job="opnsense",instance="FW_FRESCO"}'
+        values: "1x60"
+      # Exporter caído: quem avisa é o AlvoFora; este alerta não duplica.
+      - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW_FORA",file="/var/tmp/node_exporter/gateway.prom"}'
+        values: "0x60"
+      - series: 'up{job="opnsense",instance="FW_FORA"}'
+        values: "0x60"
+      # Arquivo de OUTRO coletor (apt, diário) velho não é problema desta regra.
+      - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW_APT",file="/var/tmp/node_exporter/apt.prom"}'
+        values: "0x60"
+      - series: 'up{job="opnsense",instance="FW_APT"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WanTextfileParado
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: opnsense
+              instance: FW
+              file: /var/tmp/node_exporter/gateway.prom
+            exp_annotations:
+              summary: "Métricas de gateway paradas em FW"
+              description: "O arquivo /var/tmp/node_exporter/gateway.prom de FW não é atualizado há mais de 5 minutos, mas o node_exporter responde: o coletor de gateway parou e os alertas WAN estão cegos."
+
+  # ---------------------------------------------------------------- Disco
+  - name: DiscoQuaseCheio dispara acima de 90%, uma vez por dispositivo
+    interval: 15s
+    input_series:
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="HV1",device="/dev/sda1",fstype="ext4",mountpoint="/"}'
+        values: "100x200"
+      - series: 'node_filesystem_avail_bytes{job="node_exporter",instance="HV1",device="/dev/sda1",fstype="ext4",mountpoint="/"}'
+        values: "5x200"
+      # Bind mounts do container: mesmo dispositivo, não podem duplicar o alerta.
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="HV1",device="/dev/sda1",fstype="ext4",mountpoint="/etc/hosts"}'
+        values: "100x200"
+      - series: 'node_filesystem_avail_bytes{job="node_exporter",instance="HV1",device="/dev/sda1",fstype="ext4",mountpoint="/etc/hosts"}'
+        values: "5x200"
+      # tmpfs cheio não é disco.
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="HV1",device="tmpfs",fstype="tmpfs",mountpoint="/run"}'
+        values: "100x200"
+      - series: 'node_filesystem_avail_bytes{job="node_exporter",instance="HV1",device="tmpfs",fstype="tmpfs",mountpoint="/run"}'
+        values: "0x200"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: DiscoQuaseCheio
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DiscoQuaseCheio
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: node_exporter
+              instance: HV1
+              device: /dev/sda1
+            exp_annotations:
+              summary: "Disco quase cheio em HV1"
+              description: "O dispositivo /dev/sda1 de HV1 está com 95% de uso."
+      # Acima de 90% o aviso sai da faixa: só o crítico notifica (40 min > for: 30m).
+      - eval_time: 40m
+        alertname: DiscoEnchendo
+        exp_alerts: []
+
+  - name: DiscoEnchendo dispara entre 80% e 90% (faixa do aviso) e não duplica o crítico
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="HV1",device="/dev/sda1",fstype="ext4",mountpoint="/"}'
+        values: "100x100"
+      - series: 'node_filesystem_avail_bytes{job="node_exporter",instance="HV1",device="/dev/sda1",fstype="ext4",mountpoint="/"}'
+        values: "15x100"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DiscoEnchendo
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: DiscoEnchendo
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: node_exporter
+              instance: HV1
+              device: /dev/sda1
+            exp_annotations:
+              summary: "Disco enchendo em HV1"
+              description: "O dispositivo /dev/sda1 de HV1 está com 85% de uso."
+      - eval_time: 40m
+        alertname: DiscoQuaseCheio
+        exp_alerts: []
+
+  - name: Disco abaixo de 80% não alerta
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="HV1",device="/dev/sda1",fstype="ext4",mountpoint="/"}'
+        values: "100x100"
+      - series: 'node_filesystem_avail_bytes{job="node_exporter",instance="HV1",device="/dev/sda1",fstype="ext4",mountpoint="/"}'
+        values: "50x100"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: DiscoEnchendo
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: DiscoQuaseCheio
+        exp_alerts: []
+
+  # ---------------------------------------------------------------- Memória
+  - name: MemoriaAlta dispara com mais de 90% em uso por 10 min
+    interval: 1m
+    input_series:
+      - series: 'node_memory_MemTotal_bytes{job="node_exporter",instance="HV1",role="hipervisor"}'
+        values: "100x40"
+      - series: 'node_memory_MemAvailable_bytes{job="node_exporter",instance="HV1",role="hipervisor"}'
+        values: "5x40"
+      - series: 'node_memory_MemTotal_bytes{job="node_exporter",instance="HV2",role="hipervisor"}'
+        values: "100x40"
+      - series: 'node_memory_MemAvailable_bytes{job="node_exporter",instance="HV2",role="hipervisor"}'
+        values: "50x40"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: MemoriaAlta
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: MemoriaAlta
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: node_exporter
+              instance: HV1
+              role: hipervisor
+            exp_annotations:
+              summary: "Memória alta em HV1"
+              description: "HV1 está com 95% da memória em uso há mais de 10 minutos."
+
+  # ---------------------------------------------------------------- Swarm
+  - name: NoDoSwarmSumiu dispara quando o cadvisor responde em menos de 2 nós
+    interval: 15s
+    input_series:
+      - series: 'up{job="cadvisor",instance="192.0.2.10:8080"}'
+        values: "1x60"
+      # O segundo nó sumiu: o dns_sd tira o alvo, a série `up` deixa de existir.
+      - series: 'up{job="cadvisor",instance="192.0.2.11:8080"}'
+        values: "1x8 stale _x51"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: NoDoSwarmSumiu
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: NoDoSwarmSumiu
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+            exp_annotations:
+              summary: "Nó do Swarm sumiu"
+              description: "O cAdvisor responde em menos de 2 nós do Swarm: um nó saiu do cluster ou ficou inalcançável."
+
+  - name: NoDoSwarmSumiu dispara também sem nenhum alvo de pé (count vazio)
+    interval: 15s
+    input_series:
+      - series: 'up{job="cadvisor",instance="192.0.2.10:8080"}'
+        values: "0x60"
+      - series: 'up{job="cadvisor",instance="192.0.2.11:8080"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NoDoSwarmSumiu
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+            exp_annotations:
+              summary: "Nó do Swarm sumiu"
+              description: "O cAdvisor responde em menos de 2 nós do Swarm: um nó saiu do cluster ou ficou inalcançável."
+
+  - name: NoDoSwarmSumiu NÃO dispara com os 2 nós de pé
+    interval: 15s
+    input_series:
+      - series: 'up{job="cadvisor",instance="192.0.2.10:8080"}'
+        values: "1x60"
+      - series: 'up{job="cadvisor",instance="192.0.2.11:8080"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NoDoSwarmSumiu
+        exp_alerts: []
+
+  # ---------------------------------------------------------------- Certificado
+  - name: CertificadoExpirando dispara com menos de 7 dias, e só então
+    interval: 1m
+    input_series:
+      # Tempo de avaliação 2 h = 7200 s; expira em 5 dias e em 30 dias a partir dele.
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox_http_2xx",instance="servico-a",nome="servico-a"}'
+        values: "439200x200"
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox_http_2xx",instance="servico-b",nome="servico-b"}'
+        values: "2599200x200"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CertificadoExpirando
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: CertificadoExpirando
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: blackbox_http_2xx
+              instance: servico-a
+              nome: servico-a
+            exp_annotations:
+              summary: "Certificado de servico-a perto de expirar"
+              description: "O certificado TLS de servico-a (job blackbox_http_2xx) expira em menos de 7 dias."
