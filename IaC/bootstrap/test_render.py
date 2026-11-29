@@ -96,6 +96,35 @@ v = yaml.safe_load(bs.render_vault("dev", resp, seg, pub))
 assert p["postgres_paperless_password"] != v["postgres_paperless_password"], "prod e dev com a MESMA senha de banco"
 print("  OK isolamento prod/dev: senhas de banco distintas")
 
+# ntfy: três usuários (alertmanager e nut só escrevem, celular só lê), uma
+# senha cada, e o hash bcrypt de cada uma emitido junto — o ntfy lê o hash do
+# `auth-users`, nunca a senha. Senha de prod e de dev diferem (isolamento).
+NTFY_USUARIOS = ("alertmanager", "celular", "nut")
+NTFY_SENHAS = [f"ntfy_{u}_password" for u in NTFY_USUARIOS]
+NTFY_HASHES = [f"{c}_hash" for c in NTFY_SENHAS]
+
+
+def test_vault_gera_senhas_do_ntfy():
+    import bcrypt
+    vaults = {e: yaml.safe_load(bs.render_vault(e, resp, seg, pub)) for e in ("prod", "dev")}
+    for env, d in vaults.items():
+        sem = [k for k in NTFY_SENHAS + NTFY_HASHES if not d.get(k)]
+        assert not sem, f"vault {env} sem: {sem}"
+        for senha, h in zip(NTFY_SENHAS, NTFY_HASHES):
+            assert d[h].startswith("$2"), f"{env}/{h} não é bcrypt"
+            assert bcrypt.checkpw(d[senha].encode(), d[h].encode()), f"{env}/{h} não confere com {senha}"
+            assert len(d[senha]) >= 16, f"{env}/{senha} curta"
+        assert len({d[k] for k in NTFY_SENHAS}) == 3, f"{env}: senhas do ntfy repetidas entre si"
+    for k in NTFY_SENHAS:
+        assert vaults["prod"][k] != vaults["dev"][k], f"{k}: prod e dev com a MESMA senha"
+    humanas_ntfy = [k for k, _t, h, _d in bs.GENERATED if k in NTFY_SENHAS and h]
+    assert humanas_ntfy == ["ntfy_celular_password"], humanas_ntfy
+    assert all(bs.LIMITES_SENHA[k][0] == 16 for k in NTFY_SENHAS), "mínimo 16 ausente"
+    print("  OK vault: senhas e hashes bcrypt do ntfy (prod != dev, três distintas)")
+
+
+test_vault_gera_senhas_do_ntfy()
+
 # 2) hosts.ini -> precisa parsear como INI e ter a var do gateway
 ini = bs.render_hosts("prod", resp)
 cp = configparser.ConfigParser(allow_no_value=True, delimiters=("=",))
@@ -328,6 +357,42 @@ if _sh.which("ansible-vault"):
     print("  OK vault existente: vazio completado, preenchido preservado, 0600")
 else:
     print("  – ansible-vault ausente, completar_vault pulado")
+
+def test_vault_existente_preserva_hash_do_ntfy():
+    """Hash já preenchido no vault nunca é trocado pelo completar; hash
+    ausente ou vazio entra (mesma regra de toda chave, ver 5c)."""
+    if not _sh.which("ansible-vault"):
+        print("  – ansible-vault ausente, preservação do hash do ntfy pulada")
+        return
+    antes = (bs.VAULT_PASS, bs.ANSIBLE, bs.REPO)
+    h_sentinela = "$2b$12$hash-existente-do-teste"
+    try:
+        with _tf.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            senha = d / "pass"; senha.write_text("teste\n")
+            alvo = d / "vault.yml"
+            existente = {"ntfy_alertmanager_password_hash": h_sentinela,
+                         "ntfy_celular_password_hash": ""}
+            _sp.run(["ansible-vault", "encrypt", "--vault-password-file", str(senha),
+                     "--encrypt-vault-id", "default", "--output", str(alvo)],
+                    input=f"ntfy_alertmanager_password_hash: '{h_sentinela}'\n"
+                          "ntfy_celular_password_hash: ''\n",
+                    text=True, check=True, cwd=d)
+            bs.VAULT_PASS, bs.ANSIBLE, bs.REPO = senha, d, d
+            bs.completar_vault(alvo, existente, bs.render_vault("prod", resp, seg, pub), False)
+            v = yaml.safe_load(_sp.run(
+                ["ansible-vault", "view", "--vault-password-file", str(senha), str(alvo)],
+                capture_output=True, text=True, check=True, cwd=d).stdout)
+        assert v["ntfy_alertmanager_password_hash"] == h_sentinela, "completar trocou hash preenchido"
+        assert v["ntfy_celular_password_hash"].startswith("$2"), "hash vazio não foi completado"
+        assert v["ntfy_nut_password_hash"].startswith("$2"), "hash ausente não foi completado"
+    finally:
+        bs.VAULT_PASS, bs.ANSIBLE, bs.REPO = antes
+    print("  OK vault existente: hash do ntfy preenchido preservado, vazio/ausente completado")
+
+
+test_vault_existente_preserva_hash_do_ntfy()
+
 
 # 6) o validador REAL do hosts.ini: ansible-inventory, nao configparser
 import subprocess, tempfile, os, json, shutil

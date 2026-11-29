@@ -135,6 +135,12 @@ GENERATED = [
     # token: os dois hipervisores não são cluster, e token tem valor diferente por
     # host — o exporter usa uma credencial só para os dois (13/10/2026).
     ("pve_exporter_password", "senha", False, ""),
+    # ntfy: três usuários, uma senha cada. `alertmanager` e `nut` (upssched) só
+    # ESCREVEM nos tópicos; `celular` só LÊ. Humana só a do celular: é digitada
+    # no app do ntfy. Os hashes bcrypt que o servidor lê saem em render_vault.
+    ("ntfy_alertmanager_password", "senha", False, ""),
+    ("ntfy_celular_password", "senha", True, "ntfy, o celular"),
+    ("ntfy_nut_password", "senha", False, ""),
 ]
 
 # Impossíveis de gerar: vêm do console de um terceiro. O valor está em imprimir
@@ -194,6 +200,9 @@ LIMITES_SENHA = {
     # 14/10 — a senha do admin do OPNsense tinha saído igual ao usuário).
     "omv_admin_password": (12, None),
     "proxmox_backup_share_password": (12, None),
+    "ntfy_alertmanager_password": (16, None),
+    "ntfy_celular_password": (16, None),
+    "ntfy_nut_password": (16, None),
     "wifi_main_password": (8, 63),
     "wifi_iot_password": (8, 63),
     "wifi_media_password": (8, 63),
@@ -768,6 +777,9 @@ def render_vault(env: str, resp: dict, seg: dict, ssh_pub: str) -> str:
             "postgres_linkwarden_password",
             "portainer_admin_password",
             "grafana_admin_password",
+            "ntfy_alertmanager_password",
+            "ntfy_celular_password",
+            "ntfy_nut_password",
         }:
             return gen("senha") if "password" in chave else v
         return v
@@ -789,15 +801,23 @@ def render_vault(env: str, resp: dict, seg: dict, ssh_pub: str) -> str:
         "pve_exporter_user: 'prometheus@pve'",
         "",
     ]
+    ntfy_senhas = {}
     for chave, _t, _h, _d in GENERATED:
-        linhas.append(f"{chave}: {por_ambiente(chave)!r}")
+        valor = por_ambiente(chave)
+        if chave.startswith("ntfy_"):
+            ntfy_senhas[chave] = valor  # o hash sai da MESMA senha escrita aqui
+        linhas.append(f"{chave}: {valor!r}")
     linhas += [
         "",
         "# O hulk monta o NAS com o MESMO usuário SMB do backup do Proxmox",
         "# (`omv_backup_user` = `gpu_nas_user`): uma conta no OMV, uma senha. Duas",
         "# chaves, um valor, para o 08-gpu-host.yml não divergir do 00-omv-setup.yml.",
         f"kamartaj_smb_password: {por_ambiente('proxmox_backup_share_password')!r}",
+        "",
+        "# ntfy: o servidor lê o hash bcrypt (auth-users), nunca a senha.",
     ]
+    for chave, valor in ntfy_senhas.items():
+        linhas.append(f"{chave}_hash: {bcrypt_hash(valor)!r}")
     linhas.append("")
     for chave, _l, _u, _n in EXTERNAL:
         linhas.append(f"{chave}: {seg.get(chave, '')!r}")

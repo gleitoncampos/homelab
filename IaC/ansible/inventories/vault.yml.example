@@ -178,6 +178,18 @@ unbound_host_overrides_extra: []
 proxmox_alert_email: "TROCAR-voce@exemplo.com"
 # E-mail de alerta do Proxmox. Sai do repo por ser dado pessoal (LGPD).
 
+# --- ntfy (notificação de alertas) ------------------------------------------
+# Três usuários, uma senha cada: `alertmanager` e `nut` (upssched) só ESCREVEM
+# nos tópicos; `celular` só LÊ (é a que se digita no app do ntfy). Mínimo de 16.
+# O servidor lê o HASH bcrypt, nunca a senha; cada hash tem de ser o da senha
+# acima dele. O bootstrap gera as seis chaves; à mão: `make bootstrap ARGS=--senhas`.
+ntfy_alertmanager_password: "TROCAR-senha-do-alertmanager-no-ntfy"
+ntfy_celular_password: "TROCAR-senha-do-celular-no-ntfy"
+ntfy_nut_password: "TROCAR-senha-do-nut-no-ntfy"
+ntfy_alertmanager_password_hash: '$2y$11$TROCAR-hash-bcrypt-do-alertmanager'
+ntfy_celular_password_hash: '$2y$11$TROCAR-hash-bcrypt-do-celular'
+ntfy_nut_password_hash: '$2y$11$TROCAR-hash-bcrypt-do-nut'
+
 proxmox_backup_share_password: "TROCAR-senha-do-usuario-smb"
 # Senha do usuário SMB com que o Proxmox monta o share de backup do NAS. O
 # `00-proxmox-setup.yml` a grava em /etc/pve/priv/storage/<id>.pw, que é onde o
