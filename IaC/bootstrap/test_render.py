@@ -394,6 +394,48 @@ def test_vault_existente_preserva_hash_do_ntfy():
 test_vault_existente_preserva_hash_do_ntfy()
 
 
+def test_rotacao_senha_ntfy_troca_o_hash_junto():
+    """`--senhas` troca a senha do celular: o hash gravado tem de ser o da NOVA
+    senha, não o antigo. O montar_segredos marca o hash como trocado e o
+    completar o sobrescreve."""
+    import bcrypt
+    if not _sh.which("ansible-vault"):
+        print("  – ansible-vault ausente, rotação do hash do ntfy pulada")
+        return
+    antes = (bs.VAULT_PASS, bs.ANSIBLE, bs.REPO, bs.perguntar_senha)
+    velha = "senha-antiga-do-celular-ntfy"
+    nova = "SenhaNovaDoCelular-ntfy-2026"
+    ex = {"ntfy_celular_password": velha,
+          "ntfy_celular_password_hash": bcrypt.hashpw(velha.encode(), bcrypt.gensalt(4)).decode()}
+    try:
+        bs.perguntar_senha = lambda d, sug, **k: nova if "celular" in d else (None if k.get("atual") else sug)
+        seg_r, _, troc = bs.montar_segredos(ex, pub, "homelab.example", {**cache}, resp, trocar=True)
+        assert "ntfy_celular_password" in troc, troc
+        assert "ntfy_celular_password_hash" in troc, f"hash não acompanha a senha trocada: {troc}"
+        assert "ntfy_nut_password_hash" not in troc, troc
+        with _tf.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            senha = d / "pass"; senha.write_text("teste\n")
+            alvo = d / "vault.yml"
+            _sp.run(["ansible-vault", "encrypt", "--vault-password-file", str(senha),
+                     "--encrypt-vault-id", "default", "--output", str(alvo)],
+                    input="".join(f"{k}: '{v}'\n" for k, v in ex.items()), text=True, check=True, cwd=d)
+            bs.VAULT_PASS, bs.ANSIBLE, bs.REPO = senha, d, d
+            bs.completar_vault(alvo, ex, bs.render_vault("prod", resp, seg_r, pub), False, troc)
+            v = yaml.safe_load(_sp.run(
+                ["ansible-vault", "view", "--vault-password-file", str(senha), str(alvo)],
+                capture_output=True, text=True, check=True, cwd=d).stdout)
+        assert v["ntfy_celular_password"] == nova, "senha nova não foi gravada"
+        assert bcrypt.checkpw(nova.encode(), v["ntfy_celular_password_hash"].encode()), \
+            "hash gravado não é o da NOVA senha"
+    finally:
+        bs.VAULT_PASS, bs.ANSIBLE, bs.REPO, bs.perguntar_senha = antes
+    print("  OK rotação por --senhas: hash do ntfy gravado é o da senha nova")
+
+
+test_rotacao_senha_ntfy_troca_o_hash_junto()
+
+
 # 6) o validador REAL do hosts.ini: ansible-inventory, nao configparser
 import subprocess, tempfile, os, json, shutil
 if shutil.which("ansible-inventory"):

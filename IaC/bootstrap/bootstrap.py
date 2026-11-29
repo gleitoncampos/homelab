@@ -751,6 +751,9 @@ def montar_segredos(existente: dict | None, ssh_pub: str, dominio: str,
               "opnsense_root_password_hash"):
         if opn.get(k) and opn[k] != e.get(k):
             trocadas.add(k)
+    # O hash do ntfy sai de render_vault, da senha trocada: sem ele em `trocadas`
+    # o completar manteria o hash antigo e o login do ntfy daria 401.
+    trocadas |= {f"{k}_hash" for k in list(trocadas) if k.startswith("ntfy_")}
     return segredos, humanas, trocadas
 
 
