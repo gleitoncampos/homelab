@@ -791,6 +791,13 @@ def render_vault(env: str, resp: dict, seg: dict, ssh_pub: str) -> str:
     ]
     for chave, _t, _h, _d in GENERATED:
         linhas.append(f"{chave}: {por_ambiente(chave)!r}")
+    linhas += [
+        "",
+        "# O hulk monta o NAS com o MESMO usuário SMB do backup do Proxmox",
+        "# (`omv_backup_user` = `gpu_nas_user`): uma conta no OMV, uma senha. Duas",
+        "# chaves, um valor, para o 08-gpu-host.yml não divergir do 00-omv-setup.yml.",
+        f"kamartaj_smb_password: {por_ambiente('proxmox_backup_share_password')!r}",
+    ]
     linhas.append("")
     for chave, _l, _u, _n in EXTERNAL:
         linhas.append(f"{chave}: {seg.get(chave, '')!r}")

@@ -73,6 +73,14 @@ for env in ("prod", "dev"):
         assert not sem, f"vault {env} não gera {sem}, exigido por {pb.relative_to(_raiz_pb)}"
 print("  OK vault: gera todo segredo que os playbooks exigem")
 
+# O hulk e o backup do Proxmox usam a MESMA conta SMB do OMV (`smb`): a senha
+# do hulk tem de ser a que o 00-omv-setup.yml grava nela.
+for env in ("prod", "dev"):
+    d = yaml.safe_load(bs.render_vault(env, resp, seg, pub))
+    assert d["kamartaj_smb_password"] == d["proxmox_backup_share_password"], \
+        f"vault {env}: kamartaj_smb_password diverge da senha da conta SMB do OMV"
+print("  OK vault: senha SMB do hulk igual à da conta do backup")
+
 # Exporter do Proxmox: usuário DEDICADO só leitura, nunca root@pam; senha (e não
 # token) porque os dois hipervisores não são cluster — token tem valor diferente por
 # host, e o exporter usa UMA credencial para os dois (13/10/2026).
