@@ -279,6 +279,57 @@ if _local.exists():
         checar(len([a for a in _sp_real if a["modulo"] == "componentes"]) <= 8,
                "statuspage_alvos local: poucos alvos no módulo `componentes` (páginas pequenas, sem grupos)")
 
+# Regras de alerta do Prometheus (notificacao-alertas fase 1). O Prometheus lê
+# /etc/prometheus/alertas/alertas.yml; o diretório é bind mount do host e quem o
+# põe lá é o playbook. Sem a entrega ANTES do deploy, a primeira execução sobe a
+# stack com `rule_files` apontando para nada.
+_prom_svc = servicos.get("prometheus") or {}
+_alertas_mount = "/srv/containers/prometheus/alertas:/etc/prometheus/alertas:ro"
+checar(_alertas_mount in (_prom_svc.get("volumes") or []), "prometheus monta o diretório de regras somente-leitura")
+_mon_play = yaml.safe_load(mon)[1]
+_tarefas = _mon_play["tasks"]
+
+
+def _idx(nome_parte):
+    achadas = [i for i, t in enumerate(_tarefas) if nome_parte in str(t.get("name", ""))]
+    return achadas[0] if len(achadas) == 1 else None
+
+
+_i_dir = _idx("Criar o diretório das regras de alerta")
+_i_copia = _idx("Entregar as regras de alerta do Prometheus")
+_i_deploy = _idx("Deploy da Stack Monitoring")
+_i_recria = _idx("Recriar os serviços cujo arquivo de configuração mudou")
+checar(None not in (_i_dir, _i_copia, _i_deploy, _i_recria), "playbook 03 tem as tasks do diretório, da cópia das regras, do deploy e do recriar")
+if None not in (_i_dir, _i_copia, _i_deploy, _i_recria):
+    checar(_i_dir < _i_copia < _i_deploy < _i_recria,
+           f"ordem: criar diretório ({_i_dir}) < copiar regras ({_i_copia}) < deploy ({_i_deploy}) < recriar ({_i_recria})")
+    _dir = _tarefas[_i_dir]["ansible.builtin.file"]
+    _cp = _tarefas[_i_copia]["ansible.builtin.copy"]
+    checar(_dir.get("path") == "/srv/containers/prometheus/alertas" and _dir.get("state") == "directory",
+           "a task do diretório cria o caminho que o compose monta")
+    checar(_cp.get("dest", "").rstrip("/") == "/srv/containers/prometheus/alertas"
+           and _cp.get("src", "").endswith("docker/monitoring/swarm/alertas/")
+           and _cp.get("owner") == "root" and str(_cp.get("mode")) == "0644",
+           "a cópia entrega alertas/ inteiro (root, 0644) no caminho que o compose monta")
+    _reg = _tarefas[_i_copia].get("register")
+    checar(bool(_reg), "a cópia das regras é registrada (o recriar depende do `changed` dela)")
+    # O recriar: executa a expressão REAL do `loop` contra resultados sintéticos.
+    from jinja2 import Environment  # noqa: E402
+    _loop = _tarefas[_i_recria]["loop"]
+    checar(bool(_reg) and _reg in _loop, "o loop do recriar consome o registro da cópia das regras")
+
+    def _recria(regras_changed, render_changed=False):
+        ctx = {"sidecar_render": {"results": [{"changed": render_changed, "item": {"servico": "prometheus"}}]},
+               "sidecar_copia": {"results": [{"changed": False, "item": {"servico": "loki"}}]},
+               _reg: {"changed": regras_changed}}
+        expr = _loop.strip().removeprefix("{{").removesuffix("}}")
+        return Environment().compile_expression(expr)(**ctx)
+
+    if _reg:
+        checar(_recria(True) == ["prometheus"], f"regra mudou: recria prometheus (veio {_recria(True)!r})")
+        checar(_recria(False) == [], f"regras iguais: não recria nada (veio {_recria(False)!r})")
+        checar(_recria(True, True) == ["prometheus"], "regra e prometheus.yml mudaram juntos: recria prometheus UMA vez")
+
 if falhas:
     sys.exit(f"\n✗ gates-monitoring: {len(falhas)} falha(s)")
 print("\n✓ gates-monitoring")

@@ -13,6 +13,7 @@ services:
       - "--log.level=info"
     volumes:
       - /srv/containers/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - /srv/containers/prometheus/alertas:/etc/prometheus/alertas:ro
       - /srv/containers/prometheus/data:/prometheus
     # Sem roteamento publico: Prometheus nao tem autenticacao propria.
     # forwardAuth de SSO nao serve aqui - o portal de login redireciona para

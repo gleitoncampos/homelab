@@ -98,6 +98,31 @@
         group: root
         mode: '0644'
 
+    # As regras de alerta do Prometheus seguem o molde dos dashboards: diretório
+    # inteiro, e ANTES do deploy — o compose monta este caminho, e sem ele no
+    # host a primeira execução sobe o Prometheus com `rule_files` apontando
+    # para nada. O diretório é montado como DIRETÓRIO, mas o `rule_files` lê o
+    # arquivo uma vez na partida e na recarga: o recriar abaixo é quem garante
+    # que a regra nova chegue (ver o comentário daquele bloco).
+    # `alertas_test.yml` vai junto: `copy` de diretório não tem exclusão, e o
+    # arquivo é inofensivo ali — `rule_files` cita só `alertas.yml`.
+    - name: Criar o diretório das regras de alerta do Prometheus
+      ansible.builtin.file:
+        path: /srv/containers/prometheus/alertas
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Entregar as regras de alerta do Prometheus  # noqa: no-relative-paths
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../../docker/monitoring/swarm/alertas/"
+        dest: /srv/containers/prometheus/alertas/
+        owner: root
+        group: root
+        mode: '0644'
+      register: regras_alertas
+
     - name: Fazer Login na API do Portainer
       ansible.builtin.include_tasks: "../tasks/portainer_login.yml"
 
@@ -164,8 +189,12 @@
           - --force
           - --quiet
           - "monitoring_{{ item }}"
+      # `regras_alertas` é a cópia de um DIRETÓRIO: devolve um dicionário só
+      # (`changed` agregado), sem `results` nem `item`. Entra como um resultado
+      # sintético com a forma dos outros, mapeado para o `prometheus`.
       loop: >-
-        {{ (sidecar_render.results | default([]) + sidecar_copia.results | default([]))
+        {{ (sidecar_render.results | default([]) + sidecar_copia.results | default([])
+            + [{'changed': regras_alertas.changed | default(false), 'item': {'servico': 'prometheus'}}])
            | selectattr('changed')
            | map(attribute='item.servico')
            | unique | list }}

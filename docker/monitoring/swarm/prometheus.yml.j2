@@ -15,6 +15,20 @@
 ---
 global:
   scrape_interval: {{ prometheus_scrape_interval | default('15s') }}
+  evaluation_interval: 15s
+
+# ⚠️ O arquivo de regras é citado pelo NOME, sem glob: `alertas_test.yml` mora
+# no mesmo diretório e é arquivo de TESTE do promtool, não de regras. Um
+# `*.yml` o carregaria como regra e o Prometheus recusaria subir.
+rule_files:
+  - /etc/prometheus/alertas/alertas.yml
+
+# O Alertmanager é serviço da mesma stack, alcançado pela overlay `monitoring`.
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - tasks.monitoring_alertmanager:9093
 
 scrape_configs:
   # O próprio Prometheus.
@@ -169,7 +183,9 @@ vez de as duas divergirem em silêncio. #}
   # a coleta inteira se enxergar mais de um e nenhum for indicado.
 {% if nut_ups_name is defined %}
   - job_name: nut
-    scrape_interval: 30s
+    # 10 s: o alerta de falta de energia dispara com `for: 0m`, e a latência
+    # até ele é o intervalo de coleta mais o de avaliação.
+    scrape_interval: 10s
     metrics_path: /ups_metrics
     params:
       ups: ["{{ nut_ups_name }}"]

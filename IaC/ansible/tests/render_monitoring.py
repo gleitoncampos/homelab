@@ -111,6 +111,23 @@ if prom:
     jobs = [j["job_name"] for j in prom["scrape_configs"]]
     checar(len(jobs) == len(set(jobs)), f"job_name sem duplicata: {jobs}")
     checar("nut" in jobs, "job do nobreak presente")
+    # Alertas (notificacao-alertas fase 1): regras, intervalo de avaliação e Alertmanager.
+    checar(prom["global"].get("evaluation_interval") == "15s", "avaliação das regras a cada 15 s (global.evaluation_interval)")
+    _nut = next((j for j in prom["scrape_configs"] if j["job_name"] == "nut"), {})
+    checar(_nut.get("scrape_interval") == "10s", f"job nut raspado a cada 10 s (veio {_nut.get('scrape_interval')!r})")
+    _rf = prom.get("rule_files")
+    checar(_rf == ["/etc/prometheus/alertas/alertas.yml"],
+           f"rule_files aponta só para o arquivo de regras, sem glob (veio {_rf!r})")
+    # ⚠️ `alertas_test.yml` mora no mesmo diretório e é arquivo de TESTE do promtool, não de
+    # regras: um glob o carregaria como regra e o Prometheus recusaria subir.
+    _teste = "alertas_test.yml"
+    checar(bool(_rf) and not any(any(c in r for c in "*?[") for r in _rf)
+           and all(r.rsplit("/", 1)[-1] != _teste for r in _rf),
+           "rule_files sem glob: alertas_test.yml não é carregado como regra")
+    _am = (prom.get("alerting") or {}).get("alertmanagers") or []
+    _am_alvos = [t for a in _am for sc in a.get("static_configs") or [] for t in sc.get("targets") or []]
+    checar(_am_alvos == ["tasks.monitoring_alertmanager:9093"],
+           f"Prometheus entrega alertas ao Alertmanager do Swarm (veio {_am_alvos!r})")
     alvos = " ".join(
         t for j in prom["scrape_configs"] for t in (j.get("static_configs") or [{"targets": []}])[0]["targets"]
     )
