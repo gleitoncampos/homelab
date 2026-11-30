@@ -82,16 +82,38 @@
 
     # Mesma razão, para o middleware que protege o ntfy: sem lista, a rota do
     # ntfy (stack monitoring) ficaria sem a restrição de origem.
+    #
+    # ⚠️ Também barra QUALQUER item que sobreponha 100.64.0.0/10 (CGNAT da VPN
+    # corporativa): o padrão herda `traefik_admin_cidrs`, que vem do 99-local.yml
+    # editado à mão, e a faixa da VPN ali abriria o ntfy à rede toda dela (assim
+    # como `0.0.0.0/0` ou `100.0.0.0/8`). Aritmética de octetos em Jinja puro,
+    # sem coleção nem biblioteca nova: início e fim de cada bloco contra
+    # 100.64.0.0 (1681915904) e 100.127.255.255 (1686110207). Sem `/`, vale /32.
+    # O gates-notificacao EXECUTA esta task contra listas sintéticas.
     - name: Exigir traefik_ntfy_cidrs para o middleware rede-ntfy
+      vars:
+        ntfy_cidrs_cgnat: >-
+          {% set ns = namespace(bad=[]) %}
+          {% for c in traefik_ntfy_cidrs | default([]) if c is string %}
+          {% set o = c.split('/')[0].split('.') | map('int') | list %}
+          {% set t = 2 ** (32 - ((c.split('/') + ['32'])[1] | int)) %}
+          {% set ip = o[0] * 16777216 + o[1] * 65536 + o[2] * 256 + o[3] %}
+          {% set ini = ip - ip % t %}
+          {% if ini <= 1686110207 and ini + t - 1 >= 1681915904 %}{% set ns.bad = ns.bad + [c] %}{% endif %}
+          {% endfor %}
+          {{ ns.bad | join(',') }}
       ansible.builtin.assert:
         that:
           - traefik_ntfy_cidrs is defined
           - traefik_ntfy_cidrs is not string
           - traefik_ntfy_cidrs | length > 0
+          - ntfy_cidrs_cgnat | trim == ''
         fail_msg: >-
-          traefik_ntfy_cidrs não definida (ou não é lista). Sem ela o
-          middleware rede-ntfy barra todo acesso ao ntfy pelo Traefik. O
-          padrão do inventário é traefik_admin_cidrs.
+          traefik_ntfy_cidrs inválida: não definida, não é lista, vazia, ou
+          sobrepõe 100.64.0.0/10 (CGNAT da VPN; itens: {{ ntfy_cidrs_cgnat | default('') | trim }}).
+          Sem lista o middleware rede-ntfy barra todo acesso ao ntfy pelo
+          Traefik; com a faixa da VPN ele o abre à rede dela. O padrão do
+          inventário é traefik_admin_cidrs.
   tasks:
     - name: Criar rede overlay externa traefik_public
       community.docker.docker_network:

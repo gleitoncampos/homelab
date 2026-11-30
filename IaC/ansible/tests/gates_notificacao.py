@@ -137,9 +137,15 @@ def label(labels, chave):
     return [l.split("=", 1)[1] for l in labels if l.split("=", 1)[0] == chave]
 
 
+def routers_do_servico(labels):
+    """Todo nome de router declarado nas labels (`traefik.http.routers.<nome>.*`), não só o `ntfy`."""
+    return sorted({m.group(1) for l in labels if (m := re.match(r"traefik\.http\.routers\.([^.=]+)\.", l))})
+
+
 def router_restrito(labels):
-    """O router do ntfy SÓ passa se tiver o middleware `rede-ntfy@file` (e só ele)."""
-    return label(labels, "traefik.http.routers.ntfy.middlewares") == ["rede-ntfy@file"]
+    """TODO router do serviço só passa com o middleware `rede-ntfy@file` (e só ele); ao menos um router existe."""
+    nomes = routers_do_servico(labels)
+    return bool(nomes) and all(label(labels, f"traefik.http.routers.{n}.middlewares") == ["rede-ntfy@file"] for n in nomes)
 
 
 checar(label(_labels, "traefik.enable") == ["true"], "traefik.enable=true em deploy.labels")
@@ -153,6 +159,15 @@ checar(router_restrito(_labels), "router ntfy com middlewares=rede-ntfy@file (se
 checar(not router_restrito([l for l in _labels if ".middlewares=" not in l]), "controle negativo: sem a label middlewares o gate reprova")
 checar(not router_restrito([l.replace("rede-ntfy@file", "rede-ntfy") for l in _labels]), "controle negativo: nome sem @file reprova")
 checar(not router_restrito([l.replace("rede-ntfy@file", "rede-admin@file") for l in _labels]), "controle negativo: middleware de outro router reprova")
+checar(routers_do_servico(_labels) == ["ntfy"], f"o serviço declara só o router ntfy ({routers_do_servico(_labels)})")
+checar(not router_restrito(_labels + ['traefik.http.routers.ntfy-web.rule=Host("x.example")']),
+       "controle negativo: um segundo router sem middleware reprova")
+checar(not router_restrito(_labels + ['traefik.http.routers.ntfy-web.rule=Host("x.example")',
+                                      "traefik.http.routers.ntfy-web.middlewares=rede-admin@file"]),
+       "controle negativo: um segundo router com o middleware errado reprova")
+checar(not router_restrito([l.replace("routers.ntfy.middlewares", "routers.ntfy-velho.middlewares") for l in _labels]),
+       "controle negativo: router renomeado com a label de middleware órfã reprova")
+checar(not router_restrito([]), "controle negativo: nenhum router reprova")
 
 # ---------------------------------------------------------------------------
 print("rotas.yml.j2 (middleware rede-ntfy):")
@@ -230,6 +245,29 @@ if len(_a_ntfy) == 1:
     _that = [str(c).strip() for c in _a_ntfy[0]["ansible.builtin.assert"]["that"]]
     checar({"traefik_ntfy_cidrs is defined", "traefik_ntfy_cidrs is not string", "traefik_ntfy_cidrs | length > 0"} <= set(_that),
            "assert: definida, não string, não vazia")
+    checar(any("ntfy_cidrs_cgnat" in c for c in _that), "assert: reprova sobreposição com 100.64.0.0/10")
+
+    def assert_02(cidrs):
+        """Executa a task REAL do 02 (assert) com ansible-playbook contra a lista sintética; True se passou."""
+        with tempfile.TemporaryDirectory() as d:
+            jogo = [{"hosts": "localhost", "gather_facts": False, "connection": "local", "tasks": [copy.deepcopy(_a_ntfy[0])]}]
+            (Path(d) / "jogo.yml").write_text(yaml.safe_dump(jogo), encoding="utf-8")
+            (Path(d) / "vars.json").write_text(json.dumps({"traefik_ntfy_cidrs": cidrs}), encoding="utf-8")
+            env = dict(os.environ, ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_UNPARSED_WARNING="False",
+                       ANSIBLE_CONFIG=str(Path(d) / "inexistente.cfg"), ANSIBLE_NOCOLOR="1")
+            return subprocess.run(["ansible-playbook", "-i", "localhost,", "-e", f"@{Path(d) / 'vars.json'}", str(Path(d) / "jogo.yml")],
+                                  capture_output=True, text=True, cwd=d, env=env).returncode == 0
+
+    if shutil.which("ansible-playbook") is None:
+        if os.environ.get("CI"):
+            sys.exit("✗ ansible-playbook ausente no CI — o assert de CGNAT não pode ficar sem execução")
+        print("  ! ansible-playbook ausente — assert de CGNAT não executado (localmente; no CI falha)")
+    else:
+        for _lista in (["192.0.2.0/24", "198.51.100.0/24", "10.0.0.0/8"], ["172.16.0.0/12", "192.168.0.0/16", "100.63.255.255/32", "100.128.0.0/16"]):
+            checar(assert_02(_lista), f"assert do 02 aprova lista legítima {_lista}")
+        for _lista in (["100.64.0.0/10"], ["192.0.2.0/24", "100.100.0.0/16"], ["100.0.0.0/8"], ["0.0.0.0/0"], ["64.0.0.0/2"],
+                       ["100.64.1.5/32"], ["100.127.255.255"], ["100.64.0.0/11"]):
+            checar(not assert_02(_lista), f"assert do 02 REPROVA {_lista} (sobrepõe 100.64.0.0/10)")
 
 # ---------------------------------------------------------------------------
 print("Playbook 03 (server.yml, dados, segredos, FQDN_NTFY):")
