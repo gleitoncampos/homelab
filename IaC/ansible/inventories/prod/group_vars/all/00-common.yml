@@ -535,9 +535,9 @@ omv_hostname: kamartaj
 
 # Quem alcança o ntfy pelo Traefik (middleware `rede-ntfy`, rotas.yml.j2). Por
 # padrão, as mesmas redes que administram os equipamentos: dos dois hipervisores
-# o ntfy respondeu HTTP 200 numa rota `rede-admin` (medido), então não precisa
-# de /32 extra. ⚠️ NUNCA 100.64.0.0/10: é a faixa CGNAT da VPN corporativa
-# (gate gates-notificacao). Sobrescreva em 99-local.yml se o celular chegar de
+# o Portainer respondeu HTTP 200 numa rota `rede-admin` (medido; o ntfy ainda não
+# existia), então não precisa de /32 extra. ⚠️ NUNCA 100.64.0.0/10: é a faixa da
+# tailnet do Tailscale (CGNAT) (gate gates-notificacao). Sobrescreva em 99-local.yml se o celular chegar de
 # outra rede. Resolve para LISTA no Ansible (conferido no gate; o assert do 02
 # a exige).
 traefik_ntfy_cidrs: "{{ traefik_admin_cidrs }}"

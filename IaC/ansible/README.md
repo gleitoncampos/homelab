@@ -386,7 +386,7 @@ ansible-playbook -i inventories/prod/hosts.ini playbooks/02-bootstrap-cluster.ym
 ```
 O `02` também exige `traefik_ntfy_cidrs` (padrão: `traefik_admin_cidrs`), a lista do middleware `rede-ntfy` que
 restringe o ntfy no Traefik. O assert aborta se ela faltar, vier vazia, não for lista ou sobrepuser
-`100.64.0.0/10` (CGNAT da VPN corporativa). Rode o `02` **antes** do `03`: sem o middleware, o router do ntfy não carrega.
+`100.64.0.0/10` (CGNAT, a faixa da tailnet do Tailscale). Rode o `02` **antes** do `03`: sem o middleware, o router do ntfy não carrega.
 
 #### 3. Deploy da Stack de Monitoramento (Grafana, Loki, Prometheus)
 ```bash

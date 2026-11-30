@@ -111,7 +111,7 @@ http:
   inexistente não carrega. Lista própria (`traefik_ntfy_cidrs`), que por padrão
   herda `traefik_admin_cidrs` e pode ser sobrescrita em `99-local.yml` se o
   celular chegar de outra rede; o gate gates-notificacao barra a faixa CGNAT da
-  VPN em qualquer middleware.
+  tailnet do Tailscale em qualquer middleware.
 #}
     rede-ntfy:
       ipAllowList:

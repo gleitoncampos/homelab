@@ -46,15 +46,6 @@ groups:
           summary: "Bateria do {{ $labels.instance }} baixa"
           description: "O nobreak {{ $labels.instance }} está com a bateria baixa (carga abaixo de 30% ou sinal LB)."
 
-      - alert: WanGatewayDown
-        expr: opnsense_gateway_up == 0
-        for: 1m
-        labels:
-          severity: critico
-        annotations:
-          summary: "Gateway {{ $labels.gateway }} fora em {{ $labels.instance }}"
-          description: "O gateway {{ $labels.gateway }} do firewall {{ $labels.instance }} está marcado como fora pelo dpinger há mais de 1 minuto."
-
       # Quando um nó do Swarm sai, o dns_sd tira o alvo e a série `up` DEIXA DE
       # EXISTIR: `up == 0` (AlvoFora) nunca dispara. O que denuncia é a contagem.
       # `or vector(0)` cobre o caso de nenhum alvo de pé (count vazio).
@@ -71,18 +62,33 @@ groups:
       # Faixa acima de 90%; a de 80% a 90% é DiscoEnchendo (faixas disjuntas: um
       # disco não notifica nos dois tópicos). `max by (device)` junta os bind mounts
       # do container, que repetem o mesmo dispositivo.
+      # O "onde" do texto é o NOME do nó. Nos jobs por `dns_sd` (node_exporter do
+      # Swarm) `instance` é o IP da overlay e muda a cada recriação da task. O join
+      # `* on (instance) group_left (nodename)` traz o nome de `node_uname_info`:
+      # `max by (instance, nodename)` garante UMA série por instância (duas versões de
+      # kernel coexistindo não multiplicam o alerta), e o `or on (instance)` com `up`
+      # devolve valor 1 sem `nodename` para instância sem `node_uname_info`, que então
+      # não SOME: o texto cai para `instance` (`or $labels.nodename $labels.instance`).
       - alert: DiscoQuaseCheio
         expr: |
+          (
           max by (instance, job, device) (
             1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nullfs|fuse.*|nsfs|proc|sysfs|efivarfs|vfat", mountpoint!~"/etc/.*|/var/lib/docker/.*|/run.*"}
               / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nullfs|fuse.*|nsfs|proc|sysfs|efivarfs|vfat", mountpoint!~"/etc/.*|/var/lib/docker/.*|/run.*"}
           ) > 0.9
+          )
+          * on (instance) group_left (nodename)
+          (
+            max by (instance, nodename) (node_uname_info)
+              or on (instance)
+            (max by (instance) (up) * 0 + 1)
+          )
         for: 5m
         labels:
           severity: critico
         annotations:
-          summary: "Disco quase cheio em {{ $labels.instance }}"
-          description: "O dispositivo {{ $labels.device }} de {{ $labels.instance }} está com {{ $value | humanizePercentage }} de uso."
+          summary: "Disco quase cheio em {{ or $labels.nodename $labels.instance }}"
+          description: "O dispositivo {{ $labels.device }} de {{ or $labels.nodename $labels.instance }} está com {{ $value | humanizePercentage }} de uso."
 
   - name: alertas-avisos
     interval: 1m
@@ -96,6 +102,21 @@ groups:
         annotations:
           summary: "Watchdog: a cadeia de alertas está viva"
           description: "Alerta que dispara sempre. Se ele para de chegar, o Prometheus, o Alertmanager ou o caminho até o celular quebrou."
+
+      # ⚠️ `opnsense_gateway_up` é "o socket do dpinger respondeu" (gateway_metrics.sh.j2),
+      # NÃO "o gateway está de pé": vale 1 mesmo com 100% de perda (medido: perda total
+      # por 9 a 16 min com `gateway_up` nunca em 0). Por isso este alerta é AVISO e só
+      # diz o que a métrica mede: o dpinger não respondeu e o coletor ficou cego.
+      # O alerta CRÍTICO de "WAN fora" (`opnsense_gateway_loss_ratio >= 1`, por todos os
+      # gateways) fica para uma etapa seguinte, decisão do Gleiton.
+      - alert: WanDpingerSemResposta
+        expr: opnsense_gateway_up == 0
+        for: 1m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "dpinger do gateway {{ $labels.gateway }} sem resposta em {{ $labels.instance }}"
+          description: "O dpinger do gateway {{ $labels.gateway }} do firewall {{ $labels.instance }} não respondeu no socket há mais de 1 minuto: o coletor não consegue ler o estado do gateway. Não prova que a WAN caiu."
 
       - alert: WanPerdaAlta
         expr: opnsense_gateway_loss_ratio > 0.1
@@ -123,26 +144,41 @@ groups:
       - alert: DiscoEnchendo
         expr: |
           (
+          (
             max by (instance, job, device) (
               1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nullfs|fuse.*|nsfs|proc|sysfs|efivarfs|vfat", mountpoint!~"/etc/.*|/var/lib/docker/.*|/run.*"}
                 / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|devtmpfs|nullfs|fuse.*|nsfs|proc|sysfs|efivarfs|vfat", mountpoint!~"/etc/.*|/var/lib/docker/.*|/run.*"}
             ) > 0.8
           ) <= 0.9
+          )
+          * on (instance) group_left (nodename)
+          (
+            max by (instance, nodename) (node_uname_info)
+              or on (instance)
+            (max by (instance) (up) * 0 + 1)
+          )
         for: 30m
         labels:
           severity: aviso
         annotations:
-          summary: "Disco enchendo em {{ $labels.instance }}"
-          description: "O dispositivo {{ $labels.device }} de {{ $labels.instance }} está com {{ $value | humanizePercentage }} de uso."
+          summary: "Disco enchendo em {{ or $labels.nodename $labels.instance }}"
+          description: "O dispositivo {{ $labels.device }} de {{ or $labels.nodename $labels.instance }} está com {{ $value | humanizePercentage }} de uso."
 
       - alert: MemoriaAlta
-        expr: 1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes > 0.9
+        expr: |
+          (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes > 0.9)
+          * on (instance) group_left (nodename)
+          (
+            max by (instance, nodename) (node_uname_info)
+              or on (instance)
+            (max by (instance) (up) * 0 + 1)
+          )
         for: 10m
         labels:
           severity: aviso
         annotations:
-          summary: "Memória alta em {{ $labels.instance }}"
-          description: "{{ $labels.instance }} está com {{ $value | humanizePercentage }} da memória em uso há mais de 10 minutos."
+          summary: "Memória alta em {{ or $labels.nodename $labels.instance }}"
+          description: "{{ or $labels.nodename $labels.instance }} está com {{ $value | humanizePercentage }} da memória em uso há mais de 10 minutos."
 
       # Alvos do blackbox (job blackbox_http_*) são serviços de terceiros: o aviso é
       # para saber que a cadeia de certificado do outro lado está velha (a renovação

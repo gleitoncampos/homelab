@@ -189,7 +189,7 @@ tests:
         exp_alerts: []
 
   # ---------------------------------------------------------------- WAN
-  - name: WanGatewayDown dispara com gateway fora por 1 min
+  - name: WanDpingerSemResposta (aviso) dispara com o dpinger sem resposta por 1 min
     interval: 15s
     input_series:
       - series: 'opnsense_gateway_up{job="opnsense",instance="FW",gateway="WAN_GW"}'
@@ -198,19 +198,19 @@ tests:
         values: "1x32"
     alert_rule_test:
       - eval_time: 1m
-        alertname: WanGatewayDown
+        alertname: WanDpingerSemResposta
         exp_alerts: []
       - eval_time: 3m
-        alertname: WanGatewayDown
+        alertname: WanDpingerSemResposta
         exp_alerts:
           - exp_labels:
-              severity: critico
+              severity: aviso
               job: opnsense
               instance: FW
               gateway: WAN_GW
             exp_annotations:
-              summary: "Gateway WAN_GW fora em FW"
-              description: "O gateway WAN_GW do firewall FW está marcado como fora pelo dpinger há mais de 1 minuto."
+              summary: "dpinger do gateway WAN_GW sem resposta em FW"
+              description: "O dpinger do gateway WAN_GW do firewall FW não respondeu no socket há mais de 1 minuto: o coletor não consegue ler o estado do gateway. Não prova que a WAN caiu."
 
   - name: WanPerdaAlta dispara com perda acima de 10% por 5 min, e não antes
     interval: 15s
@@ -289,6 +289,14 @@ tests:
         values: "100x200"
       - series: 'node_filesystem_avail_bytes{job="node_exporter",instance="HV1",device="tmpfs",fstype="tmpfs",mountpoint="/run"}'
         values: "0x200"
+      - series: 'up{job="node_exporter",instance="HV1"}'
+        values: "1x200"
+      - series: 'node_uname_info{job="node_exporter",instance="HV1",nodename="NO-HV1",release="6.1"}'
+        values: "1x200"
+      # Duas séries node_uname_info para a mesma instância (kernel atualizado, a
+      # antiga ainda não expirou): o join não pode multiplicar o alerta.
+      - series: 'node_uname_info{job="node_exporter",instance="HV1",nodename="NO-HV1",release="6.2"}'
+        values: "1x200"
     alert_rule_test:
       - eval_time: 4m
         alertname: DiscoQuaseCheio
@@ -301,13 +309,36 @@ tests:
               job: node_exporter
               instance: HV1
               device: /dev/sda1
+              nodename: NO-HV1
             exp_annotations:
-              summary: "Disco quase cheio em HV1"
-              description: "O dispositivo /dev/sda1 de HV1 está com 95% de uso."
+              summary: "Disco quase cheio em NO-HV1"
+              description: "O dispositivo /dev/sda1 de NO-HV1 está com 95% de uso."
       # Acima de 90% o aviso sai da faixa: só o crítico notifica (40 min > for: 30m).
       - eval_time: 40m
         alertname: DiscoEnchendo
         exp_alerts: []
+
+  - name: DiscoQuaseCheio sem node_uname_info continua disparando e cai para instance
+    interval: 15s
+    input_series:
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.20:9100",device="/dev/sdb1",fstype="ext4",mountpoint="/dados"}'
+        values: "100x200"
+      - series: 'node_filesystem_avail_bytes{job="node_exporter",instance="192.0.2.20:9100",device="/dev/sdb1",fstype="ext4",mountpoint="/dados"}'
+        values: "5x200"
+      - series: 'up{job="node_exporter",instance="192.0.2.20:9100"}'
+        values: "1x200"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DiscoQuaseCheio
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: node_exporter
+              instance: "192.0.2.20:9100"
+              device: /dev/sdb1
+            exp_annotations:
+              summary: "Disco quase cheio em 192.0.2.20:9100"
+              description: "O dispositivo /dev/sdb1 de 192.0.2.20:9100 está com 95% de uso."
 
   - name: DiscoEnchendo dispara entre 80% e 90% (faixa do aviso) e não duplica o crítico
     interval: 1m
@@ -316,6 +347,10 @@ tests:
         values: "100x100"
       - series: 'node_filesystem_avail_bytes{job="node_exporter",instance="HV1",device="/dev/sda1",fstype="ext4",mountpoint="/"}'
         values: "15x100"
+      - series: 'up{job="node_exporter",instance="HV1"}'
+        values: "1x100"
+      - series: 'node_uname_info{job="node_exporter",instance="HV1",nodename="NO-HV1",release="6.1"}'
+        values: "1x100"
     alert_rule_test:
       - eval_time: 20m
         alertname: DiscoEnchendo
@@ -328,9 +363,10 @@ tests:
               job: node_exporter
               instance: HV1
               device: /dev/sda1
+              nodename: NO-HV1
             exp_annotations:
-              summary: "Disco enchendo em HV1"
-              description: "O dispositivo /dev/sda1 de HV1 está com 85% de uso."
+              summary: "Disco enchendo em NO-HV1"
+              description: "O dispositivo /dev/sda1 de NO-HV1 está com 85% de uso."
       - eval_time: 40m
         alertname: DiscoQuaseCheio
         exp_alerts: []
@@ -362,6 +398,17 @@ tests:
         values: "100x40"
       - series: 'node_memory_MemAvailable_bytes{job="node_exporter",instance="HV2",role="hipervisor"}'
         values: "50x40"
+      - series: 'up{job="node_exporter",instance="HV1",role="hipervisor"}'
+        values: "1x40"
+      - series: 'node_uname_info{job="node_exporter",instance="HV1",role="hipervisor",nodename="NO-HV1",release="6.1"}'
+        values: "1x40"
+      # Instância sem node_uname_info: o alerta continua e o texto cai para `instance`.
+      - series: 'node_memory_MemTotal_bytes{job="node_exporter",instance="192.0.2.30:9100"}'
+        values: "100x40"
+      - series: 'node_memory_MemAvailable_bytes{job="node_exporter",instance="192.0.2.30:9100"}'
+        values: "5x40"
+      - series: 'up{job="node_exporter",instance="192.0.2.30:9100"}'
+        values: "1x40"
     alert_rule_test:
       - eval_time: 8m
         alertname: MemoriaAlta
@@ -374,9 +421,17 @@ tests:
               job: node_exporter
               instance: HV1
               role: hipervisor
+              nodename: NO-HV1
             exp_annotations:
-              summary: "Memória alta em HV1"
-              description: "HV1 está com 95% da memória em uso há mais de 10 minutos."
+              summary: "Memória alta em NO-HV1"
+              description: "NO-HV1 está com 95% da memória em uso há mais de 10 minutos."
+          - exp_labels:
+              severity: aviso
+              job: node_exporter
+              instance: "192.0.2.30:9100"
+            exp_annotations:
+              summary: "Memória alta em 192.0.2.30:9100"
+              description: "192.0.2.30:9100 está com 95% da memória em uso há mais de 10 minutos."
 
   # ---------------------------------------------------------------- Swarm
   - name: NoDoSwarmSumiu dispara quando o cadvisor responde em menos de 2 nós

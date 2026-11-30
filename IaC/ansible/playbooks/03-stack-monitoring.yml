@@ -280,6 +280,73 @@
       loop_control:
         label: "{{ item.item }}"
 
+    # =====================================================================
+    # CONFERÊNCIA PÓS-DEPLOY: o que a stack IMPLANTADA tem, não o checkout local
+    # =====================================================================
+    # ⚠️ Os sidecars (regras, config do Alertmanager) saem do checkout local, mas o
+    # compose sai do `github_repo_branch` REMOTO. Com o `main` remoto sem o compose
+    # novo, tudo acima passaria verde: o Prometheus é recriado com `rule_files`
+    # apontando para um caminho que o compose antigo não monta (sobe, devolve
+    # `groups: []`, sem erro), e o laço de recriar acima engole a falta de
+    # `alertmanager` e `ntfy` sob `failed_when: false`. Sem alerta algum e sem
+    # nenhum aviso. Estas tasks tornam a falha BARULHENTA, no molde da conferência
+    # do Traefik no 02. `retries`/`delay` porque os serviços acabaram de ser
+    # criados ou recriados.
+    - name: Consultar os serviços de alerta implantados (alertmanager e ntfy)
+      ansible.builtin.command:
+        argv:
+          - docker
+          - service
+          - inspect
+          - --format
+          - '{{ "{{" }}.Spec.Name{{ "}}" }}'
+          - "monitoring_{{ item }}"
+      loop:
+        - alertmanager
+        - ntfy
+      register: _servicos_alerta
+      changed_when: false
+      failed_when: false
+      until: _servicos_alerta.rc == 0
+      retries: 12
+      delay: 5
+
+    - name: Conferir que a stack implantada tem os serviços alertmanager e ntfy
+      ansible.builtin.assert:
+        that:
+          - _servicos_alerta.results | map(attribute='rc') | select('ne', 0) | list | length == 0
+        fail_msg: >-
+          A stack implantada não tem monitoring_alertmanager e monitoring_ntfy. Causa
+          provável: o `main` do repositório remoto não tem o compose novo — faça o
+          push do `main` e rode o playbook de novo. Sem isto, nenhum alerta chega ao
+          celular.
+        quiet: true
+
+    - name: Consultar as regras carregadas no Prometheus implantado
+      ansible.builtin.shell: |
+        cid=$(docker ps -q -f 'name=^monitoring_prometheus\.')
+        test -n "$cid" && docker exec "$cid" wget -qO- http://localhost:9090/api/v1/rules
+      register: _regras_prometheus
+      changed_when: false
+      failed_when: false
+      until: >-
+        _regras_prometheus.rc == 0 and
+        (_regras_prometheus.stdout | from_json).data.groups | length > 0
+      retries: 12
+      delay: 5
+
+    - name: Conferir que o Prometheus implantado carregou as regras de alerta
+      ansible.builtin.assert:
+        that:
+          - _regras_prometheus.rc == 0
+          - (_regras_prometheus.stdout | from_json).data.groups | length > 0
+        fail_msg: >-
+          O Prometheus implantado não carregou nenhum grupo de regras (`/api/v1/rules`
+          vazio): o compose implantado não monta as regras. Causa provável: o `main`
+          do repositório remoto não tem o compose novo — faça o push do `main` e
+          rode o playbook de novo. Sem isto, o Prometheus roda sem alerta e sem erro.
+        quiet: true
+
     - name: Exibir status do Monitoramento
       ansible.builtin.debug:
         msg: "📊 Stack de Monitoramento (Grafana/Loki/Prometheus/Alloy) cadastrada no Portainer!"

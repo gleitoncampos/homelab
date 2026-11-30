@@ -83,9 +83,9 @@
     # Mesma razão, para o middleware que protege o ntfy: sem lista, a rota do
     # ntfy (stack monitoring) ficaria sem a restrição de origem.
     #
-    # ⚠️ Também barra QUALQUER item que sobreponha 100.64.0.0/10 (CGNAT da VPN
-    # corporativa): o padrão herda `traefik_admin_cidrs`, que vem do 99-local.yml
-    # editado à mão, e a faixa da VPN ali abriria o ntfy à rede toda dela (assim
+    # ⚠️ Também barra QUALQUER item que sobreponha 100.64.0.0/10 (CGNAT, a faixa da
+    # tailnet do Tailscale): o padrão herda `traefik_admin_cidrs`, que vem do 99-local.yml
+    # editado à mão, e a faixa da tailnet ali abriria o ntfy à tailnet toda (assim
     # como `0.0.0.0/0` ou `100.0.0.0/8`). Aritmética de octetos em Jinja puro,
     # sem coleção nem biblioteca nova: início e fim de cada bloco contra
     # 100.64.0.0 (1681915904) e 100.127.255.255 (1686110207). Sem `/`, vale /32.
@@ -110,9 +110,9 @@
           - ntfy_cidrs_cgnat | trim == ''
         fail_msg: >-
           traefik_ntfy_cidrs inválida: não definida, não é lista, vazia, ou
-          sobrepõe 100.64.0.0/10 (CGNAT da VPN; itens: {{ ntfy_cidrs_cgnat | default('') | trim }}).
+          sobrepõe 100.64.0.0/10 (CGNAT, tailnet do Tailscale; itens: {{ ntfy_cidrs_cgnat | default('') | trim }}).
           Sem lista o middleware rede-ntfy barra todo acesso ao ntfy pelo
-          Traefik; com a faixa da VPN ele o abre à rede dela. O padrão do
+          Traefik; com a faixa da tailnet ele o abre à rede toda dela. O padrão do
           inventário é traefik_admin_cidrs.
   tasks:
     - name: Criar rede overlay externa traefik_public

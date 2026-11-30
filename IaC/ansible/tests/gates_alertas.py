@@ -18,6 +18,11 @@ Duas camadas, como nos outros gates deste repositório:
    (task extraída do playbook, rodada com `ansible-playbook` contra uma senha
    sintética com `'`, `$`, `\\` e espaço, relida byte a byte). Cada sonda tem
    controle negativo dentro do próprio gate: a rota sabotada tem de reprovar.
+4. INIBIÇÃO e CONFERÊNCIA PÓS-DEPLOY: o Alertmanager da imagem fixada sobe com o config e
+   recebe alertas pela API (só `AlvoFora` cala o aviso da mesma instância; crítico
+   qualquer não; a regra antiga, sabotada, tem de ser detectada); as tasks de assert
+   do 03 (serviços alertmanager/ntfy, regras carregadas no Prometheus) rodam contra
+   resultados sintéticos e falham com a causa provável (main remoto sem o compose novo).
 """
 import os
 import re
@@ -43,7 +48,7 @@ PLAYBOOK = REPO / "IaC/ansible/playbooks/03-stack-monitoring.yml"
 ALL_YML = REPO / "IaC/ansible/inventories/_common/all.yml"
 
 SEVERIDADES = {"critico", "aviso"}
-OBRIGATORIOS = {"Watchdog", "AlvoFora", "NobreakNaBateria", "NobreakBateriaBaixa", "WanGatewayDown",
+OBRIGATORIOS = {"Watchdog", "AlvoFora", "NobreakNaBateria", "NobreakBateriaBaixa", "WanDpingerSemResposta",
                 "WanPerdaAlta", "WanTextfileParado", "DiscoQuaseCheio", "DiscoEnchendo", "MemoriaAlta",
                 "NoDoSwarmSumiu"}
 
@@ -89,6 +94,35 @@ if "AlvoFora" in regras:
     checar(re.search(r'role\s*!=\s*"gpu"|role\s*!~\s*"[^"]*gpu[^"]*"', _e) is not None,
            "AlvoFora exclui role=gpu (hulk, sob demanda)")
     checar(re.search(r'job\s*!~\s*"statuspage_[^"]*"', _e) is not None, "AlvoFora exclui os jobs statuspage_*")
+
+# WanDpingerSemResposta: `opnsense_gateway_up` mede "o socket do dpinger respondeu", não
+# "a WAN está fora" (vale 1 com 100% de perda). Crítico aqui acordaria por um sinal
+# que não prova nada, e o nome antigo prometia o que a métrica não entrega.
+checar("WanGatewayDown" not in regras, "o alerta WanGatewayDown (nome que mentia) não existe mais")
+if "WanDpingerSemResposta" in regras:
+    _g, _r = regras["WanDpingerSemResposta"][0]
+    checar((_r.get("labels") or {}).get("severity") == "aviso" and _g == "alertas-avisos",
+           f"WanDpingerSemResposta é AVISO, no grupo de avisos (grupo {_g}, severity {(_r.get('labels') or {}).get('severity')})")
+    checar("Não prova que a WAN caiu" in _r["annotations"]["description"] and "fora" not in _r["annotations"]["summary"],
+           "WanDpingerSemResposta: o texto diz o que a métrica mede (dpinger sem resposta), não 'gateway fora'")
+
+# O "onde" do texto é o nome do nó (instance é IP de overlay nos jobs dns_sd): as três
+# regras por nó fazem o join com node_uname_info SEM perder alerta (fallback) e usam
+# `nodename` no texto. AlvoFora (alvo caído não tem node_uname_info) e NoDoSwarmSumiu não.
+for _nome in ("DiscoQuaseCheio", "DiscoEnchendo", "MemoriaAlta"):
+    if _nome in regras:
+        _r = regras[_nome][0][1]
+        _e = re.sub(r"\s+", " ", _r["expr"])
+        checar("group_left (nodename)" in _e and "max by (instance, nodename) (node_uname_info)" in _e,
+               f"{_nome}: join com node_uname_info (group_left nodename, uma série por instância)")
+        checar("or on (instance)" in _e and "max by (instance) (up)" in _e,
+               f"{_nome}: o join tem fallback para instância sem node_uname_info (o alerta não some)")
+        _txt = _r["annotations"]["summary"] + _r["annotations"]["description"]
+        checar("$labels.nodename" in _txt and "{{ or $labels.nodename $labels.instance }}" in _r["annotations"]["summary"],
+               f"{_nome}: o texto usa o nome do nó e cai para instance")
+for _nome in ("AlvoFora", "NoDoSwarmSumiu"):
+    if _nome in regras:
+        checar("node_uname_info" not in regras[_nome][0][1]["expr"], f"{_nome} não depende de node_uname_info")
 
 print("Cobertura dos testes:")
 _testado = set()
@@ -161,6 +195,13 @@ checar((_por_sev.get("critico") or {}).get("receiver") == "ntfy-critico" and (_p
        "rota severity=critico -> ntfy-critico com group_wait 5s")
 checar((_por_sev.get("aviso") or {}).get("receiver") == "ntfy-aviso" and (_por_sev.get("aviso") or {}).get("group_wait") == "30s",
        "rota severity=aviso -> ntfy-aviso com group_wait 30s")
+_inib = AM.get("inhibit_rules") or []
+checar(len(_inib) == 1 and matchers(_inib[0].get("source_matchers")) == {"alertname": "AlvoFora"}
+       and matchers(_inib[0].get("target_matchers")) == {"severity": "aviso"} and _inib[0].get("equal") == ["instance"],
+       "inibição: só AlvoFora cala os avisos da mesma instância (fonte alertname=AlvoFora, alvo severity=aviso, equal [instance]); "
+       "crítico qualquer NÃO cala o aviso")
+checar((_por_sev.get("critico") or {}).get("repeat_interval") == "4h" and (_por_sev.get("aviso") or {}).get("repeat_interval") == "12h",
+       "repeat_interval 4h no crítico (priority=5 a 1h tocaria 24x por dia) e 12h no aviso")
 for _i in AM.get("inhibit_rules", []):
     _usados = set(matchers(_i.get("source_matchers"))) | set(matchers(_i.get("target_matchers"))) | set(_i.get("equal", []))
     checar(_usados <= AM_ROTULOS_EXISTENTES, f"inibição só entre rótulos que existem hoje ({sorted(_usados)})")
@@ -215,6 +256,38 @@ if len(_senha) == 1 and len(_dados) == 1:
     _recria = next(t for t in _tasks if t.get("name", "").startswith("Recriar os serviços"))
     checar(_ts.get("register") is not None and f"{_ts.get('register')}.changed" in str(_recria.get("loop", "")),
            "senha trocada recria o serviço (bind mount de arquivo por inode)")
+# Conferência PÓS-DEPLOY (o `main` remoto sem o compose novo deixava o play verde e sem
+# alerta algum): consulta e assert, DEPOIS do deploy e do recriar, `changed_when: false`.
+_nomes = [t.get("name", "") for t in _tasks]
+
+
+def _tarefa(prefixo):
+    return next((t for t in _tasks if t.get("name", "").startswith(prefixo)), None)
+
+
+_cs_serv = _tarefa("Consultar os serviços de alerta implantados")
+_as_serv = _tarefa("Conferir que a stack implantada tem os serviços alertmanager e ntfy")
+_cs_reg = _tarefa("Consultar as regras carregadas no Prometheus implantado")
+_as_reg = _tarefa("Conferir que o Prometheus implantado carregou as regras de alerta")
+checar(all(t is not None for t in (_cs_serv, _as_serv, _cs_reg, _as_reg)),
+       "playbook 03: as 4 tasks da conferência pós-deploy (serviços e regras) existem")
+if all(t is not None for t in (_cs_serv, _as_serv, _cs_reg, _as_reg)):
+    _i = [_tasks.index(t) for t in (_cs_serv, _as_serv, _cs_reg, _as_reg)]
+    _i_recria = _nomes.index(_recria["name"])
+    _i_exibe = next(i for i, n in enumerate(_nomes) if n.startswith("Exibir status do Monitoramento"))
+    checar(_i_deploy < _i_recria < min(_i) and _i == sorted(_i) and max(_i) < _i_exibe,
+           "a conferência pós-deploy vem DEPOIS do deploy e do recriar, na ordem consulta -> assert")
+    checar(_cs_serv.get("changed_when") is False and _cs_reg.get("changed_when") is False,
+           "as consultas da conferência têm changed_when: false")
+    checar(_cs_serv.get("retries") and _cs_reg.get("retries") and _cs_serv.get("until") and _cs_reg.get("until"),
+           "as consultas esperam (until/retries): o serviço acabou de ser criado ou recriado")
+    _am = re.escape(r"monitoring_prometheus\.")
+    checar(re.search(_am, str(_cs_reg["ansible.builtin.shell"])) is not None and "/api/v1/rules" in str(_cs_reg["ansible.builtin.shell"]),
+           "a consulta das regras roda no container do Prometheus (âncora ^monitoring_prometheus\\.) em /api/v1/rules")
+    for _t in (_as_serv, _as_reg):
+        _fm = str((_t.get("ansible.builtin.assert") or {}).get("fail_msg", ""))
+        checar("`main`" in _fm and "push" in _fm, f"{_t['name'][:50]}...: fail_msg diz a causa provável (main remoto sem o compose novo)")
+
 _req = []
 for _pt in _play.get("pre_tasks", []):
     _req += (_pt.get("vars") or {}).get("required_secrets", [])
@@ -264,6 +337,40 @@ elif len(_senha) == 1:
         _ruim["ansible.builtin.copy"]["content"] = _ruim["ansible.builtin.copy"]["content"] + "\n"
         _lido, _ = entregar_senha(_ruim, Path(_d))
         checar(_lido is not None and _lido != SENHA_SINTETICA.encode(), "controle negativo: newline a mais no content é detectado")
+
+# A conferência pós-deploy EXECUTADA: as tasks de assert extraídas do playbook rodam
+# contra resultados sintéticos. Estado bom passa; `groups: []` e serviço ausente FALHAM
+# com a causa provável (a falha é barulhenta, não silenciosa).
+def conferir(task, variaveis):
+    with tempfile.TemporaryDirectory() as d:
+        pasta = Path(d)
+        jogo = [{"hosts": "localhost", "gather_facts": False, "connection": "local",
+                 "vars": variaveis, "tasks": [copy.deepcopy(task)]}]
+        (pasta / "jogo.yml").write_text(yaml.safe_dump(jogo), encoding="utf-8")
+        env = dict(os.environ, ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_UNPARSED_WARNING="False",
+                   ANSIBLE_CONFIG=str(pasta / "inexistente.cfg"), ANSIBLE_NOCOLOR="1")
+        r = subprocess.run(["ansible-playbook", "-i", "localhost,", str(pasta / "jogo.yml")],
+                           capture_output=True, text=True, cwd=pasta, env=env)
+        return r.returncode, r.stdout + r.stderr
+
+
+if shutil.which("ansible-playbook") is not None and _as_reg is not None and _as_serv is not None:
+    print("Conferência pós-deploy (execução):")
+    _ok = json.dumps({"status": "success", "data": {"groups": [{"name": "alertas-criticos"}]}})
+    _vazio = json.dumps({"status": "success", "data": {"groups": []}})
+    _rc, _ = conferir(_as_reg, {"_regras_prometheus": {"rc": 0, "stdout": _ok}})
+    checar(_rc == 0, "Prometheus com grupo de regras passa na conferência")
+    _rc, _out = conferir(_as_reg, {"_regras_prometheus": {"rc": 0, "stdout": _vazio}})
+    checar(_rc != 0 and "`main` do repositório remoto" in _out, "Prometheus com `groups: []` FALHA, com a causa provável")
+    _rc, _ = conferir(_as_serv, {"_servicos_alerta": {"results": [{"rc": 0}, {"rc": 0}]}})
+    checar(_rc == 0, "alertmanager e ntfy presentes passam na conferência")
+    _rc, _out = conferir(_as_serv, {"_servicos_alerta": {"results": [{"rc": 0}, {"rc": 1}]}})
+    checar(_rc != 0 and "`main` do repositório remoto" in _out, "ntfy ausente FALHA, com a causa provável")
+    # Controle negativo: sem o assert (task apagada) o estado ruim passaria; a sonda o vê.
+    _sem = copy.deepcopy(_as_reg)
+    _sem["ansible.builtin.assert"]["that"] = ["true"]
+    _rc, _ = conferir(_sem, {"_regras_prometheus": {"rc": 0, "stdout": _vazio}})
+    checar(_rc == 0, "controle negativo: assert enfraquecido deixa `groups: []` passar (a sonda distingue)")
 
 if shutil.which("docker") is None:
     if os.environ.get("CI"):
@@ -350,6 +457,62 @@ for _nome, _cfg in (("Watchdog depois das rotas de severity", _sab_ordem), ("Wat
     with tempfile.TemporaryDirectory() as _d:
         _got = receptores(pasta_com_config(_d, _cfg), alertname="Watchdog", severity="aviso")
         checar(_got != ["nulo"] and not _got[0].startswith("ERRO"), f"controle negativo: {_nome} é detectado (veio {_got})")
+
+# Inibição EXECUTADA: o Alertmanager da imagem fixada sobe com o config e recebe alertas
+# pela API. Só `AlvoFora` pode calar o aviso da mesma instância; um crítico qualquer
+# (DiscoQuaseCheio) não. O destino do webhook não resolve fora do Swarm: a falha de
+# entrega é irrelevante, o que se lê é o estado `inhibitedBy` dos alertas recebidos.
+def inibidos(texto_config, alertas):
+    """Sobe o Alertmanager, posta `alertas` e devolve {alertname: inhibitedBy não vazio}."""
+    import time
+    import urllib.request
+    with tempfile.TemporaryDirectory() as d:
+        pasta = pasta_com_config(d, texto_config)
+        r = subprocess.run(["docker", "run", "-d", "--rm", "-p", "127.0.0.1::9093", "-v", f"{pasta}:/etc/alertmanager:ro",
+                            IMG_AM, "--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/tmp/am",
+                            "--cluster.listen-address="], capture_output=True, text=True)
+        cid = r.stdout.strip()
+        if r.returncode != 0 or not cid:
+            return {"ERRO": (r.stdout + r.stderr)[-300:]}
+        try:
+            porta = subprocess.run(["docker", "port", cid, "9093/tcp"], capture_output=True, text=True).stdout.split(":")[-1].strip()
+            base = f"http://127.0.0.1:{porta}/api/v2/alerts"
+            for _ in range(40):
+                try:
+                    urllib.request.urlopen(base, timeout=2).read()
+                    break
+                except Exception:
+                    time.sleep(0.5)
+            req = urllib.request.Request(base, data=json.dumps([{"labels": a} for a in alertas]).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            urllib.request.urlopen(req, timeout=5).read()
+            time.sleep(1)
+            got = json.loads(urllib.request.urlopen(base, timeout=5).read())
+            return {a["labels"]["alertname"]: bool(a["status"]["inhibitedBy"]) for a in got}
+        finally:
+            subprocess.run(["docker", "rm", "-f", cid], capture_output=True)
+
+
+_X = "192.0.2.10:9100"
+_so_critico = [dict(alertname="DiscoQuaseCheio", severity="critico", instance=_X),
+               dict(alertname="DiscoEnchendo", severity="aviso", instance=_X),
+               dict(alertname="MemoriaAlta", severity="aviso", instance=_X)]
+_alvo_fora = [dict(alertname="AlvoFora", severity="critico", instance=_X),
+              dict(alertname="MemoriaAlta", severity="aviso", instance=_X),
+              dict(alertname="MemoriaAlta", severity="aviso", instance="192.0.2.99:9100")]
+print("Inibição (execução):")
+_g1 = inibidos(AM_TEXTO, _so_critico)
+checar(_g1 == {"DiscoQuaseCheio": False, "DiscoEnchendo": False, "MemoriaAlta": False},
+       f"crítico qualquer (DiscoQuaseCheio) NÃO cala os avisos da mesma instância (veio {_g1})")
+_g2 = inibidos(AM_TEXTO, _alvo_fora[:2])
+checar(_g2 == {"AlvoFora": False, "MemoriaAlta": True}, f"AlvoFora CALA o aviso da mesma instância (veio {_g2})")
+_g3 = inibidos(AM_TEXTO, [_alvo_fora[0], _alvo_fora[2]])
+checar(_g3 == {"AlvoFora": False, "MemoriaAlta": False}, f"AlvoFora NÃO cala o aviso de OUTRA instância (veio {_g3})")
+# Controle negativo: a regra antiga (fonte severity=critico) TEM de calar o aviso no primeiro caso.
+_antiga = copy.deepcopy(AM)
+_antiga["inhibit_rules"][0]["source_matchers"] = ['severity="critico"']
+_gn = inibidos(yaml.safe_dump(_antiga, sort_keys=False), _so_critico)
+checar(_gn.get("DiscoEnchendo") is True, f"controle negativo: a inibição por severity=critico cala o aviso e é detectada (veio {_gn})")
 
 if falhas:
     sys.exit(f"\n✗ gates-alertas: {len(falhas)} falha(s)")

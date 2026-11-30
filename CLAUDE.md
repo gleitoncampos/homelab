@@ -489,7 +489,7 @@ sintaxe. Docker ausente vira aviso e não falha, mesma convenção dos linters.
 Notificação de alerta tem dois gates próprios: `gates-alertas` (regras testadas com
 o `promtool` e o Alertmanager conferido com o `amtool`, na imagem que o compose fixa)
 e `gates-notificacao` (o ntfy em `deny-all`, a ACL, os hashes fora do log, e a rota
-`rede-ntfy` do Traefik restrita e sem a faixa CGNAT da VPN). Os dois afirmam a forma
+`rede-ntfy` do Traefik restrita e sem a faixa CGNAT da tailnet do Tailscale). Os dois afirmam a forma
 do alvo real e têm controle negativo dentro do gate. ⚠️ Limite conhecido da fase 1: o
 ntfy vive em casa e o celular o alcança pela rota de sub-rede do Tailscale via
 firewall — alerta sobre o firewall ou o link de casa caindo não chega; heartbeat

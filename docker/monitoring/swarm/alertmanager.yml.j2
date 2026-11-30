@@ -24,19 +24,24 @@ route:
         - severity="critico"
       receiver: ntfy-critico
       group_wait: 5s
-      repeat_interval: 1h
+      # 4h: com `priority=5` a 1h o mesmo crítico tocaria 24 vezes por dia, o
+      # alerta barulhento que o desenho quer evitar. Um crítico de dias (disco
+      # cheio) ainda volta a cada 4h, sem virar ruído.
+      repeat_interval: 4h
     - matchers:
         - severity="aviso"
       receiver: ntfy-aviso
       group_wait: 30s
       repeat_interval: 12h
 
-# Crítico na mesma instância cala o aviso dela: se o alvo caiu, "memória alta" é
-# ruído. Só rótulos que existem hoje (`severity`, `instance`); sem inibição entre
+# Alvo fora cala os avisos da MESMA instância: se o alvo caiu, "memória alta" é ruído.
+# ⚠️ A fonte é `AlvoFora`, NÃO `severity="critico"`: um crítico qualquer (disco quase
+# cheio há semanas) calaria todos os avisos da máquina inteira, e ela ficaria às cegas.
+# Só rótulos que existem hoje (`alertname`, `severity`, `instance`); sem inibição entre
 # hipervisor e convidado nesta fase, porque nenhum rótulo liga os dois.
 inhibit_rules:
   - source_matchers:
-      - severity="critico"
+      - alertname="AlvoFora"
     target_matchers:
       - severity="aviso"
     equal: [instance]
