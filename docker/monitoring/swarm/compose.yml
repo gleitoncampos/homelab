@@ -270,6 +270,40 @@ services:
     networks:
       - monitoring
 
+  # Entrega os alertas do Prometheus ao ntfy (webhook, rotas por `severity` em
+  # alertmanager.yml.j2). Sem porta publicada e sem Traefik: o Prometheus o
+  # alcança pela overlay `monitoring` (tasks.monitoring_alertmanager:9093).
+  alertmanager:
+    image: quay.io/prometheus/alertmanager:v0.35.1
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+      # Instância única: sem isto o Alertmanager abre o gossip (:9094) e tenta
+      # achar pares que não existem. Vazio desliga o cluster.
+      - "--cluster.listen-address="
+    volumes:
+      - /srv/containers/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      # Senha do usuário `alertmanager` no ntfy, lida via `password_file`.
+      # Entregue pelo playbook 03 com modo 0400 e dono nobody (65534:65534,
+      # o usuário da imagem, medido com `id`).
+      - /srv/containers/alertmanager/ntfy-senha:/etc/alertmanager/ntfy-senha:ro
+      # Silêncios e estado de notificação: sem volume, cada recriação do serviço
+      # (e o playbook a faz a cada mudança de config) zera os silêncios.
+      - /srv/containers/alertmanager/data:/alertmanager
+    deploy:
+      # ⚠️ No manager: config e senha são entregues pelo playbook 03, que só
+      # roda nos managers, e /srv/containers é disco LOCAL.
+      placement:
+        constraints: [node.role == manager]
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M
+      restart_policy:
+        condition: any
+    networks:
+      - monitoring
+
   loki:
     image: grafana/loki:3.7.6
     volumes:

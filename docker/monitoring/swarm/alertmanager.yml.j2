@@ -1,0 +1,65 @@
+# Alertmanager da stack `monitoring`: recebe os alertas do Prometheus
+# (alertas/alertas.yml) e os entrega ao ntfy, que empurra para o celular.
+# Testado por `make gates-alertas` (amtool check-config e routes test).
+#
+# O rótulo `severity` das regras decide o tópico: `critico` (acorda) ou `aviso`
+# (lê quando puder). A senha NUNCA está aqui: o Alertmanager a lê de
+# `password_file`, um arquivo que o playbook 03 entrega com modo 0400.
+global:
+  resolve_timeout: 5m
+
+route:
+  # ⚠️ O receptor padrão é o do celular, não o `nulo`: alerta sem `severity`
+  # (regra nova com o rótulo esquecido) chega como aviso em vez de sumir.
+  receiver: ntfy-aviso
+  group_by: [alertname, instance]
+  routes:
+    # ⚠️ A ORDEM importa: o `Watchdog` tem `severity: aviso` (o gate das regras exige
+    # severity válida em todas), então só esta rota, ANTES das de severity, o segura.
+    # Invertida, o alerta que sempre dispara chegaria ao celular a cada repeat_interval.
+    - matchers:
+        - alertname="Watchdog"
+      receiver: nulo
+    - matchers:
+        - severity="critico"
+      receiver: ntfy-critico
+      group_wait: 5s
+      repeat_interval: 1h
+    - matchers:
+        - severity="aviso"
+      receiver: ntfy-aviso
+      group_wait: 30s
+      repeat_interval: 12h
+
+# Crítico na mesma instância cala o aviso dela: se o alvo caiu, "memória alta" é
+# ruído. Só rótulos que existem hoje (`severity`, `instance`); sem inibição entre
+# hipervisor e convidado nesta fase, porque nenhum rótulo liga os dois.
+inhibit_rules:
+  - source_matchers:
+      - severity="critico"
+    target_matchers:
+      - severity="aviso"
+    equal: [instance]
+
+receivers:
+  # Destino do Watchdog: recebe e descarta. O Watchdog existe para provar que a
+  # cadeia Prometheus -> Alertmanager está viva, não para tocar o celular.
+  - name: nulo
+  - name: ntfy-critico
+    webhook_configs:
+      - send_resolved: true
+        # `priority=5` na URL porque o template embutido `alertmanager` do ntfy não
+        # documenta prioridade; sem isso o tópico crítico chegaria com a padrão.
+        url: "http://monitoring_ntfy:80/critico?template=alertmanager&priority=5"
+        http_config:
+          basic_auth:
+            username: alertmanager
+            password_file: /etc/alertmanager/ntfy-senha
+  - name: ntfy-aviso
+    webhook_configs:
+      - send_resolved: true
+        url: "http://monitoring_ntfy:80/aviso?template=alertmanager"
+        http_config:
+          basic_auth:
+            username: alertmanager
+            password_file: /etc/alertmanager/ntfy-senha

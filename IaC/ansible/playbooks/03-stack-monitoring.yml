@@ -43,6 +43,7 @@
           - grafana_admin_password
           - pve_exporter_user
           - pve_exporter_password
+          - ntfy_alertmanager_password
   tasks:
     # A stack sobe pelo Portainer a partir do Git, mas os arquivos de
     # configuração dos sidecars são BIND MOUNT do host: o compose monta
@@ -123,6 +124,34 @@
         mode: '0644'
       register: regras_alertas
 
+    # O Alertmanager roda como `nobody` (65534:65534 na imagem fixada no compose,
+    # MEDIDO com `docker run --entrypoint id`; o gates-alertas confere o número
+    # contra a imagem a cada rodada). Dono errado aqui não dá erro de deploy: o
+    # container sobe e falha ao abrir o arquivo da senha ou ao gravar o estado.
+    - name: Criar o diretório de dados do Alertmanager (silêncios e estado)
+      ansible.builtin.file:
+        path: /srv/containers/alertmanager/data
+        state: directory
+        owner: "65534"
+        group: "65534"
+        mode: '0755'
+
+    # `content` e não `template`: o arquivo é SÓ a senha, sem newline (o
+    # Alertmanager lê `password_file` e apara espaço nas pontas). `diff: false` e
+    # `no_log` porque `copy` imprime o conteúdo no diff; 0400 basta, só o
+    # container (65534) lê. Troca de senha = inode novo, então entra no recriar
+    # abaixo. O gate executa esta task contra uma senha com `'`, `$`, `\` e espaço.
+    - name: Entregar a senha do Alertmanager no ntfy
+      ansible.builtin.copy:
+        content: "{{ ntfy_alertmanager_password }}"
+        dest: /srv/containers/alertmanager/ntfy-senha
+        owner: "65534"
+        group: "65534"
+        mode: '0400'
+      diff: false
+      no_log: true
+      register: senha_alertmanager
+
     - name: Fazer Login na API do Portainer
       ansible.builtin.include_tasks: "../tasks/portainer_login.yml"
 
@@ -191,10 +220,12 @@
           - "monitoring_{{ item }}"
       # `regras_alertas` é a cópia de um DIRETÓRIO: devolve um dicionário só
       # (`changed` agregado), sem `results` nem `item`. Entra como um resultado
-      # sintético com a forma dos outros, mapeado para o `prometheus`.
+      # sintético com a forma dos outros, mapeado para o `prometheus`. O mesmo vale
+      # para `senha_alertmanager` (um arquivo fora de `monitoring_sidecar_files`).
       loop: >-
         {{ (sidecar_render.results | default([]) + sidecar_copia.results | default([])
-            + [{'changed': regras_alertas.changed | default(false), 'item': {'servico': 'prometheus'}}])
+            + [{'changed': regras_alertas.changed | default(false), 'item': {'servico': 'prometheus'}},
+               {'changed': senha_alertmanager.changed | default(false), 'item': {'servico': 'alertmanager'}}])
            | selectattr('changed')
            | map(attribute='item.servico')
            | unique | list }}
