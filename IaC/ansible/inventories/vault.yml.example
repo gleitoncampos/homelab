@@ -182,7 +182,8 @@ proxmox_alert_email: "TROCAR-voce@exemplo.com"
 # Três usuários, uma senha cada: `alertmanager` e `nut` (upssched) só ESCREVEM
 # nos tópicos; `celular` só LÊ (é a que se digita no app do ntfy). Mínimo de 16.
 # O servidor lê o HASH bcrypt, nunca a senha; cada hash tem de ser o da senha
-# acima dele. O bootstrap gera as seis chaves; à mão: `make bootstrap ARGS=--senhas`.
+# acima dele. O bootstrap gera as seis chaves. Rotação: `--senhas` só repergunta a do celular;
+# as outras duas pedem apagar a senha E o hash do usuário e rodar `make bootstrap`.
 ntfy_alertmanager_password: "TROCAR-senha-do-alertmanager-no-ntfy"
 ntfy_celular_password: "TROCAR-senha-do-celular-no-ntfy"
 ntfy_nut_password: "TROCAR-senha-do-nut-no-ntfy"

@@ -399,7 +399,9 @@ task própria e antes do deploy: o diretório de regras de alerta (`docker/monit
 `diff: false` por levar hashes bcrypt). Mudança em qualquer um deles recria o serviço correspondente. Exige no Vault
 `ntfy_alertmanager_password` e os hashes de `ntfy_alertmanager`, `ntfy_celular` e `ntfy_nut`, e injeta `FQDN_NTFY`
 (de `fqdn_ntfy`) na stack. O `make bootstrap` gera as seis chaves `ntfy_*` (três senhas e três hashes bcrypt; o hash
-acompanha a senha, e `make bootstrap ARGS=--senhas` troca as senhas e recalcula os hashes).
+acompanha a senha). Rotação: `make bootstrap ARGS=--senhas` troca só a senha de pessoa, a do `celular` (o hash acompanha);
+as do `alertmanager` e do `nut` são preservadas, então, para trocá-las, apague do vault as DUAS chaves do usuário
+(`ntfy_<usuario>_password` e `_password_hash`) e rode `make bootstrap`; apagar só a senha deixa o hash antigo.
 
 O `07-nut-ups.yml` passou a exigir `ntfy_nut_password` e o `curl` no nó, e grava `/etc/nut/ntfy.cred` (formato netrc,
 dono `nut`, 0400, `no_log`) para o `upssched-cmd` avisar o ntfy direto quando o nobreak vai para a bateria (`ONBATT`),
