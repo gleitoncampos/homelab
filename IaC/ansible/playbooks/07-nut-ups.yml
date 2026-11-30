@@ -71,6 +71,23 @@
         required_secrets:
           - nut_monitor_password
           - nut_secondary_password
+          - ntfy_nut_password
+
+    # O upssched-cmd avisa o ntfy com `curl` (avisar-ntfy). Sem ele o aviso
+    # direto morreria calado num logger; falhar aqui é o comportamento certo.
+    - name: Conferir que o curl existe neste nó
+      ansible.builtin.stat:
+        path: /usr/bin/curl
+      register: nut_curl
+
+    - name: Exigir o curl para o aviso direto ao ntfy
+      ansible.builtin.assert:
+        that:
+          - nut_curl.stat.exists
+        fail_msg: >-
+          /usr/bin/curl não existe em {{ inventory_hostname }}. O aviso direto
+          do upssched ao ntfy depende dele: `apt install curl` e rode de novo.
+        quiet: true
 
     - name: Detectar se este nó tem o cabo USB do nobreak
       ansible.builtin.include_tasks: "../tasks/detect_nut_primary.yml"
@@ -355,6 +372,20 @@
       ansible.builtin.command:
         cmd: systemd-tmpfiles --create /etc/tmpfiles.d/iac-nut.conf
       changed_when: false
+
+    # Credencial do usuário `nut` do ntfy (só publica em `critico` e `aviso`),
+    # em formato netrc para `curl --netrc-file`: passar `-u` poria a senha no
+    # `ps`. Dono `nut` (quem roda o upssched-cmd), 0400. Sem diff nem log: o
+    # conteúdo é a senha. Trava em tests/gates_nut.py.
+    - name: Entregar a credencial do ntfy ao upssched
+      ansible.builtin.copy:
+        content: "machine {{ fqdn_ntfy }} login nut password {{ ntfy_nut_password }}\n"
+        dest: "{{ nut_sysconfdir }}/ntfy.cred"
+        owner: nut
+        group: nut
+        mode: '0400'
+      no_log: true
+      diff: false
 
     - name: Configurar o upssched e o comando dele  # noqa: no-relative-paths
       ansible.builtin.template:

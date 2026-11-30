@@ -5,6 +5,13 @@
 # exige root, e não há sudo nos nós). Só deixa um PEDIDO na fila; quem executa
 # é o iac-nut-convidados.service (root), acionado pela unit .path que vigia a
 # fila.
+#
+# `avisar-ntfy` é independente da fila: publica direto no ntfy (tópico
+# `critico`) pelo FQDN, via Traefik, com a credencial em netrc
+# ({{ nut_sysconfdir }}/ntfy.cred, só o usuário nut lê). O curl vai para segundo
+# plano com os três descritores redirecionados: o upssched não espera por ele e
+# o pipe do upsmon não fica preso. Falha de rede vira só uma linha de log; este
+# ramo nunca muda o código de saída nem atrasa os outros.
 fila="{{ nut_iac_run_dir }}/fila"
 case "$1" in
   parar-convidados)
@@ -14,6 +21,19 @@ case "$1" in
   religar-convidados)
     logger -t upssched-cmd "energia de volta: pedindo para religar os convidados (se foram parados)"
     : > "$fila/religar"
+    ;;
+  avisar-ntfy)
+    logger -t upssched-cmd "ONBATT: avisando o ntfy direto (upssched)"
+    (
+      curl --silent --show-error --connect-timeout 3 --max-time 8 \
+        --netrc-file {{ nut_sysconfdir }}/ntfy.cred \
+        -H "Title: upssched $(hostname): nobreak na bateria" \
+        -H "Priority: 5" \
+        -H "Tags: rotating_light" \
+        -d "upssched em $(hostname): o nobreak foi para a bateria" \
+        https://{{ fqdn_ntfy }}/critico \
+        || logger -t upssched-cmd "falha ao avisar o ntfy (curl rc=$?)"
+    ) </dev/null >/dev/null 2>&1 &
     ;;
   *)
     logger -t upssched-cmd "evento desconhecido: $1"

@@ -7,10 +7,19 @@ systemd estourava o limite de partidas (5 em 1 s) e a task "Habilitar e
 iniciar o upsmon" levava "Start request repeated too quickly" (13/10/2026,
 primeira execução no nó primário).
 """
+import copy
+import json
+import os
 import re
+import shutil
+import stat
+import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
+import jinja2
 import yaml
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -96,6 +105,162 @@ for r in recursos[1:]:
         ordens[nome] = int(m.group(1))
 if ordens:
     checar(ordens.get("opnsense") == min(ordens.values()), "terraform: o firewall tem a menor ordem (para por último)")
+
+# ---------------------------------------------------------------------------
+# Aviso direto ao ntfy no ONBATT (caminho independente do Alertmanager, que
+# poderia demorar mais que os `nut_convidados_parar_apos_s` s até os convidados
+# serem parados). Tudo abaixo lê e EXECUTA o alvo real: render dos templates e
+# a task do playbook rodada com ansible-playbook, sem cópia da lógica.
+print("aviso direto ao ntfy (upssched):")
+SINTETICO = {"nut_iac_run_dir": "/run/nut-iac-sintetico", "nut_sysconfdir": "/etc/nut",
+             "nut_convidados_parar_apos_s": 60, "fqdn_ntfy": "ntfy.sintetico.example"}
+
+
+def render(nome, **extra):
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(TPL)), undefined=jinja2.StrictUndefined,
+                             trim_blocks=True, keep_trailing_newline=True)
+    return env.get_template(nome).render(**{**SINTETICO, **extra})
+
+
+def codigo(texto):
+    return "\n".join(l for l in texto.splitlines() if not l.lstrip().startswith("#"))
+
+
+def ramo(texto, nome):
+    """Corpo do `case` de um evento do upssched-cmd, do rótulo até o `;;`."""
+    m = re.search(rf"^\s*{re.escape(nome)}\)\n(.*?)^\s*;;", texto, re.S | re.M)
+    return m.group(1) if m else ""
+
+
+sched_r = render("upssched.conf.j2")
+checar("AT ONBATT * EXECUTE avisar-ntfy" in codigo(sched_r), "upssched.conf renderizado: AT ONBATT * EXECUTE avisar-ntfy")
+checar("AT ONBATT * START-TIMER parar-convidados 60" in codigo(sched_r),
+       "upssched.conf renderizado mantém START-TIMER parar-convidados")
+cmd_r = render("upssched-cmd.j2")
+av = ramo(cmd_r, "avisar-ntfy")
+checar(bool(av), "upssched-cmd: ramo avisar-ntfy existe")
+checar("curl" in av and "--netrc-file /etc/nut/ntfy.cred" in av, "avisar-ntfy: curl com --netrc-file /etc/nut/ntfy.cred")
+checar(re.search(r"--max-time \d+", av) is not None and re.search(r"--connect-timeout \d+", av) is not None,
+       "avisar-ntfy: --max-time e --connect-timeout")
+checar(re.search(r"(?<![\w-])(-u|--user)(?![\w-])", av) is None, "avisar-ntfy: sem -u/--user (a senha apareceria no ps)")
+checar("https://ntfy.sintetico.example/critico" in av and "Priority: 5" in av and "upssched" in av,
+       "avisar-ntfy: POST https://<fqdn>/critico, Priority: 5, origem upssched")
+checar(re.search(r"&\s*$", av.strip(), re.M) is not None and "</dev/null >/dev/null 2>&1" in av,
+       "avisar-ntfy: roda em segundo plano (&) com stdin/stdout/stderr redirecionados")
+checar("curl" not in ramo(cmd_r, "parar-convidados") and ': > "$fila/parar"' in ramo(cmd_r, "parar-convidados"),
+       "parar-convidados continua gravando a fila sem depender do curl")
+
+cred = [t for t in tarefas if "ntfy.cred" in json.dumps(t, default=str)]
+checar(len(cred) == 1, "uma task entrega o /etc/nut/ntfy.cred")
+if len(cred) == 1:
+    _t = cred[0]
+    _a = next((v for k, v in _t.items() if k.endswith(("copy", "template")) and isinstance(v, dict)), {})
+    checar(_t.get("no_log") is True, "task da credencial com no_log: true")
+    checar(_t.get("diff") is False, "task da credencial com diff: false")
+    checar(_a.get("owner") == "nut" and str(_a.get("mode")) == "0400" and _a.get("dest") == "{{ nut_sysconfdir }}/ntfy.cred",
+           f"credencial: dest {{{{ nut_sysconfdir }}}}/ntfy.cred, dono nut, modo 0400 ({_a.get('owner')}, {_a.get('mode')})")
+_req = []
+for _pt in play.get("pre_tasks", []):
+    _req += (_pt.get("vars") or {}).get("required_secrets", [])
+checar("ntfy_nut_password" in _req, "required_secrets do 07 inclui ntfy_nut_password")
+checar(any("curl" in json.dumps(t, default=str) and "assert" in json.dumps(t, default=str)
+           for t in list(achatar(play.get("pre_tasks"))) + tarefas),
+       "o play confere que o curl existe no nó (assert)")
+
+SENHA_SINTETICA = "senha-sintetica-do-gate-nao-e-real"
+
+
+def entregar_cred(task, pasta):
+    """Roda a task REAL da credencial com ansible-playbook num dest temporário; devolve (bytes, modo, saída)."""
+    t = copy.deepcopy(task)
+    for k, v in t.items():
+        if k.endswith(("copy", "template")) and isinstance(v, dict):
+            v["dest"] = str(pasta / "ntfy.cred")
+            v.pop("owner", None)  # chown exige root; o dono é afirmado por parse acima
+            v.pop("group", None)
+    jogo = [{"hosts": "localhost", "gather_facts": False, "connection": "local", "tasks": [t]}]
+    (pasta / "jogo.yml").write_text(yaml.safe_dump(jogo), encoding="utf-8")
+    (pasta / "vars.json").write_text(json.dumps({"fqdn_ntfy": SINTETICO["fqdn_ntfy"], "ntfy_nut_password": SENHA_SINTETICA,
+                                                   "nut_sysconfdir": str(pasta)}), encoding="utf-8")
+    env = dict(os.environ, ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_UNPARSED_WARNING="False",
+               ANSIBLE_CONFIG=str(pasta / "inexistente.cfg"), ANSIBLE_NOCOLOR="1")
+    r = subprocess.run(["ansible-playbook", "-i", "localhost,", "-e", f"@{pasta / 'vars.json'}", "--diff", str(pasta / "jogo.yml")],
+                       capture_output=True, text=True, cwd=pasta, env=env)
+    alvo = pasta / "ntfy.cred"
+    saida = r.stdout + r.stderr
+    if r.returncode != 0 or not alvo.exists():
+        return None, None, saida[-800:]
+    return alvo.read_bytes(), stat.S_IMODE(alvo.stat().st_mode), saida
+
+
+if len(cred) == 1:
+    if shutil.which("ansible-playbook") is None:
+        if os.environ.get("CI"):
+            sys.exit("✗ ansible-playbook ausente no CI — a entrega do ntfy.cred não pode ficar sem execução")
+        print("  ! ansible-playbook ausente — entrega do ntfy.cred não executada (localmente; no CI falha)")
+    else:
+        with tempfile.TemporaryDirectory() as _d:
+            _lido, _modo, _saida = entregar_cred(cred[0], Path(_d))
+            checar(_lido == f"machine ntfy.sintetico.example login nut password {SENHA_SINTETICA}\n".encode(),
+                   "o arquivo entregue está em formato netrc (machine <fqdn> login nut password <valor>)")
+            checar(_modo == 0o400, f"modo real do arquivo entregue 0400 ({oct(_modo) if isinstance(_modo, int) else _modo})")
+            checar(SENHA_SINTETICA not in _saida, "a senha NÃO aparece na saída do ansible-playbook --diff (no_log e diff: false)")
+        with tempfile.TemporaryDirectory() as _d:
+            _ruim = copy.deepcopy(cred[0])
+            _ruim.pop("no_log", None)
+            _ruim.pop("diff", None)
+            _, _, _saida = entregar_cred(_ruim, Path(_d))
+            checar(SENHA_SINTETICA in _saida, "controle negativo: sem no_log/diff false a senha aparece na saída (a sonda enxerga o vazamento)")
+
+
+def rodar_cmd(evento, curl_sh):
+    """Executa o upssched-cmd REAL (renderizado) com curl e logger falsos no PATH.
+
+    Devolve (rc, segundos, pasta-viva) — o stdout é um pipe lido até o EOF, como o
+    upsmon faria: se o curl em segundo plano herdasse o descritor, a leitura
+    esperaria o curl e o tempo medido denunciaria."""
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        (d / "fila").mkdir()
+        (d / "bin").mkdir()
+        for nome, corpo in (("curl", curl_sh), ("logger", 'echo "$*" >> "$LOG"\n'), ("hostname", "echo no-sintetico\n")):
+            f = d / "bin" / nome
+            f.write_text("#!/bin/sh\n" + corpo, encoding="utf-8")
+            f.chmod(0o755)
+        script = d / "upssched-cmd"
+        script.write_text(render("upssched-cmd.j2", nut_iac_run_dir=str(d)).replace(str(d) + "/fila", str(d / "fila")), encoding="utf-8")
+        env = dict(os.environ, PATH=f"{d / 'bin'}:/usr/bin:/bin", LOG=str(d / "log"), ARGS=str(d / "args"))
+        t0 = time.monotonic()
+        try:
+            rc = subprocess.run(["/bin/sh", str(script), evento], capture_output=True, text=True, env=env, timeout=20).returncode
+        except subprocess.TimeoutExpired:  # ficou preso no curl lento (descritor herdado ou chamada em primeiro plano)
+            rc = None
+        dt = time.monotonic() - t0
+        time.sleep(0.5)  # dá tempo ao segundo plano de gravar o que vai gravar
+        sobra = {p.name for p in (d / "fila").iterdir()}
+        args = (d / "args").read_text(encoding="utf-8") if (d / "args").exists() else ""
+        log = (d / "log").read_text(encoding="utf-8") if (d / "log").exists() else ""
+        return rc, dt, sobra, args, log
+
+
+CURL_LENTO = 'echo "$@" > "$ARGS"\nsleep 30\n'
+CURL_QUEBRADO = 'echo "$@" > "$ARGS"\nexit 7\n'
+if shutil.which("sh"):
+    rc, dt, _, args, _ = rodar_cmd("avisar-ntfy", CURL_LENTO)
+    checar(rc == 0 and dt < 5, f"avisar-ntfy volta em {dt:.2f} s com rc 0 mesmo com o curl dormindo 30 s")
+    checar("--netrc-file /etc/nut/ntfy.cred" in args and "https://ntfy.sintetico.example/critico" in args and "Priority: 5" in args,
+           "o curl falso recebeu --netrc-file, o URL do tópico critico e Priority: 5")
+    rc, dt, _, _, log = rodar_cmd("avisar-ntfy", CURL_QUEBRADO)
+    checar(rc == 0 and "falha" in log.lower(),
+           f"curl falhando (rc 7): rc do script 0 e só uma linha de logger ({log.strip().splitlines()[-1:] })")
+    rc, dt, fila, _, _ = rodar_cmd("parar-convidados", CURL_QUEBRADO)
+    checar(rc == 0 and fila == {"parar"}, f"parar-convidados cria a fila mesmo com o curl quebrado ({sorted(fila)})")
+    rc, dt, fila, args, _ = rodar_cmd("parar-convidados", CURL_LENTO)
+    checar(rc == 0 and dt < 5 and args == "", "parar-convidados não chama o curl e não espera por ele")
+    rc, dt, fila, _, _ = rodar_cmd("religar-convidados", CURL_QUEBRADO)
+    checar(rc == 0 and fila == {"religar"}, f"religar-convidados cria a fila ({sorted(fila)})")
+    rc, dt, fila, _, log = rodar_cmd("evento-qualquer", CURL_QUEBRADO)
+    checar(rc == 0 and fila == set() and "evento desconhecido" in log, "evento desconhecido: só logger, sem fila")
 
 if falhas:
     sys.exit(f"\n✗ gates-nut: {len(falhas)} falha(s)")

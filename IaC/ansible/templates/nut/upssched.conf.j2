@@ -5,10 +5,14 @@
 #   LB                                 -> o upsmon desliga o HIPERVISOR (como sempre).
 # Com esta bateria, entre o LB e a morte do nobreak passaram 13 s: só dá para
 # desligar o host a tempo se os convidados já estiverem parados.
+# Em paralelo, no instante da queda, este nó avisa o ntfy direto (avisar-ntfy):
+# caminho independente do Alertmanager, que poderia demorar mais que esses
+# {{ nut_convidados_parar_apos_s }} s.
 CMDSCRIPT {{ nut_sysconfdir }}/upssched-cmd
 PIPEFN {{ nut_iac_run_dir }}/upssched/upssched.pipe
 LOCKFN {{ nut_iac_run_dir }}/upssched/upssched.lock
 
 AT ONBATT * START-TIMER parar-convidados {{ nut_convidados_parar_apos_s }}
+AT ONBATT * EXECUTE avisar-ntfy
 AT ONLINE * CANCEL-TIMER parar-convidados
 AT ONLINE * EXECUTE religar-convidados
