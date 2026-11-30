@@ -1300,6 +1300,49 @@ def cifrar_vault(env: str, conteudo: str, dry: bool, existente: dict | None = No
 
 
 # ---------------------------------------------------------------------------
+def proteger_inventarios(dry: bool) -> None:
+    """Recusa sobrescrever um inventário que não pode ser reproduzido.
+
+    Sem uma cópia anterior do gerado não há como distinguir alterações do
+    operador de respostas atualizadas. Na dúvida, para antes de qualquer escrita.
+    """
+    arquivos = [(env, ANSIBLE / "inventories" / env / "hosts.ini",
+                 ANSIBLE / "inventories" / env / "group_vars" / "all" / "99-local.yml")
+                for env in ENVS]
+    if not any(hosts.exists() or local.exists() for _, hosts, local in arquivos):
+        return
+
+    divergentes = []
+    if not ANSWERS.exists():
+        divergentes = [str(p) for _, hosts, local in arquivos for p in (hosts, local) if p.exists()]
+    else:
+        resp = carregar_respostas()
+        resp.setdefault("dominio_admin_user", resp.get("admin_user", "netadmin"))
+        resp.setdefault("alerta_email", resp.get("email_alerta", ""))
+        try:
+            for env, hosts, local in arquivos:
+                for caminho, gerado in ((hosts, render_hosts(env, resp)), (local, render_local_all(resp))):
+                    if caminho.exists():
+                        # A data do cabeçalho muda a cada execução e não é configuração.
+                        normalizar = lambda texto: re.sub(
+                            r"^# Gerado por IaC/bootstrap/bootstrap\.py em \d{4}-\d{2}-\d{2}\.?\n",
+                            "", texto, count=1)
+                        if normalizar(caminho.read_text()) != normalizar(gerado):
+                            divergentes.append(str(caminho))
+        except (KeyError, TypeError, ValueError, OSError):
+            divergentes = [str(p) for _, hosts, local in arquivos for p in (hosts, local) if p.exists()]
+
+    if divergentes:
+        msg = "Inventário existente diverge do que o bootstrap geraria; não será sobrescrito: " + ", ".join(divergentes)
+        hint = "Reconcilie manualmente as diferenças, inclusive mudanças legítimas nas respostas, antes de executar o bootstrap."
+        if dry:
+            warn(msg)
+            warn(hint)
+        else:
+            die(msg, hint=hint)
+
+
+# ---------------------------------------------------------------------------
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--dry-run", action="store_true", help="mostra o que faria, sem escrever")
@@ -1315,6 +1358,7 @@ def main() -> None:
         warn("dry-run: nada será escrito")
 
     preflight(dry)
+    proteger_inventarios(dry)
 
     step("2. Respostas")
     if ANSWERS.exists() and not args.reconfigure:

@@ -515,3 +515,115 @@ if shutil.which("ansible-inventory"):
         print("  OK sem backup_vmids: linha comentada, nada definido")
 else:
     print("  – ansible-inventory ausente, pulado")
+
+# O bootstrap não pode truncar inventários com conteúdo que ele não gera.
+# Executa main() com arquivos e segredos sintéticos; nenhuma rede ou produção.
+def test_bootstrap_recusa_inventario_nao_reproduzivel():
+    from unittest.mock import patch
+    import contextlib
+    import copy
+    import io
+    import tempfile
+
+    for argumento in ([], ["--senhas"], ["--reconfigure"], ["--dry-run"]):
+      for ambiente, tipo in (("prod", "hosts"), ("prod", "local"), ("dev", "hosts"), ("dev", "local")):
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = pathlib.Path(tmp)
+            ansible = raiz / "ansible"
+            respostas = raiz / "answers.yml"
+            respostas.write_text("fixture: true\n")
+            caminhos = []
+            for env in ("prod", "dev"):
+                pasta = ansible / "inventories" / env
+                (pasta / "group_vars" / "all").mkdir(parents=True)
+                hosts = pasta / "hosts.ini"
+                local = pasta / "group_vars" / "all" / "99-local.yml"
+                hosts.write_text(bs.render_hosts(env, resp) + ("\n[gpu]\nhulk ansible_host=192.0.2.12\n" if env == ambiente and tipo == "hosts" else ""))
+                local.write_text(bs.render_local_all(resp) + ("\nblackbox_alvos: []\n" if env == ambiente and tipo == "local" else ""))
+                caminhos.extend((hosts, local))
+            antes = {p: p.read_bytes() for p in caminhos}
+            escritas = []
+            with contextlib.ExitStack() as pilha:
+                for nome, valor in (("ANSIBLE", ansible), ("REPO", raiz), ("ANSWERS", respostas),
+                                    ("CREDENTIALS", raiz / "credenciais"), ("VAULT_PASS", raiz / "vault_pass")):
+                    pilha.enter_context(patch.object(bs, nome, valor))
+                for nome in ("preflight", "garantir_senha_vault"):
+                    pilha.enter_context(patch.object(bs, nome))
+                for nome, valor in (("carregar_respostas", lambda: copy.deepcopy(resp)),
+                                    ("perguntar_respostas", lambda: "fixture: true\n"),
+                                    ("write", lambda *a, **kw: escritas.append((a[0], kw.get("dry", False)))),
+                                    ("garantir_chave_ssh", lambda *a: pub),
+                                    ("vault_existente", lambda *a: {}),
+                                    ("montar_segredos", lambda *a: (seg, [], set())),
+                                    ("cifrar_vault", lambda *a: escritas.append(("vault", a[2])))):
+                    pilha.enter_context(patch.object(bs, nome, side_effect=valor))
+                pilha.enter_context(patch.object(sys, "argv", ["bootstrap.py", *argumento]))
+                pilha.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                erro = pilha.enter_context(contextlib.redirect_stderr(io.StringIO()))
+                if "--dry-run" in argumento:
+                    bs.main()
+                    assert escritas and all(dry for _, dry in escritas), "dry-run tentou gravar"
+                else:
+                    try:
+                        bs.main()
+                        assert False, "bootstrap não bloqueou inventário divergente"
+                    except SystemExit as exc:
+                        assert exc.code == 1 and "Inventário existente diverge" in erro.getvalue()
+                    assert not escritas, f"{argumento}: bootstrap escreveu antes de proteger o inventário"
+            assert all(p.read_bytes() == valor for p, valor in antes.items()), f"{argumento}: inventário alterado"
+    print("  OK bootstrap protege inventários adicionais antes de qualquer escrita")
+
+
+test_bootstrap_recusa_inventario_nao_reproduzivel()
+
+
+def test_protecao_primeira_instalacao_repeticao_e_dry_run():
+    from unittest.mock import patch
+    import contextlib
+    import copy
+    import io
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        raiz = pathlib.Path(tmp)
+        ansible = raiz / "ansible"
+        respostas = raiz / "answers.yml"
+        respostas.write_text("fixture: true\n")
+        with patch.object(bs, "ANSIBLE", ansible), patch.object(bs, "ANSWERS", respostas), \
+             patch.object(bs, "REPO", raiz), patch.object(bs, "carregar_respostas", return_value=copy.deepcopy(resp)):
+            bs.proteger_inventarios(False)  # primeira instalação
+            for env in ("prod", "dev"):
+                pasta = ansible / "inventories" / env
+                (pasta / "group_vars" / "all").mkdir(parents=True)
+                (pasta / "hosts.ini").write_text(re.sub(r"\d{4}-\d{2}-\d{2}", "2000-01-01", bs.render_hosts(env, resp), count=1))
+                (pasta / "group_vars" / "all" / "99-local.yml").write_text(re.sub(r"\d{4}-\d{2}-\d{2}", "2000-01-01", bs.render_local_all(resp), count=1))
+            bs.proteger_inventarios(False)  # data antiga não é divergência
+            local = ansible / "inventories" / "prod" / "group_vars" / "all" / "99-local.yml"
+            antes = local.read_bytes()
+            alterada = {**resp, "ssh_user": "outro"}
+            with patch.object(bs, "carregar_respostas", return_value=alterada), \
+                 contextlib.redirect_stderr(io.StringIO()) as erro:
+                try:
+                    bs.proteger_inventarios(False)
+                    assert False, "mudança nas respostas deve exigir reconciliação"
+                except SystemExit as exc:
+                    assert exc.code == 1 and "Reconcilie manualmente" in erro.getvalue()
+            with patch.object(bs, "carregar_respostas", return_value=alterada), \
+                 contextlib.redirect_stdout(io.StringIO()) as saida:
+                bs.proteger_inventarios(True)
+                assert "Inventário existente diverge" in saida.getvalue()
+            assert local.read_bytes() == antes
+    print("  OK bootstrap: instalação, data, respostas divergentes e dry-run")
+
+
+test_protecao_primeira_instalacao_repeticao_e_dry_run()
+
+# Controle negativo: sem a guarda, o mesmo teste de main() precisa falhar.
+from unittest.mock import patch
+with patch.object(bs, "proteger_inventarios", lambda dry: None):
+    try:
+        test_bootstrap_recusa_inventario_nao_reproduzivel()
+        assert False, "controle negativo não detectou remoção da guarda"
+    except AssertionError as exc:
+        assert "bootstrap não bloqueou inventário divergente" in str(exc)
+print("  OK controle negativo: retirar a guarda faz o teste falhar")
