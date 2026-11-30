@@ -65,6 +65,9 @@ CONTEXTO = {
     "traefik_porta_omv": 80,
     "traefik_porta_openwrt": 80,
     "traefik_admin_cidrs": ["192.0.2.0/24", "198.51.100.0/24"],
+    # DIFERENTE da lista de admin, de propósito: se `rede-ntfy` voltasse a ler
+    # traefik_admin_cidrs, o check abaixo ficaria vermelho.
+    "traefik_ntfy_cidrs": ["203.0.113.0/24"],
 }
 
 falhas = []
@@ -145,6 +148,13 @@ for nome, roteador in routers.items():
 _mw = ((http.get("middlewares") or {}).get("rede-admin") or {}).get("ipAllowList") or {}
 checar(_mw.get("sourceRange") == CONTEXTO["traefik_admin_cidrs"],
        "middleware rede-admin com a lista de traefik_admin_cidrs")
+# `rede-ntfy` protege o ntfy (label `rede-ntfy@file` no compose do monitoring) e
+# precisa existir mesmo aqui, onde nenhum router a usa: router com middleware
+# inexistente não carrega. A garantia de que o router do ntfy a referencia está
+# em gates_notificacao.py.
+_mw_ntfy = ((http.get("middlewares") or {}).get("rede-ntfy") or {}).get("ipAllowList") or {}
+checar(_mw_ntfy.get("sourceRange") == CONTEXTO["traefik_ntfy_cidrs"],
+       "middleware rede-ntfy com a lista de traefik_ntfy_cidrs")
 for nome, roteador in routers.items():
     checar(roteador.get("middlewares") == ["rede-admin"],
            f"router {nome} passa pelo middleware rede-admin")

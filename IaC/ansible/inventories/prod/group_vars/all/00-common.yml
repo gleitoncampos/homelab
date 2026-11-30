@@ -114,6 +114,7 @@ swarm_cluster_ports:
 fqdn_traefik: "proxy.{{ homelab_domain }}"
 fqdn_portainer: "portainer.{{ homelab_domain }}"
 fqdn_grafana: "grafana.{{ homelab_domain }}"
+fqdn_ntfy: "ntfy.{{ homelab_domain }}"
 fqdn_paperless: "paperless.{{ homelab_domain }}"
 fqdn_actualbudget: "finance.{{ homelab_domain }}"
 fqdn_vikunja: "tasks.{{ homelab_domain }}"
@@ -531,6 +532,15 @@ traefik_porta_openwrt: 80
 # do Traefik (rotas.yml.j2, renderizada no manager) também precisa dele: no
 # play, ela não o via e publicava o NAS como `omv` (14/10/2026).
 omv_hostname: kamartaj
+
+# Quem alcança o ntfy pelo Traefik (middleware `rede-ntfy`, rotas.yml.j2). Por
+# padrão, as mesmas redes que administram os equipamentos: dos dois hipervisores
+# o ntfy respondeu HTTP 200 numa rota `rede-admin` (medido), então não precisa
+# de /32 extra. ⚠️ NUNCA 100.64.0.0/10: é a faixa CGNAT da VPN corporativa
+# (gate gates-notificacao). Sobrescreva em 99-local.yml se o celular chegar de
+# outra rede. Resolve para LISTA no Ansible (conferido no gate; o assert do 02
+# a exige).
+traefik_ntfy_cidrs: "{{ traefik_admin_cidrs }}"
 
 # Mesma forma do `monitoring_sidecar_files`: uma fonte para o playbook saber
 # o que renderizar, para onde e com que permissão.

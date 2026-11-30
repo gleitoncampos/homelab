@@ -410,6 +410,9 @@ montados = {
     if Path(m).suffix
 }
 escritos = set(re.findall(r"^\s*dest:\s*\"?(/srv/containers/[^\s\"]+)\"?", comum_txt, re.M))
+# Arquivo com segredo (o server.yml do ntfy leva hash do Vault) é escrito por task
+# PRÓPRIA do playbook, com no_log e diff: false, e não pelo laço genérico de sidecars.
+escritos |= set(re.findall(r"^\s*dest:\s*\"?(/srv/containers/[^\s\"]+)\"?", playbook_txt, re.M))
 orfaos = montados - escritos
 checar(not orfaos, f"todo arquivo montado do host é escrito pelo playbook ({len(montados)} arquivos)")
 if orfaos:

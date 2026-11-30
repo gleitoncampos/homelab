@@ -57,6 +57,7 @@ Stacks do Portainer. A tabela completa, com categoria, caminho e descrição, es
 - **Os sidecars são entregues pelo Ansible, não pelo Portainer**: `03-stack-monitoring.yml` renderiza
   `prometheus.yml.j2` e copia os demais para `/srv/containers/`, a partir da lista `monitoring_sidecar_files`.
   Sem esse passo o Prometheus sobe contra um caminho que o Docker cria como diretório.
+  Exceção: o `server.yml` do ntfy leva hashes bcrypt do Vault e tem task própria (`no_log`, `diff: false`, modo 0640).
 - **Roteamento e persistência**: nada em HTTP puro — o Traefik redireciona para HTTPS com TLS 1.2/1.3 — e todo
   dado persistente fica sob `/srv/containers/<servico>`.
 

@@ -44,6 +44,9 @@
           - pve_exporter_user
           - pve_exporter_password
           - ntfy_alertmanager_password
+          - ntfy_alertmanager_password_hash
+          - ntfy_celular_password_hash
+          - ntfy_nut_password_hash
   tasks:
     # A stack sobe pelo Portainer a partir do Git, mas os arquivos de
     # configuração dos sidecars são BIND MOUNT do host: o compose monta
@@ -152,6 +155,36 @@
       no_log: true
       register: senha_alertmanager
 
+    # O ntfy roda como root (uid 0 na imagem fixada no compose, MEDIDO com
+    # `docker run --entrypoint id`; o gates-notificacao confere o número contra a
+    # imagem a cada rodada). O volume de dados é ESTADO (cache e banco de usuários).
+    - name: Criar os diretórios do ntfy (config e dados)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - /srv/containers/ntfy
+        - /srv/containers/ntfy/data
+
+    # Task própria, fora do laço genérico de sidecars: o server.yml carrega os
+    # HASHES bcrypt do Vault. `diff: false` e `no_log` porque `template` imprime o
+    # diff com o conteúdo; 0640 porque só o container (root) precisa lê-lo. Trocou
+    # = inode novo, então entra no recriar abaixo. O gate executa esta task contra
+    # hashes sintéticos e prova que nenhum aparece na saída.
+    - name: Renderizar o server.yml do ntfy (hashes do Vault)  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../../../docker/monitoring/swarm/ntfy-server.yml.j2"
+        dest: /srv/containers/ntfy/server.yml
+        owner: root
+        group: root
+        mode: '0640'
+      diff: false
+      no_log: true
+      register: ntfy_servidor
+
     - name: Fazer Login na API do Portainer
       ansible.builtin.include_tasks: "../tasks/portainer_login.yml"
 
@@ -165,6 +198,8 @@
         stack_env:
           - name: "FQDN_GRAFANA"
             value: "{{ fqdn_grafana }}"
+          - name: "FQDN_NTFY"
+            value: "{{ fqdn_ntfy }}"
           - name: "GF_SECURITY_ADMIN_PASSWORD"
             value: "{{ grafana_admin_password }}"
           # ⚠️ Senha, e não token: ver o comentário no serviço do exportador
@@ -221,11 +256,12 @@
       # `regras_alertas` é a cópia de um DIRETÓRIO: devolve um dicionário só
       # (`changed` agregado), sem `results` nem `item`. Entra como um resultado
       # sintético com a forma dos outros, mapeado para o `prometheus`. O mesmo vale
-      # para `senha_alertmanager` (um arquivo fora de `monitoring_sidecar_files`).
+      # para `senha_alertmanager` e `ntfy_servidor` (arquivos fora de `monitoring_sidecar_files`).
       loop: >-
         {{ (sidecar_render.results | default([]) + sidecar_copia.results | default([])
             + [{'changed': regras_alertas.changed | default(false), 'item': {'servico': 'prometheus'}},
-               {'changed': senha_alertmanager.changed | default(false), 'item': {'servico': 'alertmanager'}}])
+               {'changed': senha_alertmanager.changed | default(false), 'item': {'servico': 'alertmanager'}},
+               {'changed': ntfy_servidor.changed | default(false), 'item': {'servico': 'ntfy'}}])
            | selectattr('changed')
            | map(attribute='item.servico')
            | unique | list }}

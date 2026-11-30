@@ -1,0 +1,29 @@
+# GERADO POR docker/monitoring/swarm/ntfy-server.yml.j2 (playbook 03) — NÃO EDITAR NO HOST.
+#
+# ⚠️ Carrega HASHES bcrypt do Vault (`ntfy_*_password_hash`), nunca a senha: por
+# isso a task que o escreve tem `no_log` e `diff: false`, e o modo é 0640.
+# O `base-url` NÃO está aqui: vem do ambiente do serviço (NTFY_BASE_URL, a mesma
+# variável FQDN_NTFY que o Traefik usa na regra Host), para o FQDN ter uma fonte só.
+listen-http: ":80"
+behind-proxy: true
+
+# Estado, não configuração: vive no volume /srv/containers/ntfy/data.
+cache-file: "/var/lib/ntfy/cache.db"
+cache-duration: "168h"
+auth-file: "/var/lib/ntfy/user.db"
+
+# Quem não tem entrada na ACL não lê nem escreve em tópico nenhum.
+auth-default-access: "deny-all"
+# usuário:hash:papel. Os hashes saem do `make bootstrap` (bcrypt da senha do Vault).
+auth-users:
+  - "alertmanager:{{ ntfy_alertmanager_password_hash }}:user"
+  - "celular:{{ ntfy_celular_password_hash }}:user"
+  - "nut:{{ ntfy_nut_password_hash }}:user"
+# usuário:tópico:permissão. Alertmanager e nut só ESCREVEM (wo); o celular só LÊ (ro).
+auth-access:
+  - "alertmanager:critico:wo"
+  - "alertmanager:aviso:wo"
+  - "nut:critico:wo"
+  - "nut:aviso:wo"
+  - "celular:critico:ro"
+  - "celular:aviso:ro"

@@ -79,6 +79,19 @@
           middleware rede-admin barra todo acesso às GUIs de equipamento e ao
           Portainer pelo Traefik. Rode `make bootstrap`, que a gera em
           group_vars/all/99-local.yml.
+
+    # Mesma razão, para o middleware que protege o ntfy: sem lista, a rota do
+    # ntfy (stack monitoring) ficaria sem a restrição de origem.
+    - name: Exigir traefik_ntfy_cidrs para o middleware rede-ntfy
+      ansible.builtin.assert:
+        that:
+          - traefik_ntfy_cidrs is defined
+          - traefik_ntfy_cidrs is not string
+          - traefik_ntfy_cidrs | length > 0
+        fail_msg: >-
+          traefik_ntfy_cidrs não definida (ou não é lista). Sem ela o
+          middleware rede-ntfy barra todo acesso ao ntfy pelo Traefik. O
+          padrão do inventário é traefik_admin_cidrs.
   tasks:
     - name: Criar rede overlay externa traefik_public
       community.docker.docker_network:

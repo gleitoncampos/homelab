@@ -304,6 +304,45 @@ services:
     networks:
       - monitoring
 
+  # Servidor de notificação: recebe o webhook do Alertmanager (e do upssched do
+  # nut) e empurra para o celular. Roteado pelo Traefik, mas SÓ para a rede de
+  # administração (`rede-ntfy@file`, rotas.yml.j2): sem esse middleware a rota
+  # ficaria aberta a quem alcançar o Traefik. O Alertmanager o alcança direto pela
+  # overlay `monitoring` (monitoring_ntfy:80), sem passar pelo Traefik.
+  # ⚠️ A imagem roda como root (uid 0, medido com `id`): por isso o server.yml
+  # (0640, com hashes) e o diretório de dados são de root.
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.3
+    command: ["serve"]
+    environment:
+      NTFY_BASE_URL: "https://${FQDN_NTFY}"
+    volumes:
+      - /srv/containers/ntfy/server.yml:/etc/ntfy/server.yml:ro
+      # Cache de mensagens e banco de usuários: ESTADO, fora do server.yml.
+      - /srv/containers/ntfy/data:/var/lib/ntfy
+    deploy:
+      # ⚠️ No manager: config e dados são entregues pelo playbook 03, que só
+      # roda nos managers, e /srv/containers é disco LOCAL.
+      placement:
+        constraints: [node.role == manager]
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+      restart_policy:
+        condition: any
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.routers.ntfy.rule=Host(\"${FQDN_NTFY}\")"
+        - "traefik.http.routers.ntfy.entrypoints=websecure"
+        - "traefik.http.services.ntfy.loadbalancer.server.port=80"
+        - "traefik.http.routers.ntfy.service=ntfy"
+        - "traefik.http.routers.ntfy.tls.certresolver=cloudflare"
+        - "traefik.http.routers.ntfy.middlewares=rede-ntfy@file"
+    networks:
+      - monitoring
+      - traefik_public
+
   loki:
     image: grafana/loki:3.7.6
     volumes:
