@@ -384,11 +384,26 @@ Sobe o Swarm, o Portainer e o Traefik de uma só vez para deixar a infraestrutur
 ```bash
 ansible-playbook -i inventories/prod/hosts.ini playbooks/02-bootstrap-cluster.yml --ask-become-pass
 ```
+O `02` também exige `traefik_ntfy_cidrs` (padrão: `traefik_admin_cidrs`), a lista do middleware `rede-ntfy` que
+restringe o ntfy no Traefik. O assert aborta se ela faltar, vier vazia, não for lista ou sobrepuser
+`100.64.0.0/10` (CGNAT da VPN corporativa). Rode o `02` **antes** do `03`: sem o middleware, o router do ntfy não carrega.
 
 #### 3. Deploy da Stack de Monitoramento (Grafana, Loki, Prometheus)
 ```bash
 ansible-playbook -i inventories/prod/hosts.ini playbooks/03-stack-monitoring.yml --ask-become-pass
 ```
+Além dos sidecars da lista `monitoring_sidecar_files` (agora com `alertmanager.yml.j2`), o `03` entrega, cada um por
+task própria e antes do deploy: o diretório de regras de alerta (`docker/monitoring/swarm/alertas/` ->
+`/srv/containers/prometheus/alertas/`), a senha do Alertmanager no ntfy (`/srv/containers/alertmanager/ntfy-senha`,
+0400, dono `65534`, `no_log`) e o `server.yml` do ntfy (`/srv/containers/ntfy/server.yml`, 0640, `no_log` e
+`diff: false` por levar hashes bcrypt). Mudança em qualquer um deles recria o serviço correspondente. Exige no Vault
+`ntfy_alertmanager_password` e os hashes de `ntfy_alertmanager`, `ntfy_celular` e `ntfy_nut`, e injeta `FQDN_NTFY`
+(de `fqdn_ntfy`) na stack. O `make bootstrap` gera as seis chaves `ntfy_*` (três senhas e três hashes bcrypt; o hash
+acompanha a senha, e `make bootstrap ARGS=--senhas` troca as senhas e recalcula os hashes).
+
+O `07-nut-ups.yml` passou a exigir `ntfy_nut_password` e o `curl` no nó, e grava `/etc/nut/ntfy.cred` (formato netrc,
+dono `nut`, 0400, `no_log`) para o `upssched-cmd` avisar o ntfy direto quando o nobreak vai para a bateria (`ONBATT`),
+sem depender do Alertmanager. Aplique um nó por vez (`--limit`): o `upsmon` é reiniciado.
 
 #### 4. Deploy do Bloco de Gestão & Finanças (Paperless, Actual, Vikunja, etc.)
 ```bash

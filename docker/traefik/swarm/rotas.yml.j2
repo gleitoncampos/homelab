@@ -108,9 +108,10 @@ http:
 {#
   `rede-ntfy` também existe SEMPRE, pelo mesmo motivo: o serviço `ntfy` (stack
   monitoring) a referencia por label (`rede-ntfy@file`), e router com middleware
-  inexistente não carrega. Lista própria (`traefik_ntfy_cidrs`) porque quem
-  publica no ntfy não é quem administra os equipamentos; o gate
-  gates-notificacao barra a faixa CGNAT da VPN em qualquer middleware.
+  inexistente não carrega. Lista própria (`traefik_ntfy_cidrs`), que por padrão
+  herda `traefik_admin_cidrs` e pode ser sobrescrita em `99-local.yml` se o
+  celular chegar de outra rede; o gate gates-notificacao barra a faixa CGNAT da
+  VPN em qualquer middleware.
 #}
     rede-ntfy:
       ipAllowList:

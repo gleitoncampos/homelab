@@ -2,8 +2,8 @@
 
 Grafana, Prometheus, Loki, Alloy, cAdvisor, node_exporter, InfluxDB e os
 exporters do Proxmox e do nobreak — métricas e logs de containers e host num
-único compose; só o Grafana é roteado pelo Traefik (ver
-[`docker/README.md`](../README.md)).
+único compose, mais o Alertmanager e o ntfy, que levam os alertas ao celular. Só o
+Grafana e o ntfy são roteados pelo Traefik (ver [`docker/README.md`](../README.md)).
 
 ## Os arquivos de configuração e quem os entrega
 
@@ -20,11 +20,21 @@ host é `playbooks/03-stack-monitoring.yml`, a partir da lista
 | `datasources.yml` | `/srv/containers/grafana/datasources.yml` | não |
 | `dashboards.yml` | `/srv/containers/grafana/dashboards.yml` | não |
 | `dashboards/` (o diretório) | `/srv/containers/grafana/dashboards/` | não |
+| `alertmanager.yml.j2` | `/srv/containers/alertmanager/alertmanager.yml` | sim |
+| `alertas/` (o diretório) | `/srv/containers/prometheus/alertas/` | não |
+| `ntfy-server.yml.j2` | `/srv/containers/ntfy/server.yml` | sim, em task própria |
 
 ⚠️ Os dashboards vão pelo **diretório inteiro**, e não arquivo a arquivo — eles
 não estão em `monitoring_sidecar_files`. Enumerá-los faria cada dashboard novo
 depender de alguém lembrar de acrescentar a entrada, e o sintoma de esquecer é
-um painel que some sem erro nenhum.
+um painel que some sem erro nenhum. O mesmo vale para `alertas/` (regras de alerta
+e o `alertas_test.yml` do `promtool`, que vai junto e é inofensivo: o Prometheus
+só carrega `alertas.yml`, citado pelo nome em `rule_files`).
+
+⚠️ **`ntfy-server.yml.j2` não está em `monitoring_sidecar_files`:** carrega os hashes
+bcrypt do Vault, então tem task própria (`no_log`, `diff: false`, modo 0640). A senha
+do Alertmanager no ntfy também é arquivo à parte (`/srv/containers/alertmanager/ntfy-senha`,
+0400, dono 65534). Troca de qualquer um dos dois recria o serviço correspondente.
 
 ⚠️ **`prometheus.yml.j2` é template, e é assim que ele não carrega dado real.**
 Todo endereço vem de `hostvars[...].ansible_host` e todo rótulo `instance` vem
@@ -82,13 +92,15 @@ origem de um número não vai achar.
 
 ### O que roda dentro da stack
 
-Nove serviços no `compose.yml`. Só três deles **produzem** métrica; o resto
+Doze serviços no `compose.yml` (a tabela abaixo não lista `blackbox` e `json_exporter`). Só três deles **produzem** métrica; o resto
 coleta, guarda ou desenha.
 
 | serviço | papel | produz métrica? |
 |---|---|---|
 | `prometheus` | guarda e responde consulta | de si mesmo |
 | `grafana` | desenha | não |
+| `alertmanager` | agrupa e roteia os alertas do Prometheus para o ntfy | não |
+| `ntfy` | entrega a notificação ao celular (atrás do Traefik, só para `traefik_ntfy_cidrs`) | não |
 | `loki` | guarda log | não |
 | `alloy` | coleta log e empurra para o Loki | não |
 | `cadvisor` | métrica de contêiner do nó do Swarm | **sim** |

@@ -8,7 +8,7 @@
 Configurações, automações e arquivos de implantação da infraestrutura do meu HomeLab pessoal — serviços
 auto-hospedados no lugar da nuvem proprietária, por soberania de dados e privacidade. Docker Swarm sobre
 Debian 12/13, TLS wildcard via DNS-01 na Cloudflare, observabilidade em LGTM (Grafana, Loki, Prometheus,
-Alloy). As premissas de arquitetura, com o motivo de cada uma, estão em [`CLAUDE.md`](./CLAUDE.md).
+Alloy) e alertas no celular (Alertmanager e ntfy). As premissas de arquitetura, com o motivo de cada uma, estão em [`CLAUDE.md`](./CLAUDE.md).
 
 ---
 
@@ -57,7 +57,8 @@ Stacks do Portainer. A tabela completa, com categoria, caminho e descrição, es
 - **Os sidecars são entregues pelo Ansible, não pelo Portainer**: `03-stack-monitoring.yml` renderiza
   `prometheus.yml.j2` e copia os demais para `/srv/containers/`, a partir da lista `monitoring_sidecar_files`.
   Sem esse passo o Prometheus sobe contra um caminho que o Docker cria como diretório.
-  Exceção: o `server.yml` do ntfy leva hashes bcrypt do Vault e tem task própria (`no_log`, `diff: false`, modo 0640).
+  Também por task própria, e não pela lista: o diretório de regras de alerta (`docker/monitoring/swarm/alertas/`), a senha do
+  Alertmanager no ntfy (arquivo 0400) e o `server.yml` do ntfy, que leva hashes bcrypt do Vault (`no_log`, `diff: false`, modo 0640).
 - **Roteamento e persistência**: nada em HTTP puro — o Traefik redireciona para HTTPS com TLS 1.2/1.3 — e todo
   dado persistente fica sob `/srv/containers/<servico>`.
 

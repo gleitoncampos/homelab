@@ -248,6 +248,7 @@ checar", aplicada ao campo individual de um template de reconciliação.
 │   │   │   ├── gates_repositorios.py  # ⚠️ As tasks de repositório do Proxmox são uma UNIDADE: a primeira ESVAZIA `/etc/apt/sources.list`, as três últimas é que DECLARAM os repositórios em deb822. Como a seleção é por `--tags`, marcar só parte do bloco deixa o hipervisor sem repositório Debian nenhum — em silêncio, porque o playbook reporta sucesso e o sintoma só aparece no próximo `apt install`. Afirma a tag em todas elas, a ordem entre esvaziar e declarar, o refresh de cache DEPOIS da última declaração, e o `upgrade: dist` FORA da tag — trocar declaração e atualizar o sistema inteiro têm riscos diferentes (make gates-repositorios)
 │   │   │   ├── gates_cpu_pinning.py  # ⚠️ `affinity: 0` prende a VM a UM núcleo; o playbook o escrevia sem conferir quantos vCPUs a VM tem. Com quatro, isso não é pinning, é contenção — os quatro disputam o núcleo 0 e a lentidão não aponta para cá. Duas metades: afirma que as quatro tasks existem NA ORDEM (asserção depois da escrita seria inútil) e EXECUTA as expressões extraídas do playbook contra configurações sintéticas, provando que reprovam o caso ruim (make gates-cpu-pinning)
 │   │   │   ├── render_traefik.py  # ⚠️ O compose do Traefik monta /srv/containers/traefik/config como file provider desde sempre, e o repositório nunca teve conteúdo para ele: as rotas de hipervisor, NAS, firewall e AP existiam só no host, escritas à mão. Reconstruir do zero sobe um proxy com o diretório vazio — sem erro, porque file provider vazio é config válida — e derruba de uma vez o acesso a tudo que não é container. O gate central é o CONTROLE NEGATIVO do nome: a fixture dá ao firewall e ao AP um `*_hostname` DIFERENTE do nome de inventário, provando que a rota segue a variável que renomeia o equipamento (make render-traefik)
+│   │   │   ├── gates_alertas.py  # ⚠️ Regra de alerta sem caso de teste, ou com `severity` fora de `critico`/`aviso`, ou com o `Watchdog` roteado para o celular, não dá erro em lugar nenhum: o alerta simplesmente nunca toca, ou toca toda hora. Três camadas: FORMA lida por parse de `alertas.yml` (severity, summary, description, grupo crítico a 15 s, nobreak sem espera, `AlvoFora` sem o hulk), `promtool check/test rules` na imagem que o compose fixa, e o Alertmanager (`amtool check-config` e `routes test`, mais a entrega da senha EXECUTADA contra uma senha sintética). Controle negativo dentro do gate (make gates-alertas)
 │   │   │   ├── gates_notificacao.py  # ⚠️ O ntfy atrás do Traefik sem o middleware `rede-ntfy@file` fica aberto a quem alcançar o Traefik, e o Traefik não reclama (router sem restrição sobe). Lê o ALVO REAL: `server.yml` renderizado (deny-all, três usuários só com hash `$2`, ACL wo/ro), o serviço no compose (labels DENTRO de `deploy.labels`, sem `ports:`, tag fixa), `rotas.yml.j2` (`rede-ntfy` existe sempre e nenhum middleware contém 100.64.0.0/10), `traefik_ntfy_cidrs` resolvendo para LISTA no Ansible de verdade, e a entrega do `server.yml` EXECUTADA (nenhum hash na saída: `no_log` e `diff: false`). Controles negativos dentro do gate (make gates-notificacao)
 │   │   │   ├── gates_identidade.py  # ⚠️ Renomeação silenciosa: `opnsense_hostname`/`openwrt_hostname` vinham de `| default()` e não existiam em group_vars — o apply renomearia firewall e AP sem aviso. Tirar o default NÃO basta: `10-defaults.yml` é versionado e sempre entrega valor, então o StrictUndefined nunca dispara. Confere as três peças: sem default no template, assert nos dois playbooks, e o valor versionado ainda terminando em `.example` (make gates-identidade)
 │   │   │   ├── fixtures/       # Variáveis de exemplo (RFC 5737, MAC de documentação IANA); isenção por ARQUIVO no gate, nunca por diretório
@@ -263,6 +264,10 @@ checar", aplicada ao campo individual de um template de reconciliação.
 └── docker/                 # Stacks de serviço
     ├── README.md           # Instruções de deploy
     ├── _catalog/           # Definidas; parte já implantada por playbook — ver o README de lá
+    ├── monitoring/swarm/   # Stack de monitoramento; além do compose, os sidecars entregues pelo playbook 03:
+    │   ├── alertas/        #   alertas.yml (regras do Prometheus) + alertas_test.yml (casos do promtool; NÃO é regra)
+    │   ├── alertmanager.yml.j2  # rotas por severity (critico/aviso), Watchdog para receptor nulo, senha por arquivo
+    │   └── ntfy-server.yml.j2   # deny-all + ACL; hashes bcrypt do Vault, entregue por task própria (no_log)
     └── <servico>/swarm/compose.yml
 ```
 
@@ -480,6 +485,15 @@ repositório nunca chegou a ser aplicado: ninguém nunca o executou. O alvo roda
 o binário oficial, **na versão que o compose fixa** (uma fonte, dois
 consumidores), e valida também as referências entre componentes, não só a
 sintaxe. Docker ausente vira aviso e não falha, mesma convenção dos linters.
+
+Notificação de alerta tem dois gates próprios: `gates-alertas` (regras testadas com
+o `promtool` e o Alertmanager conferido com o `amtool`, na imagem que o compose fixa)
+e `gates-notificacao` (o ntfy em `deny-all`, a ACL, os hashes fora do log, e a rota
+`rede-ntfy` do Traefik restrita e sem a faixa CGNAT da VPN). Os dois afirmam a forma
+do alvo real e têm controle negativo dentro do gate. ⚠️ Limite conhecido da fase 1: o
+ntfy vive em casa e o celular o alcança pela rota de sub-rede do Tailscale via
+firewall — alerta sobre o firewall ou o link de casa caindo não chega; heartbeat
+externo é passo futuro. O `Watchdog` vai para um receptor nulo de propósito.
 
 ⚠️ Por último vem `inventario-diretorio`, que não é sobre template: prova que
 `-i <diretório>` lê o inventário REAL. O Ansible traz `.ini` na lista de
