@@ -815,8 +815,32 @@ def test_atomicidade_retry_e_lock():
                 os.close(fd)
 
 
+def test_revalidacao_e_par_exclusivo():
+    with clone_bootstrap() as (rodar, _, montar, saidas, *_resto):
+        legado(saidas, data_antiga=True)
+        rodar()
+        colocar(bs.ANSWERS, yaml.safe_dump({**resp, "ssh_user": "operador-teste"}))
+
+        def editar(*args, **kwargs):
+            colocar(saidas[2], saidas[2].read_text() + EDICOES[2])
+            return seg, EXPORT, set()
+
+        montar.side_effect = editar
+        texto = rodar(codigo=1)
+        assert str(saidas[2].relative_to(bs.REPO)) in texto
+        assert CANARIO in saidas[2].read_text(), "edição concorrente sobrescrita"
+    with clone_bootstrap(par=False) as (rodar, _, montar, _, _, privada, _, _):
+        def criar_chave(*args, **kwargs):
+            colocar(privada, CANARIO)
+            return seg, EXPORT, set()
+
+        montar.side_effect = criar_chave
+        rodar(codigo=1)
+        assert privada.read_text() == CANARIO, "par gerado sobrescreveu chave existente"
+
+
 for teste in (test_seis_conflitos, test_migracao_e_regeneracao, test_pre_voo_configuracao,
               test_instalacao_e_padrao_inicial, test_pre_voo_vault_e_ignorados, test_vault_e_export_existentes,
-              test_cifra_falha_sem_publicar, test_atomicidade_retry_e_lock):
+              test_cifra_falha_sem_publicar, test_atomicidade_retry_e_lock, test_revalidacao_e_par_exclusivo):
     teste()
     print(f"  OK {teste.__name__}")
