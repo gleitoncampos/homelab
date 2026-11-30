@@ -25,7 +25,7 @@ case "$1" in
   avisar-ntfy)
     logger -t upssched-cmd "ONBATT: avisando o ntfy direto (upssched)"
     (
-      curl --silent --show-error --connect-timeout 3 --max-time 8 \
+      curl --silent --fail --connect-timeout 3 --max-time 8 \
         --netrc-file {{ nut_sysconfdir }}/ntfy.cred \
         -H "Title: upssched $(hostname): nobreak na bateria" \
         -H "Priority: 5" \

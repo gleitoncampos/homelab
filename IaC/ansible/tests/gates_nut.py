@@ -142,6 +142,8 @@ checar(bool(av), "upssched-cmd: ramo avisar-ntfy existe")
 checar("curl" in av and "--netrc-file /etc/nut/ntfy.cred" in av, "avisar-ntfy: curl com --netrc-file /etc/nut/ntfy.cred")
 checar(re.search(r"--max-time \d+", av) is not None and re.search(r"--connect-timeout \d+", av) is not None,
        "avisar-ntfy: --max-time e --connect-timeout")
+checar(re.search(r"(?<![\w-])(--fail|-f)(?![\w-])", av) is not None,
+       "avisar-ntfy: curl com --fail (401/403/5xx viram rc 22 e caem no logger)")
 checar(re.search(r"(?<![\w-])(-u|--user)(?![\w-])", av) is None, "avisar-ntfy: sem -u/--user (a senha apareceria no ps)")
 checar("https://ntfy.sintetico.example/critico" in av and "Priority: 5" in av and "upssched" in av,
        "avisar-ntfy: POST https://<fqdn>/critico, Priority: 5, origem upssched")
@@ -253,6 +255,9 @@ if shutil.which("sh"):
     rc, dt, _, _, log = rodar_cmd("avisar-ntfy", CURL_QUEBRADO)
     checar(rc == 0 and "falha" in log.lower(),
            f"curl falhando (rc 7): rc do script 0 e só uma linha de logger ({log.strip().splitlines()[-1:] })")
+    rc, dt, _, _, log = rodar_cmd("avisar-ntfy", 'echo "$@" > "$ARGS"\nexit 22\n')
+    checar(rc == 0 and dt < 5 and "curl rc=22" in log,
+           f"curl com rc 22 (HTTP 4xx/5xx sob --fail): upssched-cmd rc 0 e logger com o rc ({log.strip().splitlines()[-1:]})")
     rc, dt, fila, _, _ = rodar_cmd("parar-convidados", CURL_QUEBRADO)
     checar(rc == 0 and fila == {"parar"}, f"parar-convidados cria a fila mesmo com o curl quebrado ({sorted(fila)})")
     rc, dt, fila, args, _ = rodar_cmd("parar-convidados", CURL_LENTO)
