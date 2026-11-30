@@ -334,6 +334,82 @@ if None not in (_i_dir, _i_copia, _i_deploy, _i_recria):
         checar(_recria(False, False, True) == ["alertmanager"], f"senha do ntfy mudou: recria alertmanager (veio {_recria(False, False, True)!r})")
         checar(_recria(False, False, False, True) == ["ntfy"], f"server.yml do ntfy mudou: recria ntfy (veio {_recria(False, False, False, True)!r})")
 
+# Executa os includes reais em --check com rede bloqueada. No modo normal,
+# substitui só os arquivos incluídos por marcadores locais, sem API nem Docker.
+import copy  # noqa: E402
+import os  # noqa: E402
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
+
+_portainer_nomes = ("Fazer Login na API do Portainer", "Deploy da Stack Monitoring",
+                    "Exibir status do Monitoramento")
+_portainer_tasks = [next((t for t in _tarefas if t.get("name", "").startswith(n)), None)
+                    for n in _portainer_nomes]
+checar(all(_portainer_tasks), "playbook 03 contém login, deploy e status do monitoring")
+if all(_portainer_tasks) and shutil.which("ansible-playbook"):
+    def _portainer_exec(check, remover_guarda=None, canario=False):
+        with tempfile.TemporaryDirectory() as d:
+            pasta = Path(d)
+            bloqueio = pasta / "rede-bloqueada"
+            (pasta / "sitecustomize.py").write_text(
+                "import socket, pathlib\n"
+                "original = socket.socket.connect\n"
+                "def conectar(self, endereco):\n"
+                "    if self.family in (socket.AF_INET, socket.AF_INET6):\n"
+                f"        pathlib.Path({str(bloqueio)!r}).write_text('bloqueada')\n"
+                "        raise OSError('rede bloqueada pelo gate')\n"
+                "    return original(self, endereco)\n"
+                "socket.socket.connect = conectar\n", encoding="utf-8")
+            # Mesmo se uma task command sair de --check, jamais chama o Docker real.
+            docker = pasta / "docker"
+            docker.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
+            docker.chmod(0o755)
+            tasks = copy.deepcopy(_portainer_tasks)
+            for i, task in enumerate(tasks[:2]):
+                if check:
+                    task["ansible.builtin.include_tasks"] = str(
+                        (ANSIBLE / "playbooks" / task["ansible.builtin.include_tasks"]).resolve())
+                else:
+                    arquivo = pasta / f"substituto{i}.yml"
+                    arquivo.write_text(yaml.safe_dump([{"name": f"MARCADOR_PORTAINER_{i}",
+                                                        "ansible.builtin.debug": {"msg": "local"}}]), encoding="utf-8")
+                    task["ansible.builtin.include_tasks"] = str(arquivo)
+            if remover_guarda is not None:
+                tasks[remover_guarda].pop("when", None)
+            if canario:
+                tasks = [{"name": "Canário de rede", "ansible.builtin.uri": {"url": "http://127.0.0.1:9/"},
+                          "check_mode": False}]
+            jogo = [{"hosts": "localhost", "connection": "local", "gather_facts": False,
+                     "vars": {"portainer_admin_password": "senha-sintetica"}, "tasks": tasks}]
+            play = pasta / "jogo.yml"
+            play.write_text(yaml.safe_dump(jogo, allow_unicode=True), encoding="utf-8")
+            env = dict(os.environ, ANSIBLE_CONFIG=str(pasta / "inexistente.cfg"), ANSIBLE_NOCOLOR="1",
+                       PYTHONPATH=str(pasta), PATH=str(pasta) + os.pathsep + os.environ.get("PATH", ""))
+            args = ["ansible-playbook", "-i", "localhost,", str(play)]
+            if check:
+                args.append("--check")
+            r = subprocess.run(args, capture_output=True, text=True, cwd=pasta, env=env)
+            return r.returncode, r.stdout + r.stderr, bloqueio.exists()
+
+    def _check_puro(resultado):
+        rc, saida, bloqueou = resultado
+        return rc == 0 and not bloqueou and "skipped=3" in saida
+
+    _rc_canario, _saida_canario, _bloqueou = _portainer_exec(True, canario=True)
+    checar(_rc_canario != 0 and _bloqueou and "rede bloqueada pelo gate" in _saida_canario,
+           "guarda bloqueia uma chamada real de ansible.builtin.uri")
+    checar(_check_puro(_portainer_exec(True)), "--check pula login, deploy e status de sucesso do Portainer")
+    _rc_normal, _saida_normal, _bloqueou_normal = _portainer_exec(False)
+    checar(_rc_normal == 0 and not _bloqueou_normal
+           and all(f"MARCADOR_PORTAINER_{i}" in _saida_normal for i in range(2))
+           and "skipped=0" in _saida_normal,
+           "execução normal inclui login, deploy e status do Portainer")
+    for _i in range(3):
+        checar(not _check_puro(_portainer_exec(True, _i)),
+               f"controle negativo: remover guarda {_i + 1} faz a sonda do pré-voo falhar")
+elif not shutil.which("ansible-playbook"):
+    checar(not os.environ.get("CI"), "ansible-playbook disponível para testar pré-voo (obrigatório no CI)")
+
 if falhas:
     sys.exit(f"\n✗ gates-monitoring: {len(falhas)} falha(s)")
 print("\n✓ gates-monitoring")

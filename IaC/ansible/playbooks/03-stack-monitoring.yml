@@ -186,9 +186,11 @@
       register: ntfy_servidor
 
     - name: Fazer Login na API do Portainer
+      when: not ansible_check_mode
       ansible.builtin.include_tasks: "../tasks/portainer_login.yml"
 
     - name: Deploy da Stack Monitoring (Grafana/Loki/Prometheus/Alloy)
+      when: not ansible_check_mode
       ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
       vars:
         stack_name: "monitoring"
@@ -352,5 +354,6 @@
         quiet: true
 
     - name: Exibir status do Monitoramento
+      when: not ansible_check_mode
       ansible.builtin.debug:
         msg: "📊 Stack de Monitoramento (Grafana/Loki/Prometheus/Alloy) cadastrada no Portainer!"
