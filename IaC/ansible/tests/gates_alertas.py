@@ -356,6 +356,20 @@ def conferir(task, variaveis):
 
 if shutil.which("ansible-playbook") is not None and _as_reg is not None and _as_serv is not None:
     print("Conferência pós-deploy (execução):")
+    with tempfile.TemporaryDirectory() as d:
+        pasta = Path(d)
+        jogo = [{"hosts": "localhost", "gather_facts": False, "connection": "local",
+                 "tasks": [copy.deepcopy(t) for t in (_cs_serv, _as_serv, _cs_reg, _as_reg)]}]
+        for task in jogo[0]["tasks"]:
+            if "retries" in task:
+                task["retries"] = 1
+                task["delay"] = 0
+        (pasta / "jogo.yml").write_text(yaml.safe_dump(jogo), encoding="utf-8")
+        env = dict(os.environ, ANSIBLE_CONFIG=str(pasta / "inexistente.cfg"), ANSIBLE_NOCOLOR="1")
+        r = subprocess.run(["ansible-playbook", "-i", "localhost,", str(pasta / "jogo.yml"), "--check"],
+                           capture_output=True, text=True, cwd=pasta, env=env)
+        checar(r.returncode == 0 and "skipped=4" in r.stdout,
+               "as quatro conferências pós-deploy são puladas no pré-voo --check")
     _ok = json.dumps({"status": "success", "data": {"groups": [{"name": "alertas-criticos"}]}})
     _vazio = json.dumps({"status": "success", "data": {"groups": []}})
     _rc, _ = conferir(_as_reg, {"_regras_prometheus": {"rc": 0, "stdout": _ok}})

@@ -293,6 +293,7 @@
     # do Traefik no 02. `retries`/`delay` porque os serviços acabaram de ser
     # criados ou recriados.
     - name: Consultar os serviços de alerta implantados (alertmanager e ntfy)
+      when: not ansible_check_mode
       ansible.builtin.command:
         argv:
           - docker
@@ -312,6 +313,7 @@
       delay: 5
 
     - name: Conferir que a stack implantada tem os serviços alertmanager e ntfy
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - _servicos_alerta.results | map(attribute='rc') | select('ne', 0) | list | length == 0
@@ -323,6 +325,7 @@
         quiet: true
 
     - name: Consultar as regras carregadas no Prometheus implantado
+      when: not ansible_check_mode
       ansible.builtin.shell: |
         cid=$(docker ps -q -f 'name=^monitoring_prometheus\.')
         test -n "$cid" && docker exec "$cid" wget -qO- http://localhost:9090/api/v1/rules
@@ -336,6 +339,7 @@
       delay: 5
 
     - name: Conferir que o Prometheus implantado carregou as regras de alerta
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - _regras_prometheus.rc == 0
