@@ -89,6 +89,7 @@ SERVER_TEXTO = jinja(SWARM_MON).get_template("ntfy-server.yml.j2").render(**HASH
 SERVER = yaml.safe_load(SERVER_TEXTO)
 checar(SERVER.get("auth-default-access") == "deny-all", f"auth-default-access deny-all ({SERVER.get('auth-default-access')})")
 checar(SERVER.get("behind-proxy") is True, "behind-proxy: true (o Traefik fica na frente)")
+checar(SERVER.get("web-root") == "disable", "web-root: disable desativa a interface web")
 checar(SERVER.get("cache-duration") == "168h", f"cache-duration 168h ({SERVER.get('cache-duration')})")
 checar(str(SERVER.get("cache-file", "")).startswith("/var/lib/ntfy/") and str(SERVER.get("auth-file", "")).startswith("/var/lib/ntfy/"),
        "cache e banco de usuários no volume persistente /var/lib/ntfy")

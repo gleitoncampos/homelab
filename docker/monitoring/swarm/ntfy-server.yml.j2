@@ -6,6 +6,7 @@
 # variável FQDN_NTFY que o Traefik usa na regra Host), para o FQDN ter uma fonte só.
 listen-http: ":80"
 behind-proxy: true
+web-root: "disable"
 
 # Estado, não configuração: vive no volume /srv/containers/ntfy/data.
 cache-file: "/var/lib/ntfy/cache.db"
