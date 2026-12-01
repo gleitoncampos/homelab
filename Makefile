@@ -48,7 +48,7 @@ hooks: ## Ativa o gate de pre-commit neste clone (obrigatório, uma vez)
 	@if [ ! -f .githooks/secret-patterns.local.txt ]; then \
 	  cp .githooks/secret-patterns.local.txt.example .githooks/secret-patterns.local.txt; \
 	  echo "✓ secret-patterns.local.txt criado a partir do .example"; \
-	  echo "  ⚠️  Edite-o com os hostnames e domínios da SUA topologia."; \
+	  echo "  ⚠️  O make bootstrap o regenera com os hostnames e o domínio das respostas."; \
 	else \
 	  echo "✓ secret-patterns.local.txt já existe"; \
 	fi

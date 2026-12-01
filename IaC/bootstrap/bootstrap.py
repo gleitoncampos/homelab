@@ -34,7 +34,9 @@ import shutil
 import string
 import subprocess
 import sys
+import tempfile
 from datetime import date
+from hashlib import sha256
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -53,6 +55,9 @@ VAULT_PASS = ANSIBLE / ".ansible_vault_pass"
 # Fora do repositório, na pasta de chaves do usuário: chave privada não é
 # artefato do projeto, e dentro dele dependia de uma linha do .gitignore.
 SSH_KEY = Path.home() / ".ssh" / "homelab_ed25519"
+# Hash de cada saída de configuração na última geração: é o que distingue
+# arquivo que o bootstrap pode regenerar de arquivo editado à mão.
+STATE = IAC / ".bootstrap-state.local.json"
 
 ENVS = ("prod", "dev")
 
@@ -302,7 +307,7 @@ def cert_autoassinado(dominio: str) -> tuple[str, str]:
             capture_output=True, text=True,
         )
         if r.returncode != 0:
-            die("openssl falhou ao gerar o certificado da GUI", hint=r.stderr.strip()[:200])
+            die("openssl falhou ao gerar o certificado da GUI")
         return (base64.b64encode(c.read_bytes()).decode(),
                 base64.b64encode(k.read_bytes()).decode())
 
@@ -478,32 +483,6 @@ def gitignored(path: Path) -> bool:
     return r.returncode == 0
 
 
-def write(path: Path, content: str, *, mode: int = 0o600, dry: bool = False) -> None:
-    rel = path.relative_to(REPO) if path.is_relative_to(REPO) else path
-    if not gitignored(path):
-        die(
-            f"{rel} NÃO está no .gitignore — recusando escrever",
-            hint="Acrescente a regra ao .gitignore ANTES de gerar o arquivo.",
-        )
-    if dry:
-        info(f"[dry-run] escreveria {rel} ({len(content)} bytes, modo {oct(mode)})")
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Escreve com o modo restrito desde a criação. Criar 0644 e ajustar depois
-    # deixa uma janela em que o segredo é legível por qualquer usuário.
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    try:
-        with os.fdopen(fd, "w") as fh:
-            fh.write(content)
-    except BaseException:
-        # Falha no meio da escrita deixaria um arquivo truncado; melhor não
-        # deixar nada do que deixar um vault pela metade.
-        path.unlink(missing_ok=True)
-        raise
-    os.chmod(path, mode)
-    ok(f"{rel}")
-
-
 # ---------------------------------------------------------------------------
 # Fase 1 — pré-voo
 # ---------------------------------------------------------------------------
@@ -656,10 +635,17 @@ def perguntar_respostas() -> str:
     return "\n".join(linha.rstrip() for linha in texto.splitlines()) + "\n"
 
 
-def carregar_respostas() -> dict:
+def respostas_de(texto: str) -> dict:
     import yaml
 
-    dados = yaml.safe_load(ANSWERS.read_text()) or {}
+    dados = yaml.safe_load(texto) or {}
+    dados.setdefault("dominio_admin_user", dados.get("admin_user", "netadmin"))
+    dados.setdefault("alerta_email", dados.get("email_alerta", ""))
+    return dados
+
+
+def carregar_respostas(texto: str) -> dict:
+    dados = respostas_de(texto)
     for secao in ("dominio", "rede_atual", "rede_alvo", "nos"):
         if secao not in dados:
             die(
@@ -1100,8 +1086,9 @@ def render_patterns(resp: dict) -> str:
 # Gerado por IaC/bootstrap/bootstrap.py em {date.today().isoformat()}.
 # NÃO versionado — ver o cabeçalho de .githooks/secret-patterns.txt.
 #
-# ⚠️ Ao mudar hostname ou domínio, rode `make bootstrap` de novo ou edite aqui.
-# Padrão desatualizado é pior que padrão nenhum: dá a sensação de proteção.
+# ⚠️ Ao mudar hostname ou domínio, edite IaC/homelab.local.yml (`outros_hostnames`)
+# e rode `make bootstrap` de novo. Edição direta aqui faz o bootstrap parar com
+# conflito. Padrão desatualizado é pior que padrão nenhum: dá a sensação de proteção.
 
 hostname de dispositivo%%\\b({alt})\\b%%^\\.githooks/
 domínio real%%\\b({dom})\\b%%^\\.githooks/
@@ -1131,101 +1118,183 @@ def render_credenciais(humanas: list[tuple[str, str, str]]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Fase 5 — chave SSH e vault
+# Fase 5 — pré-voo das saídas, preparo e publicação
 # ---------------------------------------------------------------------------
-def garantir_chave_ssh(dry: bool) -> str:
-    step("4. Chave SSH")
-    pub = SSH_KEY.with_suffix(".pub") if SSH_KEY.suffix else Path(f"{SSH_KEY}.pub")
-    if pub.exists():
-        ok(f"já existe: {pub}")
-        return pub.read_text().strip()
-    if dry:
-        info("[dry-run] geraria par ed25519")
-        return "ssh-ed25519 AAAA<dry-run>"
-
-    print(
-        "\n  ⚠️ Chave SEM passphrase dá acesso root à frota inteira num arquivo.\n"
-        "     Com passphrase, use ssh-agent para não digitar a cada play.\n"
-    )
-    com_passphrase = confirm("Proteger a chave com passphrase?", default=True)
-    SSH_KEY.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-
-    cmd = ["ssh-keygen", "-t", "ed25519", "-f", str(SSH_KEY), "-C", "homelab"]
-    if not com_passphrase:
-        cmd += ["-N", ""]
-    # Sem capture_output: o ssh-keygen precisa do terminal para pedir a
-    # passphrase, e capturar deixaria o prompt invisível.
-    if subprocess.run(cmd).returncode != 0:
-        die("ssh-keygen falhou")
-    os.chmod(SSH_KEY, 0o600)
-    ok(f"par gerado em {SSH_KEY}")
-    return Path(f"{SSH_KEY}.pub").read_text().strip()
+# Nada é gravado antes de tudo ser conferido e preparado: o pré-voo lista todos
+# os conflitos e para; o preparo escreve cada arquivo num temporário ao lado do
+# destino; a publicação troca um a um por os.replace. Em 30/11/2026 uma
+# execução sobrescreveu inventários editados à mão e os alvos do blackbox, as
+# status pages e o grupo do hulk só voltaram porque o Prometheus os guardava.
+DATA_GERADA = re.compile(r"^(# Gerado por IaC/bootstrap/bootstrap\.py em )\d{4}-\d{2}-\d{2}")
+DATA_EXPORT = re.compile(r"(?m)^(Gerado em )\d{4}-\d{2}-\d{2}")
 
 
-def garantir_senha_vault(dry: bool) -> None:
-    if VAULT_PASS.exists():
-        ok(f"{VAULT_PASS.relative_to(REPO)} já existe (preservado)")
-        return
-    senha = "".join(
-        secrets.choice(string.ascii_letters + string.digits) for _ in range(40)
-    )
-    write(VAULT_PASS, senha + "\n", dry=dry)
-    if not dry:
-        warn("⚠️ Sem esta senha os vaults são IRRECUPERÁVEIS. Faça backup dela agora.")
+def sem_data(texto: str, padrao: re.Pattern = DATA_GERADA) -> str:
+    """A data do cabeçalho muda a cada execução e não é configuração."""
+    return padrao.sub(r"\1", texto, count=1)
 
 
-def vault_existente(env: str) -> dict | None:
-    """Lê o vault atual, se houver, para preservar segredo já em uso. Este
-    script nunca rotaciona sozinho: rotação é decisão, não efeito colateral."""
-    import yaml
+def rel(caminho: Path) -> str:
+    return str(caminho.relative_to(REPO)) if caminho.is_relative_to(REPO) else str(caminho)
 
-    caminho = ANSIBLE / "inventories" / env / "group_vars" / "all" / "vault.yml"
-    if not caminho.exists() or not VAULT_PASS.exists():
+
+def impressao(caminho: Path):
+    """Estado do caminho sem seguir link: None (ausente), hash do conteúdo, ou
+    tupla para link, não regular e ilegível — que nunca são sobrescritos."""
+    try:
+        if caminho.is_symlink():
+            return ("link", os.readlink(caminho))
+        if not caminho.exists():
+            return None
+        if not caminho.is_file():
+            return ("não regular",)
+        return sha256(caminho.read_bytes()).hexdigest()
+    except OSError:
+        return ("ilegível",)
+
+
+def ler_texto(caminho: Path) -> str | None:
+    try:
+        return caminho.read_bytes().decode()
+    except (OSError, UnicodeDecodeError):
         return None
+
+
+def chave_publica() -> Path:
+    return Path(f"{SSH_KEY}.pub")
+
+
+def saidas() -> list[tuple[Path, int]]:
+    """As seis saídas de configuração, na ordem de publicação."""
+    caminhos = [(ANSIBLE / "inventories" / env / nome, 0o600) for env in ENVS
+                for nome in ("hosts.ini", "group_vars/all/99-local.yml")]
+    return caminhos + [(TERRAFORM / "terraform.tfvars", 0o600),
+                       (REPO / ".githooks" / "secret-patterns.local.txt", 0o644)]
+
+
+def caminho_vault(env: str) -> Path:
+    return ANSIBLE / "inventories" / env / "group_vars" / "all" / "vault.yml"
+
+
+def renderizar(resp: dict, ssh_pub: str | None) -> list[str | None]:
+    """Texto de cada saída; o tfvars fica None enquanto não há chave pública."""
+    textos = [t for env in ENVS for t in (render_hosts(env, resp), render_local_all(resp))]
+    return textos + [render_tfvars(resp, {}, ssh_pub) if ssh_pub else None, render_patterns(resp)]
+
+
+def ler_estado() -> tuple[dict | None, bool]:
+    """(hashes, válido). Só caminhos das seis saídas e hashes SHA-256."""
+    import json
+
+    foto = impressao(STATE)
+    if foto is None:
+        return None, True
+    if not isinstance(foto, str):
+        return None, False
+    try:
+        dados = json.loads(STATE.read_bytes())
+    except (OSError, ValueError):
+        return None, False
+    validos = {rel(p) for p, _ in saidas()}
+    if not isinstance(dados, dict) or not all(
+            k in validos and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)
+            for k, v in dados.items()):
+        return None, False
+    return dados, True
+
+
+def classificar(caminho: Path, foto, desejado: str | None, anterior: str | None,
+                hashes: dict | None, exemplo: bytes | None) -> str | None:
+    """manter (já é o desejado), criar, atualizar (gerado antes pelo
+    bootstrap) ou None (conflito: editado à mão ou não reconhecido)."""
+    if foto is None:
+        return "criar"
+    if not isinstance(foto, str):
+        return None
+    texto = ler_texto(caminho)
+    if texto is None:
+        return None
+    if desejado is not None and sem_data(texto) == sem_data(desejado):
+        return "manter"
+    if hashes is not None:
+        if hashes.get(rel(caminho)) == foto:
+            return "atualizar"
+    elif anterior is not None and sem_data(texto) == sem_data(anterior):
+        return "atualizar"
+    # `make hooks` copia o exemplo antes do bootstrap: a cópia intacta de um
+    # arquivo público não guarda nada a perder.
+    if exemplo is not None and texto.encode() == exemplo:
+        return "atualizar"
+    return None
+
+
+def ler_vault(destino: Path, senha: Path) -> str | None:
     r = subprocess.run(
-        ["ansible-vault", "view", "--vault-password-file", str(VAULT_PASS), str(caminho)],
-        capture_output=True,
-        text=True,
-        cwd=ANSIBLE,
+        ["ansible-vault", "view", "--vault-password-file", str(senha), str(destino)],
+        capture_output=True, text=True, cwd=ANSIBLE,
+    )
+    return r.stdout if r.returncode == 0 else None
+
+
+# Temporário guarda segredo em claro (senha do vault, export): o sufixo tem
+# regra própria no .gitignore, conferida no pré-voo, para um processo morto
+# antes da limpeza não deixar o arquivo à mercê de um `git add -A`.
+SUFIXO_TMP = ".bootstrap.tmp"
+
+
+def temporario(destino: Path, temps: list[Path]) -> tuple[int, Path]:
+    """Temporário exclusivo, 0600, no diretório do destino: o os.replace só é
+    atômico dentro do mesmo sistema de arquivos."""
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    fd, nome = tempfile.mkstemp(dir=destino.parent, prefix=f".{destino.name}.", suffix=SUFIXO_TMP)
+    temps.append(Path(nome))
+    return fd, Path(nome)
+
+
+def preparar(destino: Path, conteudo: str, modo: int, temps: list[Path]) -> Path:
+    fd, tmp = temporario(destino, temps)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(conteudo)
+    os.chmod(tmp, modo)
+    return tmp
+
+
+def cifrar(texto: str, destino: Path, senha: Path, temps: list[Path]) -> Path:
+    """Cifra pelo stdin para um temporário: texto em claro nunca toca o disco.
+    `--encrypt-vault-id default` é obrigatório: com cwd=ANSIBLE o ansible.cfg
+    já declara `vault_password_file`, e somado à flag o ansible-vault enxerga
+    dois vault-ids `default` e recusa cifrar."""
+    fd, tmp = temporario(destino, temps)
+    os.close(fd)
+    r = subprocess.run(
+        ["ansible-vault", "encrypt", "--vault-password-file", str(senha),
+         "--encrypt-vault-id", "default", "--output", str(tmp)],
+        input=texto, capture_output=True, text=True, cwd=ANSIBLE,
     )
     if r.returncode != 0:
-        return None
-    try:
-        return yaml.safe_load(r.stdout) or {}
-    except yaml.YAMLError:
-        return None
+        die(f"falha ao cifrar {rel(destino)} — nada foi gravado")
+    os.chmod(tmp, 0o600)
+    return tmp
 
 
-def completar_vault(destino: Path, existente: dict, conteudo: str, dry: bool,
-                    sobrescrever: set[str] | frozenset = frozenset()) -> None:
+def faltantes(existente: dict, conteudo: str, sobrescrever) -> dict:
     """Vault existente: só entra chave AUSENTE ou VAZIA nele. Valor preenchido
-    nunca é tocado — rotação é decisão, não efeito colateral. Antes, vault
-    existente era pulado inteiro: chave nova no bootstrap só entrava com
-    `ansible-vault edit`, e o segredo externo digitado na reexecução era
-    perguntado e descartado."""
+    nunca é tocado — rotação é decisão, não efeito colateral —, salvo o que
+    `--senhas` trocou (`sobrescrever`). Ausente entra mesmo vazia: variável
+    opcional precisa EXISTIR para o template (`{% if x %}` aborta em
+    indefinida). Vazia só é trocada por valor."""
     import yaml
 
     desejado = yaml.safe_load(conteudo) or {}
-    # Ausente entra mesmo vazia: variável opcional precisa EXISTIR para o
-    # template (`{% if x %}` aborta em indefinida). Vazia só é trocada por valor.
-    faltam = {
+    return {
         k: v for k, v in desejado.items()
         if isinstance(v, str) and (k not in existente or (v and existente[k] in (None, ""))
                                    or (k in sobrescrever and v != existente.get(k)))
     }
-    if not faltam:
-        ok(f"{destino.relative_to(REPO)} já completo — nada a acrescentar")
-        return
-    if dry:
-        info(f"[dry-run] completaria {destino.relative_to(REPO)}: {', '.join(sorted(faltam))}")
-        return
-    r = subprocess.run(
-        ["ansible-vault", "view", "--vault-password-file", str(VAULT_PASS), str(destino)],
-        capture_output=True, text=True, cwd=ANSIBLE,
-    )
-    if r.returncode != 0:
-        die("não consegui abrir o vault para completar", hint=r.stderr.strip()[:200])
-    texto = r.stdout
+
+
+def preparar_vault(destino: Path, texto: str, faltam: dict, senha: Path,
+                   temps: list[Path]) -> Path:
     for k, v in faltam.items():
         # Aspas simples de YAML, não yaml_valor: safe_dump de escalar fecha
         # com `...`, que no meio do arquivo encerra o documento.
@@ -1233,142 +1302,326 @@ def completar_vault(destino: Path, existente: dict, conteudo: str, dry: bool,
         texto, n = re.subn(rf"(?m)^{re.escape(k)}:.*$", lambda _m: linha, texto)
         if n == 0:
             texto = texto.rstrip("\n") + "\n" + linha + "\n"
-    # Cifra pelo stdin para um temporário ao lado e troca no fim: nem texto
-    # em claro no disco, nem vault pela metade se algo falhar no meio.
-    tmp = destino.with_suffix(".yml.novo")
-    r = subprocess.run(
-        ["ansible-vault", "encrypt", "--vault-password-file", str(VAULT_PASS),
-         "--encrypt-vault-id", "default", "--output", str(tmp)],
-        input=texto, capture_output=True, text=True, cwd=ANSIBLE,
-    )
-    if r.returncode != 0:
-        tmp.unlink(missing_ok=True)
-        die("falha ao cifrar o vault completado", hint=r.stderr.strip()[:200])
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, destino)
-    ok(f"{destino.relative_to(REPO)} completado: {', '.join(sorted(faltam))}")
+    return cifrar(texto, destino, senha, temps)
 
 
-def cifrar_vault(env: str, conteudo: str, dry: bool, existente: dict | None = None,
-                 sobrescrever: set[str] | frozenset = frozenset()) -> None:
-    destino = ANSIBLE / "inventories" / env / "group_vars" / "all" / "vault.yml"
-    if destino.exists():
-        if existente is None:
-            warn(f"{destino.relative_to(REPO)} existe mas não abriu — NÃO tocado")
-            return
-        completar_vault(destino, existente, conteudo, dry, sobrescrever)
+def completar_vault(destino: Path, existente: dict, conteudo: str, dry: bool,
+                    sobrescrever: set[str] | frozenset = frozenset()) -> None:
+    """Completa um vault existente e o troca no lugar (uso avulso; o main
+    prepara e publica em fases)."""
+    faltam = faltantes(existente, conteudo, sobrescrever)
+    if not faltam:
+        ok(f"{rel(destino)} já completo — nada a acrescentar")
         return
     if dry:
-        info(f"[dry-run] cifraria {destino.relative_to(REPO)}")
+        info(f"[dry-run] completaria {rel(destino)}: {', '.join(sorted(faltam))}")
         return
-    if not gitignored(destino):
-        die(f"{destino.relative_to(REPO)} não está no .gitignore")
+    texto = ler_vault(destino, VAULT_PASS)
+    if texto is None:
+        die(f"não consegui abrir {rel(destino)} para completar")
+    temps: list[Path] = []
+    try:
+        os.replace(preparar_vault(destino, texto, faltam, VAULT_PASS, temps), destino)
+    finally:
+        for tmp in temps:
+            tmp.unlink(missing_ok=True)
+    ok(f"{rel(destino)} completado: {', '.join(sorted(faltam))}")
 
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    # `--encrypt-vault-id default` é obrigatório: com cwd=ANSIBLE o
-    # ansible.cfg já declara `vault_password_file`, e somado à flag o
-    # ansible-vault enxerga dois vault-ids `default` e recusa cifrar ("The
-    # vault-ids default,default are available to encrypt"). Ler não sofre disso.
-    # Passa pelo stdin do ansible-vault em vez de gravar texto puro e cifrar
-    # depois: sem arquivo intermediário, não há janela para Ctrl-C deixar o
-    # segredo em claro no disco.
-    r = subprocess.run(
-        [
-            "ansible-vault", "encrypt_string",
-            "--vault-password-file", str(VAULT_PASS),
-            "--encrypt-vault-id", "default",
-            "--stdin-name", "_",
-        ],
-        input="x", capture_output=True, text=True, cwd=ANSIBLE,
-    )
-    if r.returncode != 0:
-        die("ansible-vault indisponível", hint=r.stderr.strip()[:200])
 
-    fd = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        fh.write(conteudo)
-    r = subprocess.run(
-        ["ansible-vault", "encrypt", "--vault-password-file", str(VAULT_PASS),
-         "--encrypt-vault-id", "default", str(destino)],
-        capture_output=True, text=True, cwd=ANSIBLE,
+def gerar_par(temps: list[Path]) -> Path:
+    """Gera o par num diretório temporário 0700 ao lado do destino; a
+    publicação é por criação exclusiva, porque clones diferentes podem
+    compartilhar a mesma chave."""
+    print(
+        "\n  ⚠️ Chave SEM passphrase dá acesso root à frota inteira num arquivo.\n"
+        "     Com passphrase, use ssh-agent para não digitar a cada play.\n"
     )
-    if r.returncode != 0:
-        destino.unlink(missing_ok=True)
-        die("falha ao cifrar o vault", hint=r.stderr.strip()[:200])
-    os.chmod(destino, 0o600)
-    ok(f"{destino.relative_to(REPO)} (cifrado)")
+    com_passphrase = confirm("Proteger a chave com passphrase?", default=True)
+    SSH_KEY.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    pasta = Path(tempfile.mkdtemp(dir=SSH_KEY.parent, prefix=".homelab-par.", suffix=".tmp"))
+    temps.append(pasta)
+    cmd = ["ssh-keygen", "-q", "-t", "ed25519", "-f", str(pasta / "k"), "-C", "homelab"]
+    if not com_passphrase:
+        cmd += ["-N", ""]
+    # Sem capture_output: o ssh-keygen precisa do terminal para pedir a
+    # passphrase, e capturar deixaria o prompt invisível.
+    if subprocess.run(cmd).returncode != 0:
+        die("ssh-keygen falhou — nada foi gravado")
+    return pasta
+
+
+def travar() -> int:
+    """Uma execução por clone: duas intercaladas publicariam metade de cada."""
+    import fcntl
+
+    fd = os.open(REPO, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        die("outro bootstrap está em execução neste clone", hint="Espere ele terminar e rode de novo.")
+    return fd
+
+
+def executar(args: argparse.Namespace, temps: list[Path]) -> None:
+    import json
+
+    dry = args.dry_run
+    preflight(dry)
+
+    step("2. Respostas e conferência das saídas")
+    foto_respostas = impressao(ANSWERS)
+    if foto_respostas is not None and not isinstance(foto_respostas, str):
+        die(f"{rel(ANSWERS)} não é arquivo regular — nada foi gravado")
+    texto_antigo = ler_texto(ANSWERS) if foto_respostas else None
+    if foto_respostas and texto_antigo is None:
+        die(f"{rel(ANSWERS)} ilegível — nada foi gravado")
+    if texto_antigo is None or args.reconfigure:
+        texto_novo = perguntar_respostas()
+    else:
+        ok(f"{rel(ANSWERS)} — reaproveitando (não repergunta)")
+        texto_novo = texto_antigo
+    resp = carregar_respostas(texto_novo)
+    if not resp.get("ssh_user"):
+        die(
+            f"ssh_user ausente em {rel(ANSWERS)}",
+            hint="Rode `make bootstrap ARGS=--reconfigure` para responder de novo.",
+        )
+
+    problemas: list[str] = []
+    destinos = [p for p, _ in saidas()]
+    vaults = [caminho_vault(env) for env in ENVS]
+    fotos = {p: impressao(p) for p in [STATE, VAULT_PASS, CREDENTIALS, *vaults, *destinos]}
+
+    for p in [ANSWERS, VAULT_PASS, STATE, CREDENTIALS, *vaults, *destinos]:
+        if not gitignored(p):
+            problemas.append(f"{rel(p)} — fora do .gitignore")
+        elif not gitignored(p.parent / f".{p.name}.exemplo{SUFIXO_TMP}"):
+            problemas.append(f"{rel(p)} — temporário *{SUFIXO_TMP} fora do .gitignore")
+    if fotos[CREDENTIALS] is not None and not isinstance(fotos[CREDENTIALS], str):
+        problemas.append(f"{rel(CREDENTIALS)} — não é arquivo regular")
+
+    publica = chave_publica()
+    foto_par = (impressao(SSH_KEY), impressao(publica))
+    ssh_pub = None
+    if all(isinstance(f, str) for f in foto_par):
+        ssh_pub = publica.read_text().strip()
+    elif any(f is not None for f in foto_par):
+        problemas += [f"{rel(p)} — par SSH incompleto ou não regular"
+                      for p, f in zip((SSH_KEY, publica), foto_par) if f is not None]
+
+    senha = fotos[VAULT_PASS]
+    # Link válido é lido através, nunca substituído: o arquivo para onde ele
+    # aponta é o que o operador guarda.
+    senha_ok = isinstance(senha, str) or (isinstance(senha, tuple) and senha[0] == "link"
+                                          and VAULT_PASS.is_file())
+    if senha is not None and not senha_ok:
+        problemas.append(f"{rel(VAULT_PASS)} — link quebrado ou não é arquivo")
+    existentes: dict[str, tuple[str, dict] | None] = {}
+    for env, destino in zip(ENVS, vaults):
+        existentes[env] = None
+        if fotos[destino] is None:
+            continue
+        if not isinstance(fotos[destino], str):
+            problemas.append(f"{rel(destino)} — não é arquivo regular")
+        elif senha is None:
+            problemas.append(f"{rel(destino)} — vault existe sem {rel(VAULT_PASS)}")
+        elif senha_ok:
+            import yaml
+
+            texto = ler_vault(destino, VAULT_PASS)
+            try:
+                dados = yaml.safe_load(texto) if texto is not None else None
+            except yaml.YAMLError:
+                dados = None
+            if not isinstance(dados, dict):
+                problemas.append(f"{rel(destino)} — não abre com a senha atual")
+            else:
+                existentes[env] = (texto, dados)
+
+    hashes, estado_ok = ler_estado()
+    if not estado_ok:
+        problemas.append(f"{rel(STATE)} — estado inválido ou ilegível")
+    desejados = renderizar(resp, ssh_pub)
+    anteriores: list[str | None] = [None] * len(destinos)
+    if hashes is None and texto_antigo is not None:
+        # Migração: sem estado, reconhece o que as respostas em disco geraram.
+        try:
+            anteriores = renderizar(respostas_de(texto_antigo), ssh_pub)
+        except Exception:  # respostas antigas incompletas: nada a reconhecer
+            pass
+    exemplo_path = REPO / ".githooks" / "secret-patterns.local.txt.example"
+    exemplo = exemplo_path.read_bytes() if isinstance(impressao(exemplo_path), str) else None
+    acoes: dict[Path, str | None] = {}
+    for i, p in enumerate(destinos):
+        acoes[p] = classificar(p, fotos[p], desejados[i], anteriores[i], hashes,
+                               exemplo if i == len(destinos) - 1 else None)
+        if acoes[p] is None:
+            problemas.append(f"{rel(p)} — editado fora do bootstrap ou não reconhecido")
+
+    if problemas:
+        print("\n  Conflitos encontrados no pré-voo:", file=sys.stderr)
+        for linha in problemas:
+            print(f"    - {linha}", file=sys.stderr)
+        die("nada foi gravado",
+            hint="Reconcilie conforme 'Como regenerar e reconciliar alterações locais' em IaC/bootstrap/README.md.")
+
+    verbo = {"criar": "criaria", "atualizar": "atualizaria", "manter": "manteria"}
+    if dry:
+        info(f"[dry-run] {'gravaria' if texto_novo != texto_antigo else 'manteria'} {rel(ANSWERS)}")
+        info(f"[dry-run] {'manteria' if senha else 'geraria'} senha do vault em {rel(VAULT_PASS)}")
+        info(f"[dry-run] {'manteria' if ssh_pub else 'geraria'} par SSH em {SSH_KEY}")
+        for env, destino in zip(ENVS, vaults):
+            info(f"[dry-run] {'completaria' if existentes[env] else 'cifraria'} {rel(destino)}")
+        for p in destinos:
+            info(f"[dry-run] {verbo[acoes[p]]} {rel(p)}")
+        info("[dry-run] segredos e credenciais não são perguntados nem conferidos na simulação")
+        return
+
+    par_novo = None
+    if ssh_pub is None:
+        par_novo = gerar_par(temps)
+        ssh_pub = (par_novo / "k.pub").read_text().strip()
+
+    cache_opnsense: dict = {}
+    conteudos: dict[str, tuple[str, set[str]]] = {}
+    humanas_prod: list[tuple[str, str, str]] = []
+    for env in ENVS:
+        seg, humanas, trocadas = montar_segredos(existentes[env][1] if existentes[env] else None,
+                                                 ssh_pub, resp["dominio"], cache_opnsense, resp,
+                                                 args.senhas)
+        # dev tem senhas próprias para o que isola ambiente (render_vault gera
+        # outras a cada execução): trocar em prod não pode reescrevê-las em dev.
+        if env == "dev":
+            trocadas -= {"portainer_admin_password", "grafana_admin_password"}
+        else:
+            humanas_prod = humanas
+        conteudos[env] = (render_vault(env, resp, seg, ssh_pub), trocadas)
+
+    # O export só é escrito onde não há outro diferente: uma rotação não pode
+    # apagar a única cópia das senhas anteriores.
+    export = render_credenciais(humanas_prod) if humanas_prod else None
+    if export is not None and fotos[CREDENTIALS] is not None:
+        atual = ler_texto(CREDENTIALS)
+        if atual is None or sem_data(atual, DATA_EXPORT) != sem_data(export, DATA_EXPORT):
+            die(f"{rel(CREDENTIALS)} mudaria com as senhas atuais — nada foi gravado",
+                hint="Guarde o export anterior no gerenciador de senhas, retire-o do caminho e rode de novo.")
+        export = None
+
+    step("4. Gravando")
+    plano: list[tuple[Path, Path]] = []  # (temporário, destino), na ordem de publicação
+    if hashes is None and any(a == "atualizar" for a in acoes.values()):
+        # Grava primeiro os hashes do que foi reconhecido: depois que as
+        # respostas mudarem, o render anterior deixa de ser reconstruível e o
+        # retry depende deles.
+        previos = {rel(p): fotos[p] for p in destinos if acoes[p] in ("manter", "atualizar")}
+        plano.append((preparar(STATE, json.dumps(previos, indent=2, sort_keys=True) + "\n",
+                               0o600, temps), STATE))
+    if texto_novo != texto_antigo:
+        plano.append((preparar(ANSWERS, texto_novo, 0o600, temps), ANSWERS))
+    senha_cifra = VAULT_PASS
+    if senha is None:
+        nova = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(40))
+        senha_cifra = preparar(VAULT_PASS, nova + "\n", 0o600, temps)
+        plano.append((senha_cifra, VAULT_PASS))
+    for env, destino in zip(ENVS, vaults):
+        conteudo, trocadas = conteudos[env]
+        if existentes[env] is None:
+            plano.append((cifrar(conteudo, destino, senha_cifra, temps), destino))
+            continue
+        texto, dados = existentes[env]
+        faltam = faltantes(dados, conteudo, trocadas)
+        if faltam:
+            plano.append((preparar_vault(destino, texto, faltam, senha_cifra, temps), destino))
+            info(f"{rel(destino)} será completado: {', '.join(sorted(faltam))}")
+        else:
+            ok(f"{rel(destino)} já completo — nada a acrescentar")
+    finais = renderizar(resp, ssh_pub)
+    estado = {}
+    for (p, modo), texto in zip(saidas(), finais):
+        if acoes[p] == "manter":
+            estado[rel(p)] = fotos[p]
+            ok(f"{rel(p)} já corresponde às respostas (preservado)")
+        else:
+            plano.append((preparar(p, texto, modo, temps), p))
+            estado[rel(p)] = sha256(texto.encode()).hexdigest()
+    if export is not None:
+        plano.append((preparar(CREDENTIALS, export, 0o600, temps), CREDENTIALS))
+    plano.append((preparar(STATE, json.dumps(estado, indent=2, sort_keys=True) + "\n", 0o600, temps),
+                  STATE))
+
+    esperado = dict(fotos)
+    esperado[ANSWERS] = foto_respostas
+    destino = None
+    try:
+        if par_novo is not None:
+            # Criação exclusiva: os.link falha se o destino já existir.
+            for origem, alvo in ((par_novo / "k", SSH_KEY), (par_novo / "k.pub", publica)):
+                destino = alvo
+                os.link(origem, alvo)
+            ok(f"par SSH gerado em {SSH_KEY}")
+        for tmp, destino in plano:
+            # Revalida logo antes de trocar: o que mudou desde o pré-voo não é
+            # sobrescrito.
+            if impressao(destino) != esperado[destino]:
+                die(f"{rel(destino)} mudou durante a execução — gravação interrompida",
+                    hint="Repita o pré-voo: `make bootstrap ARGS=--dry-run`.")
+            os.replace(tmp, destino)
+            esperado[destino] = impressao(destino)
+            ok(rel(destino))
+    except OSError:
+        die(f"falha ao gravar {rel(destino)} — gravação interrompida",
+            hint="Repita o pré-voo com as mesmas respostas: `make bootstrap ARGS=--dry-run`.")
+    if senha is None:
+        warn("⚠️ Sem a senha do vault os vaults são IRRECUPERÁVEIS. Faça backup dela agora.")
 
 
 # ---------------------------------------------------------------------------
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--dry-run", action="store_true", help="mostra o que faria, sem escrever")
+    p.add_argument("--dry-run", action="store_true", help="faz o pré-voo e mostra o que faria, sem gravar")
     p.add_argument("--reconfigure", action="store_true", help="repergunta e reescreve o arquivo de respostas")
     p.add_argument("--senhas", action="store_true",
                    help="repergunta as senhas de pessoa e os nomes de Wi-Fi (Enter mantém o atual)")
     args = p.parse_args()
-    dry = args.dry_run
 
     os.umask(0o077)
     print(_c("1", "\nbootstrap — pré-requisitos do IaC"))
-    if dry:
+    if args.dry_run:
         warn("dry-run: nada será escrito")
 
-    preflight(dry)
+    trava = travar()
+    temps: list[Path] = []
 
-    step("2. Respostas")
-    if ANSWERS.exists() and not args.reconfigure:
-        ok(f"{ANSWERS.relative_to(REPO)} — reaproveitando (não repergunta)")
-    else:
-        texto = perguntar_respostas()
-        write(ANSWERS, texto, mode=0o600, dry=dry)
-        if dry:
-            info("[dry-run] parando: sem arquivo de respostas não há o que gerar")
-            return
+    def encerrar(sinal, _quadro):
+        raise SystemExit(128 + sinal)
 
-    resp = carregar_respostas()
-    if not resp.get("ssh_user"):
-        die(
-            f"ssh_user ausente em {ANSWERS.relative_to(REPO)}",
-            hint="Rode `make bootstrap ARGS=--reconfigure` para responder de novo.",
-        )
-    resp.setdefault("dominio_admin_user", resp.get("admin_user", "netadmin"))
-    resp.setdefault("alerta_email", resp.get("email_alerta", ""))
+    # SIGTERM e SIGHUP passam pelo `finally` como o Ctrl-C: sem isso, o
+    # processo morre com temporários de segredo no disco.
+    import signal
 
-    garantir_senha_vault(dry)
-    ssh_pub = garantir_chave_ssh(dry)
+    anteriores = {s: signal.signal(s, encerrar) for s in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        executar(args, temps)
+    finally:
+        for tmp in temps:
+            if tmp.is_dir() and not tmp.is_symlink():
+                shutil.rmtree(tmp, ignore_errors=True)
+            else:
+                tmp.unlink(missing_ok=True)
+        os.close(trava)
+        for s, tratador in anteriores.items():
+            signal.signal(s, tratador)
+    if args.dry_run:
+        return
 
-    cache_opnsense: dict = {}
-    for env in ENVS:
-        existente = vault_existente(env)
-        seg, humanas, trocadas = montar_segredos(existente, ssh_pub, resp["dominio"],
-                                                 cache_opnsense, resp, args.senhas)
-        # dev tem senhas próprias para o que isola ambiente (render_vault gera
-        # outras a cada execução): trocar em prod não pode reescrevê-las em dev.
-        if env == "dev":
-            trocadas -= {"portainer_admin_password", "grafana_admin_password"}
-
-        step(f"5. Gerando alvos — {env}")
-        cifrar_vault(env, render_vault(env, resp, seg, ssh_pub), dry, existente, trocadas)
-        write(ANSIBLE / "inventories" / env / "hosts.ini", render_hosts(env, resp), mode=0o600, dry=dry)
-        write(
-            ANSIBLE / "inventories" / env / "group_vars" / "all" / "99-local.yml",
-            render_local_all(resp), mode=0o600, dry=dry,
-        )
-        if env == "prod":
-            write(TERRAFORM / "terraform.tfvars", render_tfvars(resp, seg, ssh_pub), mode=0o600, dry=dry)
-            write(REPO / ".githooks" / "secret-patterns.local.txt", render_patterns(resp), mode=0o644, dry=dry)
-            if humanas:
-                write(CREDENTIALS, render_credenciais(humanas), mode=0o600, dry=dry)
-
-    step("6. O que falta")
+    step("5. O que falta")
     print(
         f"""
-  1. Salve as credenciais e apague o arquivo:
-       cat {CREDENTIALS.relative_to(REPO)}   →  gerenciador de senhas
-       shred -u {CREDENTIALS.relative_to(REPO)}
+  1. Importe {rel(CREDENTIALS)} no gerenciador de senhas e, conferida a
+     guarda, apague o arquivo:  shred -u {rel(CREDENTIALS)}
 
-  2. Faça backup de {VAULT_PASS.relative_to(REPO)}.
+  2. Faça backup de {rel(VAULT_PASS)}.
      Sem ela os vaults são irrecuperáveis, e não há segunda cópia.
 
   3. Instale a chave pública nos hosts, e confira:

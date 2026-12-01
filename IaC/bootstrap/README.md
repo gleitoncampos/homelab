@@ -6,8 +6,7 @@ nada, não instala pacote, não configura host.
 
 ```bash
 make bootstrap                 # primeira vez: pergunta e gera
-make bootstrap                 # depois: regenera, sem reperguntar
-make bootstrap ARGS=--dry-run  # mostra o que faria
+make bootstrap ARGS=--dry-run   # faz o pré-voo sem gravar
 ```
 
 ## Por que existe
@@ -23,14 +22,42 @@ Aqui as respostas ficam em **um** arquivo e se espalham.
 
 ```
 IaC/homelab.local.yml  ──┬──▶  IaC/ansible/inventories/{prod,dev}/hosts.ini
-   (fonte única,         ├──▶  IaC/ansible/inventories/*/group_vars/all/vault.yml (cifrado)
-    gitignorada)         ├──▶  IaC/terraform/proxmox/terraform.tfvars
+   (fonte única,         ├──▶  IaC/ansible/inventories/{prod,dev}/group_vars/all/99-local.yml
+    gitignorada)         ├──▶  IaC/ansible/inventories/{prod,dev}/group_vars/all/vault.yml (cifrado)
+                        ├──▶  IaC/terraform/proxmox/terraform.tfvars
                          └──▶  .githooks/secret-patterns.local.txt
 ```
 
-Daí sai a propriedade que mais importa: **rodar de novo não repergunta nada**.
-Regenerar a partir da mesma fonte é idempotente por construção. Para corrigir um
-IP, edite uma linha e rode de novo — não repita 100 perguntas.
+## Como regenerar e reconciliar alterações locais
+
+O bootstrap registra em `IaC/.bootstrap-state.local.json` os caminhos e hashes
+SHA-256 das seis saídas de configuração. O arquivo é gitignorado e tem modo
+`0600`. Para alterar uma saída gerada, edite `IaC/homelab.local.yml` e rode o
+bootstrap de novo. `--reconfigure` refaz o questionário.
+
+Na primeira execução sem o estado, o bootstrap adota saídas que consegue
+reproduzir com as respostas e a chave pública. A cópia intacta de
+`.githooks/secret-patterns.local.txt.example` criada por `make hooks` também
+pode ser inicializada. Faça o pré-voo antes de editar as respostas de um clone
+antigo, para identificar saídas que dependem da configuração anterior.
+
+Se uma saída contém edição manual ou não pode ser reconhecida, o bootstrap
+lista os caminhos em conflito e interrompe a execução antes de gravar. Faça
+backup dos arquivos indicados em local protegido. Leve às respostas os ajustes
+que elas suportam, e preserve os demais no backup. Se decidir regenerar uma
+saída, mova o arquivo em conflito para fora do caminho de geração e repita o
+pré-voo. Reaplique os ajustes necessários depois de conferir o arquivo gerado.
+Reaplicar uma edição direta mantém aquela saída sujeita a conflito na próxima
+execução.
+
+```bash
+make bootstrap ARGS=--dry-run
+```
+
+O pré-voo também vale com `--reconfigure` ou `--senhas` e mostra caminhos em
+conflito sem exibir seu conteúdo. Um estado inválido ou ilegível bloqueia a
+escrita. Preserve-o antes de recuperar o último estado válido ou fazer a
+adoção novamente.
 
 ## As duas redes
 
@@ -94,15 +121,10 @@ Nem todo segredo é só de máquina: você precisa saber a senha do Portainer, d
 Grafana e do Wi-Fi para conseguir logar. Imprimir no terminal é ruim — vai para
 o scrollback, para o log do tmux, para o buffer do emulador. Não te dar é pior.
 
-Por isso as **6 senhas de uso humano** vão para `CREDENCIAIS.local.txt`, modo
-`0600` e gitignorado. Salve no gerenciador de senhas e apague:
-
-```bash
-shred -u IaC/bootstrap/CREDENCIAIS.local.txt
-```
-
-As demais nunca são exibidas. Para consultar uma:
-`ansible-vault view IaC/ansible/inventories/prod/group_vars/all/vault.yml`.
+As senhas de uso humano vão para `CREDENCIAIS.local.txt`, modo `0600` e
+gitignorado. Importe o arquivo pelo gerenciador de senhas e confirme a guarda.
+Se a nova exportação divergir da existente, o bootstrap pede que você guarde
+e retire o arquivo anterior do caminho antes de tentar novamente.
 
 ## Garantias de segurança
 
@@ -121,6 +143,18 @@ As demais nunca são exibidas. Para consultar uma:
   temporário ao lado e troca no fim.
 - **Chave SSH pergunta sobre passphrase**, com o padrão sendo *com*. Chave sem
   passphrase dá acesso root à frota inteira num arquivo.
+
+### Execução interrompida
+
+A troca é atômica por arquivo. Se a execução parar entre duas trocas, algumas
+saídas podem já estar atualizadas. Repita o pré-voo com as mesmas respostas. Se
+havia rotação em curso, confira em quais ambientes a rotação chegou ao vault
+e se o arquivo de credenciais foi gerado antes de iniciar outra rotação.
+
+Se houver só metade do par SSH, o bootstrap para. Preserve o arquivo existente
+e restaure a metade correspondente do backup. Quando só a chave pública faltar,
+ela pode ser reconstruída a partir da privada. Se a privada foi perdida, a
+substituição do par exige atualizar o acesso aos hosts.
 
 ## Ordem em relação às outras ferramentas
 

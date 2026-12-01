@@ -515,3 +515,362 @@ if shutil.which("ansible-inventory"):
         print("  OK sem backup_vmids: linha comentada, nada definido")
 else:
     print("  – ansible-inventory ausente, pulado")
+
+# O bootstrap não pode truncar saídas locais. Tudo criado daqui em diante é
+# sintético, em um repositório temporário com HOME representado por outro caminho.
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
+from hashlib import sha256
+from stat import S_IMODE
+from unittest.mock import patch
+
+PROJETO = pathlib.Path(__file__).resolve().parents[2]
+CANARIO = "canario-de-edicao.example"
+PADRAO_EXEMPLO = "# Exemplo sintético\n".encode()
+EDICOES = (
+    f"\n[gpu]\nteste ansible_host=192.0.2.12 # {CANARIO}\n",
+    f"\nblackbox_alvos: ['{CANARIO}']\n",
+    f"\n[gpu]\nteste ansible_host=192.0.2.13 # {CANARIO}\n",
+    f"\npve_exporter_targets: ['{CANARIO}']\n",
+    f'\nlegacy_pci_id = "0000:06:00.0" # {CANARIO}\n',
+    f"\nregra local%%{CANARIO}%%^\\.githooks/\n",
+)
+EXPORT = [("Serviço de fixture", "fixture_password", "segredo-da-fixture")]
+
+
+def colocar(caminho, conteudo, modo=0o600):
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    caminho.write_bytes(conteudo.encode() if isinstance(conteudo, str) else conteudo)
+    caminho.chmod(modo)
+
+
+@contextmanager
+def clone_bootstrap(*, respostas=True, par=True):
+    with tempfile.TemporaryDirectory() as tmp, ExitStack() as pilha:
+        raiz = pathlib.Path(tmp)
+        repo = raiz / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        iac = repo / "IaC"
+        ansible = iac / "ansible"
+        ansible.mkdir(parents=True)
+        tf = iac / "terraform" / "proxmox"
+        caminhos = {
+            "REPO": repo, "IAC": iac, "ANSIBLE": ansible, "TERRAFORM": tf,
+            "ANSWERS": iac / "homelab.local.yml",
+            "CREDENTIALS": iac / "bootstrap" / "CREDENCIAIS.local.txt",
+            "VAULT_PASS": ansible / ".ansible_vault_pass",
+            "SSH_KEY": raiz / "home" / ".ssh" / "homelab_ed25519",
+            "STATE": iac / ".bootstrap-state.local.json",
+        }
+        for nome, caminho in caminhos.items():
+            pilha.enter_context(patch.object(bs, nome, caminho, create=True))
+        ignore = (PROJETO / ".gitignore").read_text()
+        colocar(repo / ".gitignore", ignore + "\nIaC/.bootstrap-state.local.json\n")
+        colocar(repo / ".githooks" / "secret-patterns.local.txt.example", PADRAO_EXEMPLO)
+        saidas = [alvo for env in bs.ENVS for alvo in (
+            ansible / "inventories" / env / "hosts.ini",
+            ansible / "inventories" / env / "group_vars" / "all" / "99-local.yml",
+        )] + [tf / "terraform.tfvars", repo / ".githooks" / "secret-patterns.local.txt"]
+        vaults = [ansible / "inventories" / env / "group_vars" / "all" / "vault.yml" for env in bs.ENVS]
+        privada = caminhos["SSH_KEY"]
+        publica = privada.with_suffix(".pub")
+        if respostas:
+            colocar(bs.ANSWERS, yaml.safe_dump(resp))
+        if par:
+            colocar(privada, "chave privada sintética")
+            colocar(publica, pub + "\n", 0o644)
+        novas = pilha.enter_context(patch.object(bs, "perguntar_respostas", return_value=yaml.safe_dump(resp)))
+        montar = pilha.enter_context(patch.object(bs, "montar_segredos", return_value=(seg, EXPORT, set())))
+        pilha.enter_context(patch.object(bs, "bcrypt_hash", return_value="$2b$hash-sintetico"))
+        pilha.enter_context(patch.object(bs, "preflight"))
+        pilha.enter_context(patch.object(bs, "confirm", return_value=False))
+
+        def rodar(*args, codigo=0, canario=CANARIO):
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with patch.object(sys, "argv", ["bootstrap.py", *args]), redirect_stdout(stdout), redirect_stderr(stderr):
+                try:
+                    bs.main()
+                    retorno = 0
+                except SystemExit as exc:
+                    retorno = exc.code
+            texto = stdout.getvalue() + stderr.getvalue()
+            assert retorno == codigo, f"retorno {retorno}, esperado {codigo} para {args}"
+            assert canario not in texto and EXPORT[0][2] not in texto, "bootstrap exibiu conteúdo local"
+            return texto
+
+        def sentinelas():
+            fotografias = {}
+            for caminho in [bs.ANSWERS, bs.STATE, bs.VAULT_PASS, bs.CREDENTIALS, privada, publica, *saidas, *vaults]:
+                if caminho.is_symlink():
+                    fotografias[caminho] = (str(caminho.readlink()), S_IMODE(caminho.lstat().st_mode))
+                elif caminho.is_file():
+                    fotografias[caminho] = (sha256(caminho.read_bytes()).hexdigest(), S_IMODE(caminho.stat().st_mode))
+                elif caminho.exists():
+                    fotografias[caminho] = S_IMODE(caminho.stat().st_mode)
+            return fotografias
+
+        yield rodar, novas, montar, saidas, vaults, privada, publica, sentinelas
+
+
+def legado(saidas, *, data_antiga=False):
+    rendidos = [parte for env in bs.ENVS for parte in (bs.render_hosts(env, resp), bs.render_local_all(resp))]
+    rendidos += [bs.render_tfvars(resp, seg, pub), bs.render_patterns(resp)]
+    for caminho, texto in zip(saidas, rendidos):
+        if data_antiga:
+            texto = re.sub(r"(em )\d{4}-\d{2}-\d{2}", r"\g<1>2000-01-01", texto, count=1)
+        colocar(caminho, texto, 0o640)
+
+
+def test_seis_conflitos():
+    for argumento in ([], ["--senhas"], ["--reconfigure"], ["--dry-run"],
+                      ["--dry-run", "--reconfigure"], ["--dry-run", "--senhas"]):
+        for pos, edicao in enumerate(EDICOES):
+            with clone_bootstrap() as (rodar, _, _, saidas, _, _, _, sentinelas):
+                legado(saidas)
+                alvo = saidas[pos]
+                with alvo.open("a") as arq:
+                    arq.write(edicao)
+                antes = sentinelas()
+                texto = rodar(*argumento, codigo=1)
+                assert str(alvo.relative_to(bs.REPO)) in texto, "conflito sem caminho"
+                assert sentinelas() == antes, "o conflito alterou o clone"
+
+
+def test_migracao_e_regeneracao():
+    with clone_bootstrap() as (rodar, novas, _, saidas, _, _, _, sentinelas):
+        legado(saidas, data_antiga=True)
+        antes = sentinelas()
+        rodar()
+        depois = sentinelas()
+        assert all(antes[caminho] == depois[caminho] for caminho in saidas), "adoção alterou bytes ou modos"
+        hashes = json.loads(bs.STATE.read_bytes())
+        assert hashes == {str(p.relative_to(bs.REPO)): depois[p][0] for p in saidas}
+        assert depois[bs.STATE][1] == 0o600
+        rodar()
+        assert sentinelas() == depois, "repetição reescreveu arquivos"
+        for pos, edicao in enumerate(EDICOES):
+            fotografia = sentinelas()
+            with saidas[pos].open("a") as arq:
+                arq.write(edicao)
+            editado = sentinelas()
+            texto = rodar(codigo=1)
+            assert str(saidas[pos].relative_to(bs.REPO)) in texto and sentinelas() == editado
+            colocar(saidas[pos], saidas[pos].read_bytes()[:-len(edicao.encode())], fotografia[saidas[pos]][1])
+        colocar(bs.ANSWERS, yaml.safe_dump({**resp, "ssh_user": "operador-teste"}))
+        rodar()
+        assert "system_user: 'operador-teste'" in saidas[1].read_text()
+        novas.return_value = yaml.safe_dump({**resp, "ssh_user": "operador-novo", "dominio": "outro.example"})
+        rodar("--reconfigure")
+        assert "system_user: 'operador-novo'" in saidas[1].read_text()
+        assert "outro\\.example" in saidas[-1].read_text()
+
+
+def test_pre_voo_configuracao():
+    with clone_bootstrap() as (rodar, _, _, saidas, _, _, _, sentinelas):
+        legado(saidas)
+        for pos in (0, 5):
+            colocar(saidas[pos], saidas[pos].read_text() + EDICOES[pos])
+        antes = sentinelas()
+        texto = rodar("--dry-run", codigo=1)
+        assert all(str(saidas[pos].relative_to(bs.REPO)) in texto for pos in (0, 5))
+        assert sentinelas() == antes
+    for situacao in ("sem respostas", "sem chave", "estado inválido", "saída symlink", "saída diretório"):
+        with clone_bootstrap(respostas=situacao != "sem respostas", par=situacao != "sem chave") as (
+            rodar, novas, _, saidas, _, _, _, sentinelas
+        ):
+            legado(saidas)
+            if situacao == "sem respostas":
+                novas.return_value = yaml.safe_dump({**resp, "ssh_user": "outro"})
+            elif situacao == "estado inválido":
+                colocar(bs.STATE, '"inválido"')
+            elif situacao.startswith("saída"):
+                saidas[0].unlink()
+                if situacao == "saída symlink":
+                    saidas[0].symlink_to(saidas[0].with_name("pendente"))
+                else:
+                    saidas[0].mkdir()
+            antes = sentinelas()
+            texto = rodar(codigo=1)
+            caminho = {"sem respostas": saidas[0], "sem chave": saidas[4],
+                       "estado inválido": bs.STATE}.get(situacao, saidas[0])
+            assert str(caminho.relative_to(bs.REPO)) in texto
+            assert sentinelas() == antes, situacao
+
+
+def test_instalacao_e_padrao_inicial():
+    with clone_bootstrap(respostas=False, par=False) as (rodar, _, montar, saidas, *_resto):
+        colocar(saidas[-1], PADRAO_EXEMPLO + EDICOES[-1].encode())
+        with patch.object(bs, "confirm", return_value=False) as confirma:
+            texto = rodar("--dry-run", "--reconfigure", "--senhas", codigo=1)
+            assert str(saidas[-1].relative_to(bs.REPO)) in texto
+            rodar(codigo=1)
+            confirma.assert_not_called()
+        colocar(saidas[-1], PADRAO_EXEMPLO)
+        antes = _resto[-1]()
+        texto = rodar("--dry-run", "--reconfigure", "--senhas")
+        assert "ssh" in texto.lower() and all(str(p.relative_to(bs.REPO)) in texto for p in saidas)
+        montar.assert_not_called()
+        assert antes == _resto[-1]()
+        rodar()
+        assert all(p.is_file() for p in saidas)
+        assert _resto[1].is_file() and _resto[2].is_file()
+
+
+def test_pre_voo_vault_e_ignorados():
+    for situacao in ("vault sem senha", "vault indecifrável", "symlink pendente",
+                     "par só privado", "par só público", "não ignorado", "temporário não ignorado"):
+        with clone_bootstrap(par=False) as (rodar, _, _, saidas, vaults, privada, publica, sentinelas):
+            if situacao.startswith("vault"):
+                colocar(vaults[1], CANARIO)
+                if situacao == "vault indecifrável":
+                    colocar(bs.VAULT_PASS, "senha-da-fixture")
+                caminho = vaults[1]
+            elif situacao == "symlink pendente":
+                bs.VAULT_PASS.symlink_to(bs.VAULT_PASS.with_name("ausente"))
+                caminho = bs.VAULT_PASS
+            elif situacao.startswith("par"):
+                caminho = privada if situacao == "par só privado" else publica
+                colocar(caminho, CANARIO)
+            elif situacao == "temporário não ignorado":
+                ignore = (bs.REPO / ".gitignore").read_text()
+                assert "*.bootstrap.tmp\n" in ignore
+                colocar(bs.REPO / ".gitignore", ignore.replace("*.bootstrap.tmp\n", ""))
+                caminho = bs.VAULT_PASS
+            else:
+                colocar(bs.REPO / ".gitignore", (bs.REPO / ".gitignore").read_text() + "!**/99-local.yml\n")
+                caminho = saidas[1]
+            antes = sentinelas()
+            with patch.object(bs, "confirm", return_value=False) as confirma:
+                texto = rodar(codigo=1)
+                assert str(caminho.relative_to(bs.REPO) if caminho.is_relative_to(bs.REPO) else caminho) in texto
+                confirma.assert_not_called()
+            assert sentinelas() == antes
+
+
+def test_vault_e_export_existentes():
+    with clone_bootstrap() as (rodar, _, montar, _, vaults, _, _, sentinelas):
+        senha = bs.IAC / "senha.fixture"
+        colocar(senha, "senha-da-fixture\n", 0o640)
+        bs.VAULT_PASS.symlink_to(senha)
+        rodar()
+        antes = sentinelas()
+        for destino in vaults:
+            assert destino.read_bytes().startswith(b"$ANSIBLE_VAULT;")
+            r = subprocess.run(["ansible-vault", "view", "--vault-password-file", str(senha), str(destino)],
+                               capture_output=True, text=True, cwd=bs.ANSIBLE, check=True)
+            assert yaml.safe_load(r.stdout)["grafana_admin_password"]
+        rodar()
+        assert sentinelas() == antes
+        assert senha.read_text() == "senha-da-fixture\n" and S_IMODE(senha.stat().st_mode) == 0o640
+        montar.return_value = (seg, [("Serviço de fixture", "fixture_password", CANARIO)],
+                              {"grafana_admin_password"})
+        texto = rodar("--senhas", "--reconfigure", codigo=1)
+        assert str(bs.CREDENTIALS.relative_to(bs.REPO)) in texto
+        assert sentinelas() == antes
+
+
+def test_cifra_falha_sem_publicar():
+    with clone_bootstrap(respostas=False) as (rodar, _, _, _, _, _, _, sentinelas):
+        antes = sentinelas()
+        run = subprocess.run
+
+        def falhar(cmd, **kwargs):
+            if cmd[:2] == ["ansible-vault", "encrypt"]:
+                assert "input" in kwargs and "--output" in cmd
+                return subprocess.CompletedProcess(cmd, 1, "", CANARIO)
+            return run(cmd, **kwargs)
+
+        with patch.object(bs.subprocess, "run", side_effect=falhar):
+            rodar(codigo=1)
+        assert sentinelas() == antes
+        arquivos = [p for p in bs.IAC.rglob("*") if p.is_file()]
+        assert arquivos == [], "cifra falha deixou temporário ou conteúdo em claro"
+
+
+def test_atomicidade_retry_e_lock():
+    import fcntl
+
+    for ponto in ("primeiro rename", "após respostas", "entre inventários"):
+        with clone_bootstrap() as (rodar, novas, _, saidas, vaults, _, _, sentinelas):
+            legado(saidas, data_antiga=True)
+            novas.return_value = yaml.safe_dump({**resp, "ssh_user": "operador-novo"})
+            antes = sentinelas()
+            alvo = {"primeiro rename": bs.STATE, "após respostas": vaults[0],
+                    "entre inventários": saidas[2]}[ponto]
+            replace = os.replace
+
+            def interromper(origem, destino):
+                if destino == alvo:
+                    raise OSError("falha de escrita " + CANARIO)
+                return replace(origem, destino)
+
+            with patch.object(bs.os, "replace", side_effect=interromper):
+                rodar("--reconfigure", codigo=1)
+            assert not [p for p in bs.IAC.rglob("*") if p.name.endswith(".tmp")]
+            depois = sentinelas()
+            if ponto == "primeiro rename":
+                assert depois == antes
+            if ponto == "após respostas":
+                assert bs.STATE in depois and depois[bs.ANSWERS] != antes[bs.ANSWERS]
+                assert all(antes[caminho] == depois[caminho] for caminho in saidas)
+            if ponto == "entre inventários":
+                assert depois[saidas[0]] != antes[saidas[0]] and depois[saidas[2]] == antes[saidas[2]]
+            rodar(*(["--reconfigure"] if ponto == "primeiro rename" else []))
+            assert "system_user: 'operador-novo'" in saidas[3].read_text()
+            depois = sentinelas()
+            fd = os.open(bs.REPO, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                texto = rodar(codigo=1)
+                assert "bootstrap" in texto.lower()
+                assert sentinelas() == depois
+            finally:
+                os.close(fd)
+
+
+def test_sinal_limpa_temporarios():
+    import signal
+
+    with clone_bootstrap(respostas=False) as (rodar, *_resto):
+        replace = os.replace
+
+        def matar(origem, destino):
+            os.kill(os.getpid(), signal.SIGTERM)
+            return replace(origem, destino)
+
+        with patch.object(bs.os, "replace", side_effect=matar):
+            rodar(codigo=128 + signal.SIGTERM)
+        assert not [p for p in bs.REPO.rglob("*.tmp")], "SIGTERM deixou temporário"
+        assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+
+
+def test_revalidacao_e_par_exclusivo():
+    with clone_bootstrap() as (rodar, _, montar, saidas, *_resto):
+        legado(saidas, data_antiga=True)
+        rodar()
+        colocar(bs.ANSWERS, yaml.safe_dump({**resp, "ssh_user": "operador-teste"}))
+
+        def editar(*args, **kwargs):
+            colocar(saidas[2], saidas[2].read_text() + EDICOES[2])
+            return seg, EXPORT, set()
+
+        montar.side_effect = editar
+        texto = rodar(codigo=1)
+        assert str(saidas[2].relative_to(bs.REPO)) in texto
+        assert CANARIO in saidas[2].read_text(), "edição concorrente sobrescrita"
+    with clone_bootstrap(par=False) as (rodar, _, montar, _, _, privada, _, _):
+        def criar_chave(*args, **kwargs):
+            colocar(privada, CANARIO)
+            return seg, EXPORT, set()
+
+        montar.side_effect = criar_chave
+        rodar(codigo=1)
+        assert privada.read_text() == CANARIO, "par gerado sobrescreveu chave existente"
+
+
+for teste in (test_seis_conflitos, test_migracao_e_regeneracao, test_pre_voo_configuracao,
+              test_instalacao_e_padrao_inicial, test_pre_voo_vault_e_ignorados, test_vault_e_export_existentes,
+              test_cifra_falha_sem_publicar, test_atomicidade_retry_e_lock, test_sinal_limpa_temporarios,
+              test_revalidacao_e_par_exclusivo):
+    teste()
+    print(f"  OK {teste.__name__}")

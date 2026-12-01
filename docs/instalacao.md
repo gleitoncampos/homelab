@@ -165,10 +165,13 @@ lspci -nn | grep -i ethernet
 ## 4. Segredos e inventário
 
 ```bash
-make bootstrap                    # pergunta senhas de pessoa e nomes de Wi-Fi (Enter aceita a sugestão)
-$EDITOR .githooks/secret-patterns.local.txt   # o bootstrap trunca este arquivo
+make bootstrap
 make check && make secrets
 ```
+
+Se o bootstrap apontar arquivos em conflito, siga a
+[reconciliação de alterações locais](../IaC/bootstrap/README.md#como-regenerar-e-reconciliar-alterações-locais)
+antes de prosseguir.
 
 ⚠️ **Guarde no gerenciador de senhas, e confira que estão lá antes de seguir:**
 
