@@ -44,8 +44,9 @@ Nem todo dado local é saída do bootstrap. Onde editar cada um:
 
 O `90-monitoracao.local.yml` é gitignorado e o bootstrap nunca o lê nem o
 escreve. Edição direta no `hosts.ini` ou no `99-local.yml` faz o bootstrap
-parar com conflito. ⚠️ `--reconfigure` recria as respostas a partir do
-questionário e perde a seção `gpu:`; reponha-a antes de rodar o bootstrap de novo.
+parar com conflito. `--reconfigure` sugere em cada pergunta o valor atual
+(Enter mantém) e leva do arquivo antigo tudo o que o questionário não pergunta,
+como `gpu:`, `wifi:` e os PCI ids.
 
 Na primeira execução sem o estado, o bootstrap adota saídas que consegue
 reproduzir com as respostas e a chave pública. A cópia intacta de

@@ -905,3 +905,172 @@ for teste in (test_seis_conflitos, test_migracao_e_regeneracao, test_pre_voo_con
               test_revalidacao_e_par_exclusivo):
     teste()
     print(f"  OK {teste.__name__}")
+
+
+# --reconfigure: o arquivo antigo é a sugestão de cada pergunta, e o que o
+# questionário não pergunta passa do antigo para o novo. Antes, tudo o que não
+# era pergunta voltava ao padrão do template (a seção gpu:, os PCI ids...).
+from datetime import date as _date
+from unittest.mock import Mock, call
+
+TEMPLATE = bs.ANSWERS_TEMPLATE.read_text()
+ANTIGO = """\
+dominio: lab.example
+admin_user: fwadmin
+email_alerta: ops@lab.example
+ssh_user: operador
+outros_hostnames:
+  - nas-um
+  - fw-um
+gpu:
+  - nome: gpu-um
+    ip: 192.0.2.12
+    usuario: operador
+wifi:
+  main: casa
+  iot: casa-iot
+  media: casa-tv
+  guest: casa-vis
+rede_atual:
+  gateway: 192.0.2.1
+  ntp_interno: 192.0.2.1
+  manager: 192.0.2.10
+  worker:
+  hypervisor1: 192.0.2.5
+  hypervisor2: 192.0.2.6
+  omv: 192.0.2.15
+  opnsense: 192.0.2.2
+  openwrt: ''
+  dev: 192.0.2.20
+nos:
+  primario:
+    nome: no-um
+  secundario:
+    nome: no-dois
+opnsense_wan_pci_id: "0000:09:00.0"
+opnsense_wan2_pci_id: ""
+omv_hba_pci_id: "0000:0b:00.0"
+proxmox:
+  backup_storage_primario: bkp-1
+  backup_storage_secundario: bkp-2
+  backup_share: copias
+  backup_vmids: [100, 200]
+  wan_interface: enp5s0
+  nova_do_operador: 7
+rede_alvo:
+  cidr: 22
+  gateway: 198.51.100.1
+  manager: 198.51.100.10
+  worker: 198.51.100.11
+  omv: 198.51.100.15
+  dev: 198.51.100.20
+chave_do_operador:
+  a: [1, 2]
+"""
+ANTIGO_INLINE = (ANTIGO.replace("outros_hostnames:\n  - nas-um\n  - fw-um\n", "outros_hostnames: [nas-um, fw-um]\n")
+                 .replace("gpu:\n  - nome: gpu-um\n    ip: 192.0.2.12\n    usuario: operador\n",
+                          "gpu: [{nome: gpu-um, ip: 192.0.2.12, usuario: operador}]\n"))
+ANTIGO_SEM_NTP = ANTIGO.replace("  ntp_interno: 192.0.2.1\n", "  ntp_interno:\n")
+assert ANTIGO_INLINE != ANTIGO and ANTIGO_SEM_NTP != ANTIGO
+
+
+def _folhas(no, caminho=()):
+    if isinstance(no, dict) and no:
+        for k, v in no.items():
+            yield from _folhas(v, caminho + (k,))
+    else:
+        yield caminho, no
+
+
+def _em(dados, caminho):
+    for c in caminho:
+        dados = dados[c]
+    return dados
+
+
+# Folha FIXA é a que o template não pergunta: valor sem @@...@@ na linha.
+FIXAS = {c: v for c, v in _folhas(yaml.safe_load(re.sub(r"@@\w+@@", "PH", TEMPLATE))) if "PH" not in str(v)}
+assert ("gpu",) in FIXAS and ("proxmox", "backup_vmids") in FIXAS and ("rede_alvo", "cidr") in FIXAS
+
+
+def _enter(rotulo, default="", *, obrigatorio=True):
+    assert default or not obrigatorio, f"obrigatória sem sugestão: {rotulo}"
+    return default
+
+
+def _reconfigurar(antigo, ask=_enter, confirm=None):
+    confirm = confirm or Mock(side_effect=lambda rotulo, *, default=True: default)
+    with patch.object(bs, "ask", ask), patch.object(bs, "confirm", confirm), redirect_stdout(io.StringIO()):
+        return bs.perguntar_respostas(antigo), confirm
+
+
+def _yamllint(texto):
+    if not shutil.which("yamllint"):
+        return
+    r = subprocess.run(["yamllint", "-c", str(PROJETO / ".yamllint"), "-f", "parsable", "-"],
+                       input=texto, capture_output=True, text=True)
+    assert r.returncode == 0 and "[error]" not in r.stdout, r.stdout
+
+
+def test_reconfigure_preserva_com_enter():
+    antigo = yaml.safe_load(ANTIGO)
+    iguais = [c for c, v in FIXAS.items() if _em(antigo, c) == v]
+    assert not iguais, f"fixture com valor padrão em chave não perguntada: {iguais}"
+    comentarios = [l for l in TEMPLATE.splitlines() if l.lstrip().startswith("#") and "@@" not in l]
+    for texto in (ANTIGO, ANTIGO_INLINE, ANTIGO_SEM_NTP):
+        novo, confirm = _reconfigurar(yaml.safe_load(texto))
+        dados = yaml.safe_load(novo)
+        perdidas = [c for c, v in _folhas(yaml.safe_load(texto)) if c not in dict(_folhas(dados)) or _em(dados, c) != v]
+        assert dados == yaml.safe_load(texto), f"--reconfigure perdeu/alterou: {perdidas}"
+        linhas = novo.splitlines()
+        assert all(l in linhas for l in comentarios), "comentário do template sumiu"
+        _yamllint(novo)
+        padrao_ntp = texto is not ANTIGO_SEM_NTP
+        assert confirm.call_args.kwargs["default"] is padrao_ntp, confirm.call_args
+    assert "opnsense_wan_pci_id=0000:09:00.0" in bs.render_hosts("prod", bs.respostas_de(_reconfigurar(antigo)[0]))
+
+
+def test_reconfigure_resposta_alterada():
+    trocas = {"Domínio": "outro.example", "Prefixo": "203.0"}
+    def ask(rotulo, default="", *, obrigatorio=True):
+        return next((v for k, v in trocas.items() if rotulo.startswith(k)), default)
+    novo, _ = _reconfigurar(yaml.safe_load(ANTIGO), ask, Mock(return_value=False))
+    dados, antigo = yaml.safe_load(novo), yaml.safe_load(ANTIGO)
+    assert dados["dominio"] == "outro.example"
+    assert dados["rede_alvo"] == {**antigo["rede_alvo"], "gateway": "203.0.20.1", "manager": "203.0.20.10",
+                                  "worker": "203.0.20.11", "omv": "203.0.20.15", "dev": "203.0.20.20"}
+    assert dados["rede_atual"]["ntp_interno"] is None
+    assert dados == {**antigo, "dominio": "outro.example", "rede_alvo": dados["rede_alvo"],
+                     "rede_atual": {**antigo["rede_atual"], "ntp_interno": None}}
+    _yamllint(novo)
+
+
+def test_primeira_execucao_inalterada():
+    p = "192.168"  # prefixo padrão do questionário; os IPs de hoje sugeridos derivam dele
+    valores = {"DOMINIO": "z", "ADMIN_USER": "netadmin", "ADMIN_EMAIL": "z", "SSH_USER": "z",
+               "ALVO_PREFIXO": p, "ATUAL_GATEWAY": "z", "ATUAL_MANAGER": f"{p}.20.10",
+               "ATUAL_WORKER": f"{p}.20.11", "ATUAL_HV1": "z", "ATUAL_HV2": "z",
+               "ATUAL_OMV": f"{p}.20.15", "ATUAL_OPNSENSE": "z", "ATUAL_OPENWRT": "z",
+               "ATUAL_DEV": f"{p}.20.20", "ATUAL_NTP": "sim", "HV1_NOME": "z", "HV2_NOME": "z",
+               "BACKUP_STORAGE_1": "nas-backup", "BACKUP_STORAGE_2": "nas-backup", "BACKUP_SHARE": "backup",
+               "WAN_IFACE": "z", "DATA": "2000-01-02"}
+    esperado = re.sub(r"@@(\w+)@@", lambda m: valores[m[1]], TEMPLATE)
+    esperado = "\n".join(l.rstrip() for l in esperado.splitlines()) + "\n"
+    with patch.object(bs, "date", Mock(today=Mock(return_value=_date(2000, 1, 2)))):
+        novo, _ = _reconfigurar(None, lambda rotulo, default="", **k: default or "z")
+    assert novo == esperado
+
+
+def test_reconfigure_recebe_o_arquivo_antigo():
+    with clone_bootstrap() as (rodar, novas, *_resto):
+        rodar("--dry-run", "--reconfigure")
+        assert novas.call_args == call(yaml.safe_load(bs.ANSWERS.read_text())), novas.call_args
+    with clone_bootstrap(respostas=False) as (rodar, novas, *_resto):
+        rodar("--dry-run")
+        assert novas.call_args == call(None), novas.call_args
+
+
+for teste in (test_primeira_execucao_inalterada, test_reconfigure_preserva_com_enter,
+              test_reconfigure_resposta_alterada, test_reconfigure_recebe_o_arquivo_antigo):
+    teste()
+    print(f"  OK {teste.__name__}")
