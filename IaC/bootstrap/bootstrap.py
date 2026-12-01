@@ -646,8 +646,8 @@ def perguntar_respostas(anterior: dict | None = None) -> str:
     # dele (`ansible_facts.default_ipv4.gateway`, em inventories/_common/all.yml).
     # Um IP único deixava sem NTP quem não é da LAN, bloqueado entre VLANs.
     print(
-        "\n  O firewall serve NTP no gateway de cada VLAN? Não, ou ainda não"
-        "\n  roteia: só as fontes públicas valem."
+        "\n  Sim se o firewall serve NTP no gateway de cada VLAN; não enquanto"
+        "\n  não roteia (ficam só as fontes públicas)."
     )
     # A sugestão é o que o render lê (bool do valor): false/no/'' sugerem não.
     # Sim mantido sobre valor legado (um IP) leva o valor antigo, como as demais.
