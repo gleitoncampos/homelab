@@ -28,6 +28,11 @@ ssh_user: @@SSH_USER@@
 # declarados em `nos:`. Acrescente NAS, firewall, access point.
 outros_hostnames: []
 
+# Servidor de GPU sob demanda, só em prod: entra no grupo [gpu] do hosts.ini.
+# Um item por host, no formato {nome, ip, usuario}; vazio, o grupo não é gerado.
+# Ex.: gpu: [{nome: gpu-um, ip: 192.0.2.12, usuario: operador}]
+gpu: []
+
 wifi:
   main: homelab
   iot: homelab-iot

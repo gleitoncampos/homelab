@@ -180,8 +180,15 @@ _alvos_validos(_padrao, "blackbox_alvos padrão")
 # O padrão é público: só RFC 5737 e example.com, nunca alvo real.
 checar(all(re.fullmatch(r"(192\.0\.2|198\.51\.100|203\.0\.113)\.\d+(:\d+)?|https://([a-z0-9-]+\.)?example\.com/?", a["alvo"])
            for a in _padrao), "blackbox_alvos padrão só com endereço de documentação")
-# A lista real é local (gitignorada); quando existe, segue o mesmo contrato.
-_local = ANSIBLE / "inventories/prod/group_vars/all/99-local.yml"
+# As listas reais vivem no arquivo local que o bootstrap não gera (gitignorado);
+# quando existe, seguem o mesmo contrato.
+_local = ANSIBLE / "inventories/prod/group_vars/all/90-monitoracao.local.yml"
+# No 99-local.yml elas venceriam o arquivo acima sem passar por este gate.
+_gerado = ANSIBLE / "inventories/prod/group_vars/all/99-local.yml"
+if _gerado.exists():
+    _chaves = set((yaml.safe_load(_gerado.read_text(encoding="utf-8")) or {}))
+    checar(not _chaves & {"blackbox_alvos", "statuspage_alvos"},
+           "listas reais fora do 99-local.yml (moram no 90-monitoracao.local.yml)")
 if _local.exists():
     _real = (yaml.safe_load(_local.read_text(encoding="utf-8")) or {}).get("blackbox_alvos")
     if _real is not None:

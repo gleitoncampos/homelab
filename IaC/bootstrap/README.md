@@ -35,6 +35,18 @@ SHA-256 das seis saídas de configuração. O arquivo é gitignorado e tem modo
 `0600`. Para alterar uma saída gerada, edite `IaC/homelab.local.yml` e rode o
 bootstrap de novo. `--reconfigure` refaz o questionário.
 
+Nem todo dado local é saída do bootstrap. Onde editar cada um:
+
+| dado | onde | como passa a valer |
+|---|---|---|
+| host de GPU (grupo `[gpu]` de prod) | seção `gpu:` de `IaC/homelab.local.yml` | `make bootstrap`, depois o `08-gpu-host.yml` |
+| alvos do blackbox e status pages | `IaC/ansible/inventories/prod/group_vars/all/90-monitoracao.local.yml` | `03-stack-monitoring.yml`, sem bootstrap |
+
+O `90-monitoracao.local.yml` é gitignorado e o bootstrap nunca o lê nem o
+escreve. Edição direta no `hosts.ini` ou no `99-local.yml` faz o bootstrap
+parar com conflito. ⚠️ `--reconfigure` recria as respostas a partir do
+questionário e perde a seção `gpu:`; reponha-a antes de rodar o bootstrap de novo.
+
 Na primeira execução sem o estado, o bootstrap adota saídas que consegue
 reproduzir com as respostas e a chave pública. A cópia intacta de
 `.githooks/secret-patterns.local.txt.example` criada por `make hooks` também

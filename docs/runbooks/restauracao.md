@@ -142,9 +142,10 @@ trabalho e sem os quais a automação não roda:
 | arquivo | sem ele |
 |---|---|
 | `IaC/ansible/.ansible_vault_pass` | os vaults são irrecuperáveis |
-| `IaC/homelab.local.yml` | regenera inventário e tfvars — é o único que basta guardar |
+| `IaC/homelab.local.yml` | regenera inventário e tfvars |
+| `IaC/ansible/inventories/prod/group_vars/all/90-monitoracao.local.yml` | alvos do blackbox e status pages; nada os regenera |
 
-Guarde os dois no mesmo cofre, e confira a cópia junto com a verificação
+Guarde os três no mesmo cofre, e confira a cópia junto com a verificação
 trimestral acima.
 
 `IaC/terraform/proxmox/terraform.tfstate` — **ainda não existe.** Hoje nada

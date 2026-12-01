@@ -110,6 +110,9 @@ __pycache__/
 # ⚠️  Guarde backup do seu 99-local.yml junto do backup do vault e do
 #     hosts.ini: sem ele o inventário sobe, mas com endereço de documentação.
 **/group_vars/**/99-local.yml
+# Camada local que o bootstrap NÃO gera nem toca (ex.: 90-monitoracao.local.yml,
+# com os alvos do blackbox e as status pages reais). ⚠️ Nada a regenera: backup.
+**/group_vars/**/*.local.yml
 
 # Binário do NFC do AP: compilado do fonte por `make xinfc`, nunca versionado.
 IaC/ansible/files/xinfc/xinfc-wsc

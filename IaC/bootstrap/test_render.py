@@ -513,6 +513,37 @@ if shutil.which("ansible-inventory"):
         assert "\n# backup_vmids=" in ini3, "sem VMIDs deveria sair comentado"
         assert "\nbackup_vmids=" not in ini3, "nao deveria definir a variavel"
         print("  OK sem backup_vmids: linha comentada, nada definido")
+
+# 10) [gpu] so em prod e so com `gpu:` nas respostas. Respostas antigas, sem a
+#     chave, geram o hosts.ini byte a byte igual: a adocao sem estado compara o
+#     texto, e um byte novo deixaria todo clone antigo em conflito.
+        assert bs.render_hosts("prod", resp) == bs.render_hosts("prod", {**resp, "gpu": []})
+        # Hash do hosts.ini deste fixture gerado por 2082329 (sem a data): um
+        # byte novo sem `gpu:` quebra a adoção de clone antigo (ver 45c59c0).
+        from hashlib import sha256 as _sha
+        for _env in ("prod", "dev"):
+            assert _sha(bs.sem_data(bs.render_hosts(_env, resp)).encode()).hexdigest()[:16] == \
+                "daf4130698b757b7", f"{_env}: hosts.ini mudou sem gpu"
+        assert "[gpu]" not in bs.render_hosts("prod", resp)
+        resp_gpu = {**resp, "gpu": [{"nome": "gpu-um", "ip": "192.0.2.12", "usuario": "operador"}]}
+        assert "[gpu]" not in bs.render_hosts("dev", resp_gpu), "dev nao recebe [gpu]"
+        p4 = os.path.join(d, "h4.ini"); open(p4, "w").write(bs.render_hosts("prod", resp_gpu))
+        r4 = subprocess.run(["ansible-inventory", "-i", p4, "--list"], capture_output=True, text=True)
+        assert r4.returncode == 0, f"inventario com gpu rejeitado: {r4.stderr[:300]}"
+        inv4 = json.loads(r4.stdout)
+        assert inv4.get("gpu", {}).get("hosts") == ["gpu-um"], inv4.get("gpu")
+        hv4 = inv4["_meta"]["hostvars"]["gpu-um"]
+        assert hv4.get("ansible_host") == "192.0.2.12" and hv4.get("ansible_user") == "operador", hv4
+        assert set(inv4["homelab"]["children"]) == {"homelab_managers", "homelab_workers"}, inv4["homelab"]
+        sem_ip = {**resp, "gpu": [{"nome": "gpu-um", "ip": "", "usuario": "operador"}]}
+        assert "# gpu-um ansible_host=<PREENCHER>" in bs.render_hosts("prod", sem_ip)
+        for _ruim in ({"nome": "gpu-um"}, [{"ip": "192.0.2.12"}], "gpu-um"):
+            try:
+                bs.render_hosts("prod", {**resp, "gpu": _ruim})
+                assert False, f"gpu malformado aceito: {_ruim!r}"
+            except SystemExit:
+                pass
+        print("  OK [gpu]: so prod, fora de homelab, ausente sem respostas, comentado sem IP")
 else:
     print("  – ansible-inventory ausente, pulado")
 

@@ -171,7 +171,8 @@ make check && make secrets
 
 Se o bootstrap apontar arquivos em conflito, siga a
 [reconciliação de alterações locais](../IaC/bootstrap/README.md#como-regenerar-e-reconciliar-alterações-locais)
-antes de prosseguir.
+antes de prosseguir. Host de GPU e listas de monitoração têm lugar próprio,
+descrito na mesma seção.
 
 ⚠️ **Guarde no gerenciador de senhas, e confira que estão lá antes de seguir:**
 
@@ -181,6 +182,7 @@ antes de prosseguir.
 | `IaC/homelab.local.yml` | **a fonte única** — perdê-la obriga a repetir a entrevista inteira |
 | `group_vars/network/99-local.yml` (prod e dev) | os playbooks de rede aplicam endereços de documentação, sem erro |
 | `group_vars/omv/99-local.yml` | a asserção do NAS para na largada |
+| `prod/group_vars/all/90-monitoracao.local.yml` | os alvos do blackbox e as status pages reais; nada os regenera |
 | `inventories/*/hosts.ini` | regenerável a partir da fonte única, mas guardar poupa a regeneração |
 | `inventories/*/group_vars/all/vault.yml` | os segredos aleatórios gerados pelo bootstrap |
 | `IaC/terraform/proxmox/tokens.auto.tfvars` | rotacionar o token nos dois nós |
