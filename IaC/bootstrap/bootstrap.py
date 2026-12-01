@@ -554,24 +554,51 @@ def preflight(dry: bool) -> None:
 # ---------------------------------------------------------------------------
 # Fase 2 — respostas
 # ---------------------------------------------------------------------------
-def perguntar_respostas() -> str:
+def perguntar_respostas(anterior: dict | None = None) -> str:
     """Monta o arquivo de respostas a partir do template, substituindo os
-    marcadores. Devolve o texto; quem grava é o chamador."""
+    marcadores. Com `anterior` (o arquivo de hoje, no --reconfigure), cada
+    pergunta sugere o valor atual; linha cuja resposta ficou na sugestão, ou
+    que não é pergunta, leva o valor antigo, e chave que o template não tem
+    entra no fim da seção dela. Devolve o texto; quem grava é o chamador."""
+    import yaml
+
     texto = ANSWERS_TEMPLATE.read_text()
+    reconfigurando = bool(anterior)
+    anterior = anterior or {}
+    respostas: dict[str, str] = {}
+    sugestoes: dict[str, str] = {}
+    # Pergunta cuja sugestão não é o valor do arquivo: a resposta vale sempre.
+    sem_valor_atual: set[str] = set()
+
+    def no_anterior(caminho) -> tuple[bool, object]:
+        no = anterior
+        for c in caminho:
+            if not isinstance(no, dict) or c not in no:
+                return False, None
+            no = no[c]
+        return True, no
+
+    def atual(caminho: str, padrao: str = "") -> str:
+        # Vazio no arquivo é valor: não ressuscita o padrão.
+        existe, valor = no_anterior(caminho.split("."))
+        return padrao if not existe else "" if valor is None else str(valor)
+
+    def perguntar(chave: str, rotulo: str, sugestao: str = "", **kw) -> str:
+        sugestoes[chave] = sugestao
+        respostas[chave] = ask(rotulo, sugestao, **kw)
+        return respostas[chave]
 
     print(
         "\n  Estas respostas ficam em IaC/homelab.local.yml (gitignorado).\n"
         "  Nenhum segredo entra nele — senhas e tokens vão direto para o vault.\n"
     )
 
-    respostas = {
-        "DOMINIO": ask("Domínio do lab (ex.: homelab.example)"),
-        "ADMIN_USER": ask("Usuário administrativo do OPNsense", "netadmin"),
-        "ADMIN_EMAIL": ask("E-mail para alertas do Proxmox"),
-        # Sem padrão de propósito: é o usuário que 00-node-bootstrap.yml CRIA
-        # nos nós do Swarm e o mesmo pelo qual o hosts.ini os alcança.
-        "SSH_USER": ask("Usuário de sistema nos nós do Swarm"),
-    }
+    perguntar("DOMINIO", "Domínio do lab (ex.: homelab.example)", atual("dominio"))
+    perguntar("ADMIN_USER", "Usuário administrativo do OPNsense", atual("admin_user", "netadmin"))
+    perguntar("ADMIN_EMAIL", "E-mail para alertas do Proxmox", atual("email_alerta"))
+    # Sem padrão de propósito: é o usuário que 00-node-bootstrap.yml CRIA
+    # nos nós do Swarm e o mesmo pelo qual o hosts.ini os alcança.
+    perguntar("SSH_USER", "Usuário de sistema nos nós do Swarm", atual("ssh_user"))
 
     # O prefixo vem ANTES da rede de hoje porque os convidados (manager,
     # worker, NAS, dev) não existem antes do Terraform: num parque novo — o
@@ -581,24 +608,39 @@ def perguntar_respostas() -> str:
         _c("1", "\n  Rede-ALVO — o plano de VLANs.")
         + "\n  O prefixo abaixo vira <prefixo>.<vlan>.x nos endereços-alvo."
     )
-    prefixo = ask("Prefixo das VLANs (ex.: 192.168)", "192.168")
-    respostas["ALVO_PREFIXO"] = prefixo
+    # Gateway-alvo fora do formato <prefixo>.20.1 não cabe numa sugestão: a
+    # pergunta fica sem ela, vazio mantém a rede_alvo antiga inteira e qualquer
+    # prefixo digitado vale (inclusive o padrão). Faltando linha da rede_alvo,
+    # vazio a preencheria com '.20.x': aí a pergunta é obrigatória. Sem gateway
+    # no arquivo, a sugestão é só o padrão, e a resposta vale para todas as linhas.
+    gateway_alvo = atual("rede_alvo.gateway")
+    fora_do_formato = bool(gateway_alvo) and not gateway_alvo.endswith(".20.1")
+    completa = all(no_anterior(("rede_alvo", k))[0] for k in ("gateway", "manager", "worker", "omv", "dev"))
+    mantem = fora_do_formato and completa
+    if mantem:
+        print(f"  A rede-alvo atual (gateway {gateway_alvo}) não segue <prefixo>.20.1: vazio a mantém.")
+    if not gateway_alvo or (fora_do_formato and not completa):
+        sem_valor_atual.add("ALVO_PREFIXO")
+    prefixo = perguntar(
+        "ALVO_PREFIXO", "Prefixo das VLANs (ex.: 192.168)",
+        "" if fora_do_formato else gateway_alvo.removesuffix(".20.1") or "192.168",
+        obrigatorio=not mantem,
+    ) or "192.168"
 
     print(
         _c("1", "\n  Rede de HOJE — é por onde o Ansible vai alcançar os hosts.")
         + "\n  Convidados criados pelo Terraform já vêm com o endereço-alvo."
     )
-    respostas |= {
-        "ATUAL_GATEWAY": ask("Gateway atual (quem roteia hoje)"),
-        "ATUAL_MANAGER": ask("IP do nó manager do Swarm", f"{prefixo}.20.10"),
-        "ATUAL_WORKER": ask("IP do worker", f"{prefixo}.20.11", obrigatorio=False),
-        "ATUAL_HV1": ask("IP do hypervisor primário"),
-        "ATUAL_HV2": ask("IP do hypervisor secundário", obrigatorio=False),
-        "ATUAL_OMV": ask("IP do NAS/OMV", f"{prefixo}.20.15", obrigatorio=False),
-        "ATUAL_OPNSENSE": ask("IP do OPNsense", obrigatorio=False),
-        "ATUAL_OPENWRT": ask("IP do OpenWrt", obrigatorio=False),
-        "ATUAL_DEV": ask("IP do CT de desenvolvimento", f"{prefixo}.20.20", obrigatorio=False),
-    }
+    perguntar("ATUAL_GATEWAY", "Gateway atual (quem roteia hoje)", atual("rede_atual.gateway"))
+    perguntar("ATUAL_MANAGER", "IP do nó manager do Swarm", atual("rede_atual.manager", f"{prefixo}.20.10"))
+    perguntar("ATUAL_WORKER", "IP do worker", atual("rede_atual.worker", f"{prefixo}.20.11"), obrigatorio=False)
+    perguntar("ATUAL_HV1", "IP do hypervisor primário", atual("rede_atual.hypervisor1"))
+    perguntar("ATUAL_HV2", "IP do hypervisor secundário", atual("rede_atual.hypervisor2"), obrigatorio=False)
+    perguntar("ATUAL_OMV", "IP do NAS/OMV", atual("rede_atual.omv", f"{prefixo}.20.15"), obrigatorio=False)
+    perguntar("ATUAL_OPNSENSE", "IP do OPNsense", atual("rede_atual.opnsense"), obrigatorio=False)
+    perguntar("ATUAL_OPENWRT", "IP do OpenWrt", atual("rede_atual.openwrt"), obrigatorio=False)
+    perguntar("ATUAL_DEV", "IP do CT de desenvolvimento", atual("rede_atual.dev", f"{prefixo}.20.20"),
+              obrigatorio=False)
 
     # Sim ou não, e não um IP: a fonte interna de cada host é o gateway da rede
     # dele (`ansible_facts.default_ipv4.gateway`, em inventories/_common/all.yml).
@@ -607,15 +649,18 @@ def perguntar_respostas() -> str:
         "\n  O firewall serve NTP no gateway de cada VLAN? Não, ou ainda não"
         "\n  roteia: só as fontes públicas valem."
     )
+    # A sugestão é o que o render lê (bool do valor): false/no/'' sugerem não.
+    # Sim mantido sobre valor legado (um IP) leva o valor antigo, como as demais.
+    existe, ntp = no_anterior(("rede_atual", "ntp_interno"))
+    sugestoes["ATUAL_NTP"] = "sim" if not existe or ntp else ""
     respostas["ATUAL_NTP"] = (
-        "sim" if confirm("Usar o gateway de cada host como NTP interno") else ""
+        "sim" if confirm("Usar o gateway de cada host como NTP interno",
+                         default=bool(sugestoes["ATUAL_NTP"])) else ""
     )
 
     print(_c("1", "\n  Nomes dos nós Proxmox — o Terraform os usa como destino."))
-    respostas |= {
-        "HV1_NOME": ask("Nome do nó primário"),
-        "HV2_NOME": ask("Nome do nó secundário", obrigatorio=False),
-    }
+    perguntar("HV1_NOME", "Nome do nó primário", atual("nos.primario.nome"))
+    perguntar("HV2_NOME", "Nome do nó secundário", atual("nos.secundario.nome"), obrigatorio=False)
 
     # Estas quatro eram, até aqui, edição manual do hosts.ini depois do
     # bootstrap — e o playbook do Proxmox aborta sem as duas primeiras. Toda
@@ -626,25 +671,89 @@ def perguntar_respostas() -> str:
         + "\n  Enter aceita o padrão; o hosts.ini gerado leva os valores para"
         "\n  [all:vars], onde 00-proxmox-setup.yml e 06-backup.yml os leem."
     )
-    respostas |= {
-        # UM id por nó: o share no NAS é o mesmo, mas cada hipervisor o
-        # registra com o próprio id de storage — é o que o inventário de
-        # exemplo já dizia ("os dois nós referenciam o mesmo share por nomes
-        # diferentes") sem que nada no gerador tratasse. Em [all:vars], o
-        # segundo nó reescrevia o próprio storage.cfg com o id do primeiro.
-        "BACKUP_STORAGE_1": ask("Id do storage de backup no nó primário", "nas-backup"),
-        "BACKUP_STORAGE_2": ask("Id do storage de backup no nó secundário", "nas-backup"),
-        "BACKUP_SHARE": ask("Nome do share CIFS no NAS (o mesmo nos dois)", "backup"),
-        "WAN_IFACE": ask(
-            "Interface física de WAN (fora da bridge; vazio se não houver)",
-            obrigatorio=False,
-        ),
-    }
+    # UM id por nó: o share no NAS é o mesmo, mas cada hipervisor o
+    # registra com o próprio id de storage — é o que o inventário de
+    # exemplo já dizia ("os dois nós referenciam o mesmo share por nomes
+    # diferentes") sem que nada no gerador tratasse. Em [all:vars], o
+    # segundo nó reescrevia o próprio storage.cfg com o id do primeiro.
+    perguntar("BACKUP_STORAGE_1", "Id do storage de backup no nó primário",
+              atual("proxmox.backup_storage_primario", "nas-backup"))
+    perguntar("BACKUP_STORAGE_2", "Id do storage de backup no nó secundário",
+              atual("proxmox.backup_storage_secundario", "nas-backup"))
+    perguntar("BACKUP_SHARE", "Nome do share CIFS no NAS (o mesmo nos dois)",
+              atual("proxmox.backup_share", "backup"))
+    perguntar("WAN_IFACE", "Interface física de WAN (fora da bridge; vazio se não houver)",
+              atual("proxmox.wan_interface"), obrigatorio=False)
 
     respostas["DATA"] = date.today().isoformat()
 
-    for chave, valor in respostas.items():
-        texto = texto.replace(f"@@{chave}@@", valor)
+    def em_linha(valor) -> str:
+        if valor is None:
+            return ""
+        return yaml.safe_dump(valor, allow_unicode=True, default_flow_style=True, sort_keys=False,
+                              width=float("inf")).removesuffix("\n...\n").strip()
+
+    # Caminho de cada chave do template pelo recuo de 2 espaços; e as que têm
+    # pergunta nelas ou abaixo delas.
+    linhas: list[tuple[str, re.Match | None, tuple]] = []
+    com_pergunta: set[tuple] = set()
+    caminho: tuple = ()
+    for linha in texto.splitlines():
+        m = re.match(r"( *)(\w+):(.*)", linha)
+        if m:
+            caminho = caminho[: len(m[1]) // 2] + (m[2],)
+            if "@@" in m[3]:
+                com_pergunta.update(caminho[:i] for i in range(1, len(caminho) + 1))
+        linhas.append((linha, m, caminho))
+
+    saida: list[str] = []
+    caminhos: list[tuple | None] = []
+    secoes: set[tuple] = set()
+    for linha, m, caminho in linhas:
+        if m:
+            existe, valor = no_anterior(caminho)
+            # Chave sem pergunta que o operador tirou fica fora: o valor de
+            # exemplo do template seria um PCI id ou SSID errado, sem aviso.
+            if reconfigurando and not existe and caminho not in com_pergunta:
+                continue
+            if not m[3].strip():
+                secoes.add(caminho)
+            elif existe and all(respostas[k] == sugestoes[k] and k not in sem_valor_atual
+                                for k in re.findall(r"@@(\w+)@@", m[3])):
+                linha = f"{m[1]}{m[2]}: {em_linha(valor)}"
+        elif not linha.strip() and saida and not saida[-1].strip():
+            continue  # seção tirada deixaria duas linhas em branco seguidas
+        for chave, valor in respostas.items():
+            linha = linha.replace(f"@@{chave}@@", valor)
+        saida.append(linha)
+        caminhos.append(caminho if m else None)
+
+    # Chave que o operador acrescentou e o template não tem: no fim da seção
+    # dela, ou do arquivo se for de primeiro nível. Subseções antes: no mesmo
+    # ponto de inserção, a mais funda vem primeiro, senão muda de pai.
+    depois: dict[int, list[str]] = {}
+
+    def acrescentar(no: dict, pai: tuple) -> None:
+        for chave, valor in no.items():
+            if pai + (chave,) in secoes and isinstance(valor, dict):
+                acrescentar(valor, pai + (chave,))
+        for chave, valor in no.items():
+            if pai + (chave,) not in caminhos:
+                fim = max((i for i, c in enumerate(caminhos) if c and len(c) > len(pai) and c[: len(pai)] == pai),
+                          default=caminhos.index(pai)) if pai else len(saida)
+                bloco = yaml.safe_dump({chave: valor}, allow_unicode=True, sort_keys=False).splitlines()
+                depois.setdefault(fim, [] if pai else [""]).extend("  " * len(pai) + b for b in bloco)
+
+    acrescentar(anterior, ())
+    # Seção que ficou sem nenhuma linha abaixo leva o valor do arquivo (`{}`),
+    # e não vira None, que o render não aceita.
+    for i, c in enumerate(caminhos):
+        if c in secoes and i not in depois and not any(d and len(d) > len(c) and d[: len(c)] == c for d in caminhos):
+            existe, valor = no_anterior(c)
+            if existe:
+                saida[i] = f"{'  ' * (len(c) - 1)}{c[-1]}: {em_linha(valor)}"
+    texto = "\n".join([l for i, linha in enumerate(saida) for l in [linha, *depois.get(i, [])]]
+                      + depois.get(len(saida), []))
     # Resposta vazia deixa `chave: ` com espaço no fim, e o yamllint do
     # `make check` reprova o arquivo inteiro.
     return "\n".join(linha.rstrip() for linha in texto.splitlines()) + "\n"
@@ -1400,7 +1509,15 @@ def executar(args: argparse.Namespace, temps: list[Path]) -> None:
     if foto_respostas and texto_antigo is None:
         die(f"{rel(ANSWERS)} ilegível — nada foi gravado")
     if texto_antigo is None or args.reconfigure:
-        texto_novo = perguntar_respostas()
+        anterior = None
+        if texto_antigo is not None:
+            import yaml
+
+            try:
+                anterior = yaml.safe_load(texto_antigo)
+            except yaml.YAMLError:
+                warn(f"{rel(ANSWERS)} não é YAML válido — o questionário não terá sugestões")
+        texto_novo = perguntar_respostas(anterior if isinstance(anterior, dict) else None)
     else:
         ok(f"{rel(ANSWERS)} — reaproveitando (não repergunta)")
         texto_novo = texto_antigo
