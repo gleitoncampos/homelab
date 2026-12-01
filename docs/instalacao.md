@@ -171,7 +171,8 @@ make check && make secrets
 
 Se o bootstrap apontar arquivos em conflito, siga a
 [reconciliação de alterações locais](../IaC/bootstrap/README.md#como-regenerar-e-reconciliar-alterações-locais)
-antes de prosseguir.
+antes de prosseguir. Host de GPU e listas de monitoração têm lugar próprio,
+descrito na mesma seção.
 
 ⚠️ **Guarde no gerenciador de senhas, e confira que estão lá antes de seguir:**
 
