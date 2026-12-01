@@ -96,6 +96,34 @@ v = yaml.safe_load(bs.render_vault("dev", resp, seg, pub))
 assert p["postgres_paperless_password"] != v["postgres_paperless_password"], "prod e dev com a MESMA senha de banco"
 print("  OK isolamento prod/dev: senhas de banco distintas")
 
+# Securo: cinco segredos gerados (hex, de máquina) e quatro externos opcionais.
+# A senha do Postgres vai dentro da DATABASE_URL: base64 com `/` ou `+` quebraria
+# a URL, então o valor próprio de dev também tem de ser hex (não `gen("senha")`).
+SECURO_GERADAS = ("securo_secret_key", "securo_postgres_password",
+                  "securo_agents_mcp_jwt_secret", "securo_plugins_runner_token",
+                  "securo_plugins_egress_secret")
+SECURO_EXTERNAS = ("securo_pluggy_client_id", "securo_pluggy_client_secret",
+                   "securo_smtp_username", "securo_smtp_password")
+seg_sem_ext = {**seg, **{k: "" for k, *_ in bs.EXTERNAL}}
+for env in ("prod", "dev"):
+    d = yaml.safe_load(bs.render_vault(env, resp, seg_sem_ext, pub))
+    sem = [k for k in SECURO_GERADAS + SECURO_EXTERNAS if k not in d]
+    assert not sem, f"vault {env} sem: {sem}"
+    for k in SECURO_GERADAS:
+        assert re.fullmatch(r"[0-9a-f]{64}", d[k]), f"{env}/{k} não é hex de 64"
+    for k in SECURO_EXTERNAS:
+        assert d[k] == "", f"{env}/{k} deveria ser '' sem informar, veio {d[k]!r}"
+p, v = (yaml.safe_load(bs.render_vault(e, resp, seg, pub)) for e in ("prod", "dev"))
+for k in SECURO_GERADAS:
+    assert p[k] != v[k], f"{k}: prod e dev com o MESMO valor"
+# São segredos de máquina: não perguntados (não humanos) e fora do export.
+_tipos = {k: (t, h) for k, t, h, _d in bs.GENERATED}
+for k in SECURO_GERADAS:
+    assert _tipos[k] == ("hex", False), f"{k}: esperava ('hex', False), veio {_tipos.get(k)}"
+    assert all(k != c for _desc, c, _val in humanas), f"{k} entrou nas humanas"
+    assert seg[k] not in bs.render_credenciais(humanas), f"VAZOU {k} no arquivo de credenciais"
+print("  OK securo: 5 geradas hex (prod != dev), 4 externas vazias, nada vaza para credenciais")
+
 # ntfy: três usuários (alertmanager e nut só escrevem, celular só lê), uma
 # senha cada, e o hash bcrypt de cada uma emitido junto — o ntfy lê o hash do
 # `auth-users`, nunca a senha. Senha de prod e de dev diferem (isolamento).

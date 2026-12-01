@@ -146,6 +146,13 @@ GENERATED = [
     ("ntfy_alertmanager_password", "senha", False, ""),
     ("ntfy_celular_password", "senha", True, "ntfy, o celular"),
     ("ntfy_nut_password", "senha", False, ""),
+    # Securo: todos hex, de máquina. A senha do Postgres vai dentro da
+    # DATABASE_URL: base64 com `/` ou `+` quebraria a URL.
+    ("securo_secret_key", "hex", False, ""),
+    ("securo_postgres_password", "hex", False, ""),
+    ("securo_agents_mcp_jwt_secret", "hex", False, ""),
+    ("securo_plugins_runner_token", "hex", False, ""),
+    ("securo_plugins_egress_secret", "hex", False, ""),
 ]
 
 # Impossíveis de gerar: vêm do console de um terceiro. O valor está em imprimir
@@ -190,6 +197,31 @@ EXTERNAL = [
         "https://www.proofpoint.com/us/products/et-pro-ruleset",
         "⚠️ O valor anterior esteve em 25 commits: gere um NOVO, não reaproveite",
     ),
+    # Securo: as quatro são opcionais (vazio desativa a integração).
+    (
+        "securo_pluggy_client_id",
+        "Pluggy client ID do Securo (opcional, vazio desativa)",
+        "https://meu.pluggy.ai/",
+        "Meu Pluggy: Development Application",
+    ),
+    (
+        "securo_pluggy_client_secret",
+        "Pluggy client secret do Securo (opcional, vazio desativa)",
+        "https://meu.pluggy.ai/",
+        "Meu Pluggy: Development Application",
+    ),
+    (
+        "securo_smtp_username",
+        "Usuário SMTP do Securo (opcional, vazio desativa o e-mail)",
+        "",
+        "",
+    ),
+    (
+        "securo_smtp_password",
+        "Senha SMTP do Securo (opcional, vazio desativa o e-mail)",
+        "",
+        "",
+    ),
 ]
 
 # Senha que uma PESSOA digita é perguntada, com sugestão: Enter aceita a
@@ -231,6 +263,11 @@ POR_AMBIENTE = {
     "ntfy_alertmanager_password",
     "ntfy_celular_password",
     "ntfy_nut_password",
+    "securo_secret_key",
+    "securo_postgres_password",
+    "securo_agents_mcp_jwt_secret",
+    "securo_plugins_runner_token",
+    "securo_plugins_egress_secret",
 }
 
 # Senha recusada em QUALQUER pergunta, além do nome de usuário da conta:
@@ -884,7 +921,10 @@ def render_vault(env: str, resp: dict, seg: dict, ssh_pub: str) -> str:
     def por_ambiente(chave: str) -> str:
         v = seg[chave]
         if env == "dev" and chave in POR_AMBIENTE:
-            return gen("senha") if "password" in chave else v
+            # Gerada: valor próprio pelo tipo declarado em GENERATED (hex não
+            # quebra URL). Externa (ex.: token da Cloudflare): segue o vault.
+            tipo = next((t for c, t, _h, _d in GENERATED if c == chave), None)
+            return gen(tipo) if tipo else v
         return v
 
     linhas = [
