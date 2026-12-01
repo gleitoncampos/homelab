@@ -971,7 +971,12 @@ ANTIGO_INLINE = (ANTIGO.replace("outros_hostnames:\n  - nas-um\n  - fw-um\n", "o
                  .replace("gpu:\n  - nome: gpu-um\n    ip: 192.0.2.12\n    usuario: operador\n",
                           "gpu: [{nome: gpu-um, ip: 192.0.2.12, usuario: operador}]\n"))
 ANTIGO_SEM_NTP = ANTIGO.replace("  ntp_interno: 192.0.2.1\n", "  ntp_interno:\n")
-assert ANTIGO_INLINE != ANTIGO and ANTIGO_SEM_NTP != ANTIGO
+# Extras em profundidades diferentes que caem no mesmo ponto de inserção.
+ANTIGO_EXTRAS = (ANTIGO.replace("nos:\n", "nos:\n  extra_nos: x\n")
+                 .replace("    nome: no-dois\n", "    nome: no-dois\n    extra_sec: y\n")
+                 .replace("rede_alvo:\n", "extra_no_meio:\n  b: 1\nrede_alvo:\n")
+                 .replace("  dev: 198.51.100.20\n", "  dev: 198.51.100.20\n  extra_alvo: 9\n"))
+assert ANTIGO_INLINE != ANTIGO and ANTIGO_SEM_NTP != ANTIGO and ANTIGO_EXTRAS.count("extra_") == 4
 
 
 def _folhas(no, caminho=()):
@@ -1017,7 +1022,7 @@ def test_reconfigure_preserva_com_enter():
     iguais = [c for c, v in FIXAS.items() if _em(antigo, c) == v]
     assert not iguais, f"fixture com valor padrão em chave não perguntada: {iguais}"
     comentarios = [l for l in TEMPLATE.splitlines() if l.lstrip().startswith("#") and "@@" not in l]
-    for texto in (ANTIGO, ANTIGO_INLINE, ANTIGO_SEM_NTP):
+    for texto in (ANTIGO, ANTIGO_INLINE, ANTIGO_SEM_NTP, ANTIGO_EXTRAS):
         novo, confirm = _reconfigurar(yaml.safe_load(texto))
         dados = yaml.safe_load(novo)
         perdidas = [c for c, v in _folhas(yaml.safe_load(texto)) if c not in dict(_folhas(dados)) or _em(dados, c) != v]
@@ -1063,8 +1068,11 @@ def test_primeira_execucao_inalterada():
 
 def test_reconfigure_recebe_o_arquivo_antigo():
     with clone_bootstrap() as (rodar, novas, *_resto):
+        # Sem dominio_admin_user/alerta_email: o que vai é o arquivo, não o
+        # respostas_de dele (os setdefault virariam chave nova no arquivo).
+        colocar(bs.ANSWERS, ANTIGO)
         rodar("--dry-run", "--reconfigure")
-        assert novas.call_args == call(yaml.safe_load(bs.ANSWERS.read_text())), novas.call_args
+        assert novas.call_args == call(yaml.safe_load(ANTIGO)), novas.call_args
     with clone_bootstrap(respostas=False) as (rodar, novas, *_resto):
         rodar("--dry-run")
         assert novas.call_args == call(None), novas.call_args

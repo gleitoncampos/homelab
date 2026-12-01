@@ -682,21 +682,24 @@ def perguntar_respostas(anterior: dict | None = None) -> str:
         caminhos.append(caminho if m else None)
 
     # Chave que o operador acrescentou e o template não tem: no fim da seção
-    # dela, ou do arquivo se for de primeiro nível.
+    # dela, ou do arquivo se for de primeiro nível. Subseções antes: no mesmo
+    # ponto de inserção, a mais funda vem primeiro, senão muda de pai.
     depois: dict[int, list[str]] = {}
 
     def acrescentar(no: dict, pai: tuple) -> None:
         for chave, valor in no.items():
             if pai + (chave,) in secoes and isinstance(valor, dict):
                 acrescentar(valor, pai + (chave,))
-            elif pai + (chave,) not in caminhos:
-                fim = max((i for i, c in enumerate(caminhos) if c and len(c) > len(pai) and c[: len(pai)] == pai),
-                          default=len(saida) - 1)
+        for chave, valor in no.items():
+            if pai + (chave,) not in caminhos:
+                fim = max(i for i, c in enumerate(caminhos) if c and len(c) > len(pai) and c[: len(pai)] == pai) \
+                    if pai else len(saida)
                 bloco = yaml.safe_dump({chave: valor}, allow_unicode=True, sort_keys=False).splitlines()
                 depois.setdefault(fim, [] if pai else [""]).extend("  " * len(pai) + b for b in bloco)
 
     acrescentar(anterior, ())
-    texto = "\n".join(l for i, linha in enumerate(saida) for l in [linha, *depois.get(i, [])])
+    texto = "\n".join([l for i, linha in enumerate(saida) for l in [linha, *depois.get(i, [])]]
+                      + depois.get(len(saida), []))
     # Resposta vazia deixa `chave: ` com espaço no fim, e o yamllint do
     # `make check` reprova o arquivo inteiro.
     return "\n".join(linha.rstrip() for linha in texto.splitlines()) + "\n"
