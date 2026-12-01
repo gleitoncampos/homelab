@@ -1096,18 +1096,47 @@ def test_reconfigure_resposta_digitada_vale():
 def test_reconfigure_chave_removida_fica_ausente():
     # Chave fixa do template que o operador tirou não volta com o valor de
     # exemplo: ausente, o PCI id não passa dispositivo nenhum; o exemplo passaria o errado.
-    sem = (ANTIGO.replace('omv_hba_pci_id: "0000:0b:00.0"\n', "")
-           .replace("wifi:\n  main: casa\n  iot: casa-iot\n  media: casa-tv\n  guest: casa-vis\n", "")
-           .replace("  backup_vmids: [100, 200]\n", "").replace("  cidr: 22\n", ""))
-    assert sem.count("\n") == ANTIGO.count("\n") - 8
+    wifi = "wifi:\n  main: casa\n  iot: casa-iot\n  media: casa-tv\n  guest: casa-vis\n"
+    sem = (ANTIGO.replace('omv_hba_pci_id: "0000:0b:00.0"\n', "").replace(wifi, "")
+           .replace("  backup_vmids: [100, 200]\n", ""))
+    assert sem.count("\n") == ANTIGO.count("\n") - 7
     novo, _ = _reconfigurar(yaml.safe_load(sem))
     assert yaml.safe_load(novo) == yaml.safe_load(sem)
     _yamllint(novo)
     assert "omv_hba_pci_id" not in bs.render_hosts("prod", bs.respostas_de(novo))
+    # Seção vazia, só com chave extra, e texto de várias linhas com linhas em branco.
+    for troca in ("wifi: {}\n", "wifi:\n  extra_wifi: 1\n", "wifi:\n  main: \"l1\\n\\n\\nl4\"\n"):
+        texto = ANTIGO.replace(wifi, troca)
+        assert texto != ANTIGO
+        novo, _ = _reconfigurar(yaml.safe_load(texto))
+        assert yaml.safe_load(novo) == yaml.safe_load(texto), troca
+        if "l1" not in troca:  # o PyYAML dobra texto multilinha com linhas em branco
+            _yamllint(novo)
+
+
+def test_reconfigure_pergunta_ausente_do_arquivo():
+    # Chave perguntada que o arquivo antigo não tem continua no novo, com a
+    # resposta. Gateway-alvo fora do formato e linha de rede_alvo faltando: o
+    # prefixo vazio deixaria '.20.11', então a pergunta é obrigatória.
+    texto = ANTIGO.replace("  worker: 198.51.100.11\n", "").replace("  openwrt: ''\n", "")
+    assert texto.count("\n") == ANTIGO.count("\n") - 2
+    def ask(rotulo, default="", *, obrigatorio=True):
+        if rotulo.startswith("Prefixo"):
+            assert obrigatorio and not default, (default, obrigatorio)
+            return "203.0"
+        return default
+    dados = yaml.safe_load(_reconfigurar(yaml.safe_load(texto), ask)[0])
+    assert dados["rede_alvo"]["worker"] == "203.0.20.11" and dados["rede_alvo"]["gateway"] == "203.0.20.1"
+    assert "openwrt" in dados["rede_atual"]
+    # Sem gateway no arquivo, a sugestão é só o padrão: Enter vale para a rede_alvo inteira.
+    p = "192.168"
+    dados = yaml.safe_load(_reconfigurar(yaml.safe_load(ANTIGO.replace("  gateway: 198.51.100.1\n", "")))[0])
+    assert dados["rede_alvo"]["manager"] == f"{p}.20.10", dados["rede_alvo"]
 
 
 for teste in (test_primeira_execucao_inalterada, test_reconfigure_preserva_com_enter,
               test_reconfigure_resposta_alterada, test_reconfigure_recebe_o_arquivo_antigo,
-              test_reconfigure_resposta_digitada_vale, test_reconfigure_chave_removida_fica_ausente):
+              test_reconfigure_resposta_digitada_vale, test_reconfigure_chave_removida_fica_ausente,
+              test_reconfigure_pergunta_ausente_do_arquivo):
     teste()
     print(f"  OK {teste.__name__}")

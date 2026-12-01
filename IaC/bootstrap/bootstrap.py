@@ -552,6 +552,8 @@ def perguntar_respostas(anterior: dict | None = None) -> str:
     anterior = anterior or {}
     respostas: dict[str, str] = {}
     sugestoes: dict[str, str] = {}
+    # Pergunta cuja sugestão não é o valor do arquivo: a resposta vale sempre.
+    sem_valor_atual: set[str] = set()
 
     def no_anterior(caminho) -> tuple[bool, object]:
         no = anterior
@@ -593,15 +595,21 @@ def perguntar_respostas(anterior: dict | None = None) -> str:
     )
     # Gateway-alvo fora do formato <prefixo>.20.1 não cabe numa sugestão: a
     # pergunta fica sem ela, vazio mantém a rede_alvo antiga inteira e qualquer
-    # prefixo digitado vale (inclusive o padrão).
+    # prefixo digitado vale (inclusive o padrão). Faltando linha da rede_alvo,
+    # vazio a preencheria com '.20.x': aí a pergunta é obrigatória. Sem gateway
+    # no arquivo, a sugestão é só o padrão, e a resposta vale para todas as linhas.
     gateway_alvo = atual("rede_alvo.gateway")
     fora_do_formato = bool(gateway_alvo) and not gateway_alvo.endswith(".20.1")
-    if fora_do_formato:
+    completa = all(no_anterior(("rede_alvo", k))[0] for k in ("gateway", "manager", "worker", "omv", "dev"))
+    mantem = fora_do_formato and completa
+    if mantem:
         print(f"  A rede-alvo atual (gateway {gateway_alvo}) não segue <prefixo>.20.1: vazio a mantém.")
+    if not gateway_alvo or (fora_do_formato and not completa):
+        sem_valor_atual.add("ALVO_PREFIXO")
     prefixo = perguntar(
         "ALVO_PREFIXO", "Prefixo das VLANs (ex.: 192.168)",
         "" if fora_do_formato else gateway_alvo.removesuffix(".20.1") or "192.168",
-        obrigatorio=not fora_do_formato,
+        obrigatorio=not mantem,
     ) or "192.168"
 
     print(
@@ -695,8 +703,11 @@ def perguntar_respostas(anterior: dict | None = None) -> str:
                 continue
             if not m[3].strip():
                 secoes.add(caminho)
-            elif existe and all(respostas[k] == sugestoes[k] for k in re.findall(r"@@(\w+)@@", m[3])):
+            elif existe and all(respostas[k] == sugestoes[k] and k not in sem_valor_atual
+                                for k in re.findall(r"@@(\w+)@@", m[3])):
                 linha = f"{m[1]}{m[2]}: {em_linha(valor)}"
+        elif not linha.strip() and saida and not saida[-1].strip():
+            continue  # seção tirada deixaria duas linhas em branco seguidas
         for chave, valor in respostas.items():
             linha = linha.replace(f"@@{chave}@@", valor)
         saida.append(linha)
@@ -713,18 +724,24 @@ def perguntar_respostas(anterior: dict | None = None) -> str:
                 acrescentar(valor, pai + (chave,))
         for chave, valor in no.items():
             if pai + (chave,) not in caminhos:
-                fim = max(i for i, c in enumerate(caminhos) if c and len(c) > len(pai) and c[: len(pai)] == pai) \
-                    if pai else len(saida)
+                fim = max((i for i, c in enumerate(caminhos) if c and len(c) > len(pai) and c[: len(pai)] == pai),
+                          default=caminhos.index(pai)) if pai else len(saida)
                 bloco = yaml.safe_dump({chave: valor}, allow_unicode=True, sort_keys=False).splitlines()
                 depois.setdefault(fim, [] if pai else [""]).extend("  " * len(pai) + b for b in bloco)
 
     acrescentar(anterior, ())
+    # Seção que ficou sem nenhuma linha abaixo leva o valor do arquivo (`{}`),
+    # e não vira None, que o render não aceita.
+    for i, c in enumerate(caminhos):
+        if c in secoes and i not in depois and not any(d and len(d) > len(c) and d[: len(c)] == c for d in caminhos):
+            existe, valor = no_anterior(c)
+            if existe:
+                saida[i] = f"{'  ' * (len(c) - 1)}{c[-1]}: {em_linha(valor)}"
     texto = "\n".join([l for i, linha in enumerate(saida) for l in [linha, *depois.get(i, [])]]
                       + depois.get(len(saida), []))
     # Resposta vazia deixa `chave: ` com espaço no fim, e o yamllint do
-    # `make check` reprova o arquivo inteiro. Seção tirada deixa duas linhas
-    # em branco seguidas, que ele também reprova.
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(linha.rstrip() for linha in texto.splitlines())) + "\n"
+    # `make check` reprova o arquivo inteiro.
+    return "\n".join(linha.rstrip() for linha in texto.splitlines()) + "\n"
 
 
 def respostas_de(texto: str) -> dict:
