@@ -1488,7 +1488,7 @@ def executar(args: argparse.Namespace, temps: list[Path]) -> None:
         info(f"[dry-run] {'manteria' if senha else 'geraria'} senha do vault em {rel(VAULT_PASS)}")
         info(f"[dry-run] {'manteria' if ssh_pub else 'geraria'} par SSH em {SSH_KEY}")
         for env, destino in zip(ENVS, vaults):
-            info(f"[dry-run] {'completaria' if existentes[env] else 'cifraria'} {rel(destino)}")
+            info(f"[dry-run] {'conferiria (completa só chave ausente)' if existentes[env] else 'cifraria'} {rel(destino)}")
         for p in destinos:
             info(f"[dry-run] {verbo[acoes[p]]} {rel(p)}")
         info("[dry-run] segredos e credenciais não são perguntados nem conferidos na simulação")
