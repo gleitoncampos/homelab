@@ -46,7 +46,8 @@ O `90-monitoracao.local.yml` é gitignorado e o bootstrap nunca o lê nem o
 escreve. Edição direta no `hosts.ini` ou no `99-local.yml` faz o bootstrap
 parar com conflito. `--reconfigure` sugere em cada pergunta o valor atual
 (Enter mantém) e leva do arquivo antigo tudo o que o questionário não pergunta,
-como `gpu:`, `wifi:` e os PCI ids.
+como `gpu:`, `wifi:` e os PCI ids; chave dessas que foi tirada do arquivo
+continua fora.
 
 Na primeira execução sem o estado, o bootstrap adota saídas que consegue
 reproduzir com as respostas e a chave pública. A cópia intacta de

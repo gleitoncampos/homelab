@@ -548,6 +548,7 @@ def perguntar_respostas(anterior: dict | None = None) -> str:
     import yaml
 
     texto = ANSWERS_TEMPLATE.read_text()
+    reconfigurando = bool(anterior)
     anterior = anterior or {}
     respostas: dict[str, str] = {}
     sugestoes: dict[str, str] = {}
@@ -590,13 +591,18 @@ def perguntar_respostas(anterior: dict | None = None) -> str:
         _c("1", "\n  Rede-ALVO — o plano de VLANs.")
         + "\n  O prefixo abaixo vira <prefixo>.<vlan>.x nos endereços-alvo."
     )
-    # Gateway-alvo fora do formato <prefixo>.20.1: sugere o padrão, e Enter
-    # mantém a rede_alvo antiga inteira (a linha só muda se a resposta mudar).
+    # Gateway-alvo fora do formato <prefixo>.20.1 não cabe numa sugestão: a
+    # pergunta fica sem ela, vazio mantém a rede_alvo antiga inteira e qualquer
+    # prefixo digitado vale (inclusive o padrão).
     gateway_alvo = atual("rede_alvo.gateway")
+    fora_do_formato = bool(gateway_alvo) and not gateway_alvo.endswith(".20.1")
+    if fora_do_formato:
+        print(f"  A rede-alvo atual (gateway {gateway_alvo}) não segue <prefixo>.20.1: vazio a mantém.")
     prefixo = perguntar(
         "ALVO_PREFIXO", "Prefixo das VLANs (ex.: 192.168)",
-        gateway_alvo.removesuffix(".20.1") if gateway_alvo.endswith(".20.1") else "192.168",
-    )
+        "" if fora_do_formato else gateway_alvo.removesuffix(".20.1") or "192.168",
+        obrigatorio=not fora_do_formato,
+    ) or "192.168"
 
     print(
         _c("1", "\n  Rede de HOJE — é por onde o Ansible vai alcançar os hosts.")
@@ -620,8 +626,10 @@ def perguntar_respostas(anterior: dict | None = None) -> str:
         "\n  O firewall serve NTP no gateway de cada VLAN? Não, ou ainda não"
         "\n  roteia: só as fontes públicas valem."
     )
+    # A sugestão é o que o render lê (bool do valor): false/no/'' sugerem não.
     # Sim mantido sobre valor legado (um IP) leva o valor antigo, como as demais.
-    sugestoes["ATUAL_NTP"] = "sim" if atual("rede_atual.ntp_interno", "sim") else ""
+    existe, ntp = no_anterior(("rede_atual", "ntp_interno"))
+    sugestoes["ATUAL_NTP"] = "sim" if not existe or ntp else ""
     respostas["ATUAL_NTP"] = (
         "sim" if confirm("Usar o gateway de cada host como NTP interno",
                          default=bool(sugestoes["ATUAL_NTP"])) else ""
@@ -662,16 +670,29 @@ def perguntar_respostas(anterior: dict | None = None) -> str:
         return yaml.safe_dump(valor, allow_unicode=True, default_flow_style=True, sort_keys=False,
                               width=float("inf")).removesuffix("\n...\n").strip()
 
-    # Linha a linha, guardando o caminho de cada chave pelo recuo de 2 espaços.
-    saida: list[str] = []
-    caminhos: list[tuple | None] = []
-    secoes: set[tuple] = set()
+    # Caminho de cada chave do template pelo recuo de 2 espaços; e as que têm
+    # pergunta nelas ou abaixo delas.
+    linhas: list[tuple[str, re.Match | None, tuple]] = []
+    com_pergunta: set[tuple] = set()
     caminho: tuple = ()
     for linha in texto.splitlines():
         m = re.match(r"( *)(\w+):(.*)", linha)
         if m:
             caminho = caminho[: len(m[1]) // 2] + (m[2],)
+            if "@@" in m[3]:
+                com_pergunta.update(caminho[:i] for i in range(1, len(caminho) + 1))
+        linhas.append((linha, m, caminho))
+
+    saida: list[str] = []
+    caminhos: list[tuple | None] = []
+    secoes: set[tuple] = set()
+    for linha, m, caminho in linhas:
+        if m:
             existe, valor = no_anterior(caminho)
+            # Chave sem pergunta que o operador tirou fica fora: o valor de
+            # exemplo do template seria um PCI id ou SSID errado, sem aviso.
+            if reconfigurando and not existe and caminho not in com_pergunta:
+                continue
             if not m[3].strip():
                 secoes.add(caminho)
             elif existe and all(respostas[k] == sugestoes[k] for k in re.findall(r"@@(\w+)@@", m[3])):
@@ -701,8 +722,9 @@ def perguntar_respostas(anterior: dict | None = None) -> str:
     texto = "\n".join([l for i, linha in enumerate(saida) for l in [linha, *depois.get(i, [])]]
                       + depois.get(len(saida), []))
     # Resposta vazia deixa `chave: ` com espaço no fim, e o yamllint do
-    # `make check` reprova o arquivo inteiro.
-    return "\n".join(linha.rstrip() for linha in texto.splitlines()) + "\n"
+    # `make check` reprova o arquivo inteiro. Seção tirada deixa duas linhas
+    # em branco seguidas, que ele também reprova.
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(linha.rstrip() for linha in texto.splitlines())) + "\n"
 
 
 def respostas_de(texto: str) -> dict:

@@ -1078,7 +1078,36 @@ def test_reconfigure_recebe_o_arquivo_antigo():
         assert novas.call_args == call(None), novas.call_args
 
 
+def test_reconfigure_resposta_digitada_vale():
+    # Sugestão que não é o valor atual: a resposta digitada igual a ela não
+    # pode ser lida como Enter e devolver o valor antigo.
+    for desligado in ("false", "no", "''"):
+        antigo = yaml.safe_load(ANTIGO.replace("  ntp_interno: 192.0.2.1\n", f"  ntp_interno: {desligado}\n"))
+        novo, confirm = _reconfigurar(antigo, confirm=Mock(return_value=True))
+        assert confirm.call_args.kwargs["default"] is False, (desligado, confirm.call_args)
+        assert yaml.safe_load(novo)["rede_atual"]["ntp_interno"] == "sim", desligado
+    p = "192.168"  # o padrão do questionário, digitado
+    def ask(rotulo, default="", *, obrigatorio=True):
+        return p if rotulo.startswith("Prefixo") else default
+    novo, _ = _reconfigurar(yaml.safe_load(ANTIGO), ask)
+    assert yaml.safe_load(novo)["rede_alvo"]["gateway"] == f"{p}.20.1"
+
+
+def test_reconfigure_chave_removida_fica_ausente():
+    # Chave fixa do template que o operador tirou não volta com o valor de
+    # exemplo: ausente, o PCI id não passa dispositivo nenhum; o exemplo passaria o errado.
+    sem = (ANTIGO.replace('omv_hba_pci_id: "0000:0b:00.0"\n', "")
+           .replace("wifi:\n  main: casa\n  iot: casa-iot\n  media: casa-tv\n  guest: casa-vis\n", "")
+           .replace("  backup_vmids: [100, 200]\n", "").replace("  cidr: 22\n", ""))
+    assert sem.count("\n") == ANTIGO.count("\n") - 8
+    novo, _ = _reconfigurar(yaml.safe_load(sem))
+    assert yaml.safe_load(novo) == yaml.safe_load(sem)
+    _yamllint(novo)
+    assert "omv_hba_pci_id" not in bs.render_hosts("prod", bs.respostas_de(novo))
+
+
 for teste in (test_primeira_execucao_inalterada, test_reconfigure_preserva_com_enter,
-              test_reconfigure_resposta_alterada, test_reconfigure_recebe_o_arquivo_antigo):
+              test_reconfigure_resposta_alterada, test_reconfigure_recebe_o_arquivo_antigo,
+              test_reconfigure_resposta_digitada_vale, test_reconfigure_chave_removida_fica_ausente):
     teste()
     print(f"  OK {teste.__name__}")
