@@ -218,8 +218,9 @@ LIMITES_SENHA = {
 # root do OPNsense, perguntados em segredos_opnsense).
 MINIMO_ADMIN = 12
 
-# Valores que isolam dev de prod: render_vault gera senha própria de dev para
-# os que são senha. Prod e dev não compartilham estes.
+# Valores por ambiente: render_vault gera senha própria de dev para os que são
+# senha. O token da Cloudflare só segue o vault de cada ambiente; o bootstrap
+# não o separa sozinho.
 POR_AMBIENTE = {
     "cloudflare_api_token",
     "postgres_paperless_password",

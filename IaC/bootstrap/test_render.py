@@ -879,7 +879,9 @@ def test_senhas_com_enter_preserva_dev():
     # --senhas com Enter em tudo: dev guarda senhas próprias (render_vault) e o
     # valor que prod escolheu não pode ser gravado nele como troca.
     real = bs.montar_segredos
-    with clone_bootstrap() as (rodar, _, montar, _, vaults, _, _, sentinelas):
+    with clone_bootstrap() as (rodar, _, montar, _, vaults, _, _, sentinelas), \
+            patch.object(bs, "bcrypt_hash", side_effect=lambda senha: "$2b$" + sha256(senha.encode()).hexdigest()[:24]):
+        # Hash que depende da senha: um hash trocado sem a senha também acusa.
         montar.side_effect = real
         root = lambda label, obrigatorio=True: "RootSintetico2026" if label in ("Senha de root do OPNsense", "Repita") else ""
         with patch.object(bs, "ask_secret", side_effect=root), patch.object(bs, "cert_autoassinado", return_value=("crt", "key")):
