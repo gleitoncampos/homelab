@@ -395,8 +395,8 @@ monitoring_sidecar_files:
 #
 # ⚠️ Os valores abaixo são FICTÍCIOS (RFC 5737 e example.com), de propósito: o
 # repositório é público e a lista real diz onde a pessoa trabalha e qual é a
-# VPN dela. A lista real mora em prod/group_vars/all/99-local.yml, gitignorado,
-# e substitui esta inteira.
+# VPN dela. A lista real mora em prod/group_vars/all/90-monitoracao.local.yml,
+# gitignorado e fora do bootstrap, e substitui esta inteira.
 #
 # Alvo de DNS é o SERVIDOR (`ip:53`); o nome consultado é fixo no módulo.
 # ⚠️ Os nomes `dns-casa` (o Unbound do firewall) e `dns-externo` (resolver
@@ -422,7 +422,7 @@ blackbox_alvos:
 # ⚠️ Alvo = URL FINAL. O json_exporter não segue redirect (302 vira `up == 0`).
 # ⚠️ Os valores abaixo são FICTÍCIOS (example.com), de propósito: a lista real
 # diz quais fornecedores a pessoa usa. Ela mora em prod/group_vars/all/
-# 99-local.yml, gitignorado, e substitui esta inteira.
+# 90-monitoracao.local.yml, gitignorado e fora do bootstrap, e substitui esta inteira.
 statuspage_alvos:
   - { nome: "fornecedor-exemplo", modulo: "status", alvo: "https://status.example.com/api/v2/status.json" }
 

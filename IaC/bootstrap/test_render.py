@@ -518,6 +518,12 @@ if shutil.which("ansible-inventory"):
 #     chave, geram o hosts.ini byte a byte igual: a adocao sem estado compara o
 #     texto, e um byte novo deixaria todo clone antigo em conflito.
         assert bs.render_hosts("prod", resp) == bs.render_hosts("prod", {**resp, "gpu": []})
+        # Hash do hosts.ini deste fixture gerado por 2082329 (sem a data): um
+        # byte novo sem `gpu:` quebra a adoção de clone antigo (ver 45c59c0).
+        from hashlib import sha256 as _sha
+        for _env in ("prod", "dev"):
+            assert _sha(bs.sem_data(bs.render_hosts(_env, resp)).encode()).hexdigest()[:16] == \
+                "daf4130698b757b7", f"{_env}: hosts.ini mudou sem gpu"
         assert "[gpu]" not in bs.render_hosts("prod", resp)
         resp_gpu = {**resp, "gpu": [{"nome": "gpu-um", "ip": "192.0.2.12", "usuario": "operador"}]}
         assert "[gpu]" not in bs.render_hosts("dev", resp_gpu), "dev nao recebe [gpu]"
@@ -531,6 +537,12 @@ if shutil.which("ansible-inventory"):
         assert set(inv4["homelab"]["children"]) == {"homelab_managers", "homelab_workers"}, inv4["homelab"]
         sem_ip = {**resp, "gpu": [{"nome": "gpu-um", "ip": "", "usuario": "operador"}]}
         assert "# gpu-um ansible_host=<PREENCHER>" in bs.render_hosts("prod", sem_ip)
+        for _ruim in ({"nome": "gpu-um"}, [{"ip": "192.0.2.12"}], "gpu-um"):
+            try:
+                bs.render_hosts("prod", {**resp, "gpu": _ruim})
+                assert False, f"gpu malformado aceito: {_ruim!r}"
+            except SystemExit:
+                pass
         print("  OK [gpu]: so prod, fora de homelab, ausente sem respostas, comentado sem IP")
 else:
     print("  – ansible-inventory ausente, pulado")

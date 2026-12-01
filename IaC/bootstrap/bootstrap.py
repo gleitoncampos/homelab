@@ -941,6 +941,8 @@ def _gpu(env: str, resp: dict, linha) -> str:
     hosts = resp.get("gpu") or []
     if env != "prod" or not hosts:
         return ""
+    if not isinstance(hosts, list) or not all(isinstance(h, dict) and h.get("nome") for h in hosts):
+        die("seção gpu inválida nas respostas: lista de {nome, ip, usuario}, nome obrigatório")
     linhas = "".join(linha(h.get("nome", ""), h.get("ip", ""), h.get("usuario", "")) + "\n" for h in hosts)
     return ("# Servidor de GPU sob demanda. FORA de [homelab:children] de propósito:\n"
             "# o 01-bootstrap-os e o Swarm não se aplicam a ele (playbooks/08-gpu-host.yml).\n"
@@ -1488,7 +1490,7 @@ def executar(args: argparse.Namespace, temps: list[Path]) -> None:
         info(f"[dry-run] {'manteria' if senha else 'geraria'} senha do vault em {rel(VAULT_PASS)}")
         info(f"[dry-run] {'manteria' if ssh_pub else 'geraria'} par SSH em {SSH_KEY}")
         for env, destino in zip(ENVS, vaults):
-            info(f"[dry-run] {'conferiria (completa só chave ausente)' if existentes[env] else 'cifraria'} {rel(destino)}")
+            info(f"[dry-run] {'conferiria' if existentes[env] else 'cifraria'} {rel(destino)}")
         for p in destinos:
             info(f"[dry-run] {verbo[acoes[p]]} {rel(p)}")
         info("[dry-run] segredos e credenciais não são perguntados nem conferidos na simulação")
