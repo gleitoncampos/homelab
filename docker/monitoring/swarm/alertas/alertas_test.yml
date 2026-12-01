@@ -102,7 +102,7 @@ tests:
         exp_alerts: []
 
   # ---------------------------------------------------------------- Nobreak
-  - name: NobreakNaBateria dispara no primeiro ciclo ao entrar OB (for 0m)
+  - name: NobreakNaBateria dispara depois de 10 s em OB (for 10s)
     interval: 15s
     input_series:
       - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="OB"}'
@@ -110,10 +110,10 @@ tests:
       - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="OL"}'
         values: "1 1 0 0 0 0 0 0"
     alert_rule_test:
-      - eval_time: 15s
+      - eval_time: 30s
         alertname: NobreakNaBateria
         exp_alerts: []
-      - eval_time: 30s
+      - eval_time: 45s
         alertname: NobreakNaBateria
         exp_alerts:
           - exp_labels:
@@ -124,6 +124,22 @@ tests:
             exp_annotations:
               summary: "NOBREAK na bateria"
               description: "O nobreak NOBREAK está na bateria: faltou energia na rede. Confira o nível da bateria."
+
+  - name: NobreakNaBateria NÃO dispara em oscilação de uma amostra (< 10 s)
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="OB"}'
+        values: "0 0 1 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: NobreakNaBateria
+        exp_alerts: []
+      - eval_time: 45s
+        alertname: NobreakNaBateria
+        exp_alerts: []
+      - eval_time: 90s
+        alertname: NobreakNaBateria
+        exp_alerts: []
 
   - name: NobreakNaBateria NÃO dispara na tomada (OL)
     interval: 15s

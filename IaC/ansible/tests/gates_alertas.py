@@ -5,8 +5,8 @@ Duas camadas, como nos outros gates deste repositório:
 
 1. FORMA do alvo real, lida do `alertas.yml` por parse (não por cópia da lógica):
    todo alerta tem `severity` válida (decide o tópico), `summary` e `description`;
-   o grupo crítico avalia a cada 15 s; o alerta do nobreak não espera (`for` 0m ou
-   ausente); `AlvoFora` exclui o hulk (`role="gpu"`, sob demanda) e as status pages
+   o grupo crítico avalia a cada 15 s; o alerta do nobreak espera 10 s na bateria (`for: 10s`,
+   filtra oscilação de rede); `AlvoFora` exclui o hulk (`role="gpu"`, sob demanda) e as status pages
    de terceiros (`statuspage_*`); toda regra tem ao menos um caso em
    `alertas_test.yml`.
 2. SEMÂNTICA: `promtool check rules` e `promtool test rules` na imagem do
@@ -87,7 +87,7 @@ for nome, [(grupo, r)] in ((n, v) for n, v in regras.items() if len(v) == 1):
 
 if "NobreakNaBateria" in regras:
     _r = regras["NobreakNaBateria"][0][1]
-    checar(_r.get("for", "0m") in ("0m", "0s", 0), f"NobreakNaBateria sem espera (for={_r.get('for', 'ausente')})")
+    checar(_r.get("for") == "10s", f"NobreakNaBateria espera 10 s (for={_r.get('for', 'ausente')})")
 
 if "AlvoFora" in regras:
     _e = regras["AlvoFora"][0][1]["expr"]

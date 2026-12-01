@@ -23,10 +23,11 @@ groups:
           summary: "{{ $labels.instance }} fora do ar"
           description: "O alvo {{ $labels.instance }} (job {{ $labels.job }}) não responde ao scrape há mais de 5 minutos."
 
-      # Sem espera: faltou energia, cada segundo de bateria conta.
+      # 10 s de espera: oscilação curta da rede (nobreak entra e sai da bateria)
+      # não vira alerta. Parar os convidados aos 60 s é do upssched, não daqui.
       - alert: NobreakNaBateria
         expr: network_ups_tools_ups_status{flag="OB"} == 1
-        for: 0m
+        for: 10s
         labels:
           severity: critico
         annotations:
