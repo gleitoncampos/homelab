@@ -91,6 +91,8 @@ SECURITY-AUDIT.local.md
 IaC/homelab.local.yml
 IaC/bootstrap/CREDENCIAIS.local.txt
 IaC/.bootstrap-state.local.json
+# Temporários do bootstrap: podem conter a senha do vault ou o export em claro.
+*.bootstrap.tmp
 
 # Workspace do subagent-driven-development (brief, report, diff)
 .superpowers/

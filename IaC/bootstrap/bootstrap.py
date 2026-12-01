@@ -307,7 +307,7 @@ def cert_autoassinado(dominio: str) -> tuple[str, str]:
             capture_output=True, text=True,
         )
         if r.returncode != 0:
-            die("openssl falhou ao gerar o certificado da GUI", hint=r.stderr.strip()[:200])
+            die("openssl falhou ao gerar o certificado da GUI")
         return (base64.b64encode(c.read_bytes()).decode(),
                 base64.b64encode(k.read_bytes()).decode())
 
@@ -1086,8 +1086,9 @@ def render_patterns(resp: dict) -> str:
 # Gerado por IaC/bootstrap/bootstrap.py em {date.today().isoformat()}.
 # NÃO versionado — ver o cabeçalho de .githooks/secret-patterns.txt.
 #
-# ⚠️ Ao mudar hostname ou domínio, rode `make bootstrap` de novo ou edite aqui.
-# Padrão desatualizado é pior que padrão nenhum: dá a sensação de proteção.
+# ⚠️ Ao mudar hostname ou domínio, edite IaC/homelab.local.yml (`outros_hostnames`)
+# e rode `make bootstrap` de novo. Edição direta aqui faz o bootstrap parar com
+# conflito. Padrão desatualizado é pior que padrão nenhum: dá a sensação de proteção.
 
 hostname de dispositivo%%\\b({alt})\\b%%^\\.githooks/
 domínio real%%\\b({dom})\\b%%^\\.githooks/
@@ -1235,11 +1236,17 @@ def ler_vault(destino: Path, senha: Path) -> str | None:
     return r.stdout if r.returncode == 0 else None
 
 
+# Temporário guarda segredo em claro (senha do vault, export): o sufixo tem
+# regra própria no .gitignore, conferida no pré-voo, para um processo morto
+# antes da limpeza não deixar o arquivo à mercê de um `git add -A`.
+SUFIXO_TMP = ".bootstrap.tmp"
+
+
 def temporario(destino: Path, temps: list[Path]) -> tuple[int, Path]:
     """Temporário exclusivo, 0600, no diretório do destino: o os.replace só é
     atômico dentro do mesmo sistema de arquivos."""
     destino.parent.mkdir(parents=True, exist_ok=True)
-    fd, nome = tempfile.mkstemp(dir=destino.parent, prefix=f".{destino.name}.", suffix=".tmp")
+    fd, nome = tempfile.mkstemp(dir=destino.parent, prefix=f".{destino.name}.", suffix=SUFIXO_TMP)
     temps.append(Path(nome))
     return fd, Path(nome)
 
@@ -1389,6 +1396,8 @@ def executar(args: argparse.Namespace, temps: list[Path]) -> None:
     for p in [ANSWERS, VAULT_PASS, STATE, CREDENTIALS, *vaults, *destinos]:
         if not gitignored(p):
             problemas.append(f"{rel(p)} — fora do .gitignore")
+        elif not gitignored(p.parent / f".{p.name}.exemplo{SUFIXO_TMP}"):
+            problemas.append(f"{rel(p)} — temporário *{SUFIXO_TMP} fora do .gitignore")
     if fotos[CREDENTIALS] is not None and not isinstance(fotos[CREDENTIALS], str):
         problemas.append(f"{rel(CREDENTIALS)} — não é arquivo regular")
 
@@ -1583,6 +1592,15 @@ def main() -> None:
 
     trava = travar()
     temps: list[Path] = []
+
+    def encerrar(sinal, _quadro):
+        raise SystemExit(128 + sinal)
+
+    # SIGTERM e SIGHUP passam pelo `finally` como o Ctrl-C: sem isso, o
+    # processo morre com temporários de segredo no disco.
+    import signal
+
+    anteriores = {s: signal.signal(s, encerrar) for s in (signal.SIGTERM, signal.SIGHUP)}
     try:
         executar(args, temps)
     finally:
@@ -1592,6 +1610,8 @@ def main() -> None:
             else:
                 tmp.unlink(missing_ok=True)
         os.close(trava)
+        for s, tratador in anteriores.items():
+            signal.signal(s, tratador)
     if args.dry_run:
         return
 

@@ -648,6 +648,14 @@ def test_migracao_e_regeneracao():
         assert depois[bs.STATE][1] == 0o600
         rodar()
         assert sentinelas() == depois, "repetição reescreveu arquivos"
+        for pos, edicao in enumerate(EDICOES):
+            fotografia = sentinelas()
+            with saidas[pos].open("a") as arq:
+                arq.write(edicao)
+            editado = sentinelas()
+            texto = rodar(codigo=1)
+            assert str(saidas[pos].relative_to(bs.REPO)) in texto and sentinelas() == editado
+            colocar(saidas[pos], saidas[pos].read_bytes()[:-len(edicao.encode())], fotografia[saidas[pos]][1])
         colocar(bs.ANSWERS, yaml.safe_dump({**resp, "ssh_user": "operador-teste"}))
         rodar()
         assert "system_user: 'operador-teste'" in saidas[1].read_text()
@@ -692,7 +700,7 @@ def test_pre_voo_configuracao():
 def test_instalacao_e_padrao_inicial():
     with clone_bootstrap(respostas=False, par=False) as (rodar, _, montar, saidas, *_resto):
         colocar(saidas[-1], PADRAO_EXEMPLO + EDICOES[-1].encode())
-        with patch.object(bs, "confirm") as confirma:
+        with patch.object(bs, "confirm", return_value=False) as confirma:
             texto = rodar("--dry-run", "--reconfigure", "--senhas", codigo=1)
             assert str(saidas[-1].relative_to(bs.REPO)) in texto
             rodar(codigo=1)
@@ -710,7 +718,7 @@ def test_instalacao_e_padrao_inicial():
 
 def test_pre_voo_vault_e_ignorados():
     for situacao in ("vault sem senha", "vault indecifrável", "symlink pendente",
-                     "par só privado", "par só público", "não ignorado"):
+                     "par só privado", "par só público", "não ignorado", "temporário não ignorado"):
         with clone_bootstrap(par=False) as (rodar, _, _, saidas, vaults, privada, publica, sentinelas):
             if situacao.startswith("vault"):
                 colocar(vaults[1], CANARIO)
@@ -723,11 +731,16 @@ def test_pre_voo_vault_e_ignorados():
             elif situacao.startswith("par"):
                 caminho = privada if situacao == "par só privado" else publica
                 colocar(caminho, CANARIO)
+            elif situacao == "temporário não ignorado":
+                ignore = (bs.REPO / ".gitignore").read_text()
+                assert "*.bootstrap.tmp\n" in ignore
+                colocar(bs.REPO / ".gitignore", ignore.replace("*.bootstrap.tmp\n", ""))
+                caminho = bs.VAULT_PASS
             else:
                 colocar(bs.REPO / ".gitignore", (bs.REPO / ".gitignore").read_text() + "!**/99-local.yml\n")
                 caminho = saidas[1]
             antes = sentinelas()
-            with patch.object(bs, "confirm") as confirma:
+            with patch.object(bs, "confirm", return_value=False) as confirma:
                 texto = rodar(codigo=1)
                 assert str(caminho.relative_to(bs.REPO) if caminho.is_relative_to(bs.REPO) else caminho) in texto
                 confirma.assert_not_called()
@@ -815,6 +828,22 @@ def test_atomicidade_retry_e_lock():
                 os.close(fd)
 
 
+def test_sinal_limpa_temporarios():
+    import signal
+
+    with clone_bootstrap(respostas=False) as (rodar, *_resto):
+        replace = os.replace
+
+        def matar(origem, destino):
+            os.kill(os.getpid(), signal.SIGTERM)
+            return replace(origem, destino)
+
+        with patch.object(bs.os, "replace", side_effect=matar):
+            rodar(codigo=128 + signal.SIGTERM)
+        assert not [p for p in bs.REPO.rglob("*.tmp")], "SIGTERM deixou temporário"
+        assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+
+
 def test_revalidacao_e_par_exclusivo():
     with clone_bootstrap() as (rodar, _, montar, saidas, *_resto):
         legado(saidas, data_antiga=True)
@@ -841,6 +870,7 @@ def test_revalidacao_e_par_exclusivo():
 
 for teste in (test_seis_conflitos, test_migracao_e_regeneracao, test_pre_voo_configuracao,
               test_instalacao_e_padrao_inicial, test_pre_voo_vault_e_ignorados, test_vault_e_export_existentes,
-              test_cifra_falha_sem_publicar, test_atomicidade_retry_e_lock, test_revalidacao_e_par_exclusivo):
+              test_cifra_falha_sem_publicar, test_atomicidade_retry_e_lock, test_sinal_limpa_temporarios,
+              test_revalidacao_e_par_exclusivo):
     teste()
     print(f"  OK {teste.__name__}")
