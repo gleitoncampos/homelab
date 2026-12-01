@@ -920,7 +920,7 @@ def render_hosts(env: str, resp: dict) -> str:
 [omv]
 {linha("omv", a.get("omv", ""), "debian")}
 
-[homelab:children]
+{_gpu(env, resp, linha)}[homelab:children]
 homelab_managers
 homelab_workers
 
@@ -931,6 +931,20 @@ openwrt
 [all:vars]
 {_ntp(a)}
 {_proxmox_vars(resp)}"""
+
+
+def _gpu(env: str, resp: dict, linha) -> str:
+    """Grupo [gpu] de prod, a partir de `gpu:` nas respostas. Vazio, não emite
+    nada: a adoção sem estado compara o texto gerado, e um byte novo deixaria
+    em conflito todo clone gerado antes desta seção existir. Dev não recebe o
+    grupo, porque o servidor de GPU é um só e vive em prod."""
+    hosts = resp.get("gpu") or []
+    if env != "prod" or not hosts:
+        return ""
+    linhas = "".join(linha(h.get("nome", ""), h.get("ip", ""), h.get("usuario", "")) + "\n" for h in hosts)
+    return ("# Servidor de GPU sob demanda. FORA de [homelab:children] de propósito:\n"
+            "# o 01-bootstrap-os e o Swarm não se aplicam a ele (playbooks/08-gpu-host.yml).\n"
+            f"[gpu]\n{linhas}\n")
 
 
 def _ntp(atual: dict) -> str:
