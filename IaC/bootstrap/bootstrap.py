@@ -1076,6 +1076,9 @@ swarm_gateway          = "{alvo["gateway"]}"
 
 
 def render_patterns(resp: dict) -> str:
+    # O texto gerado, comentário incluído, é o que a primeira execução sem
+    # estado reconhece como saída do bootstrap: mudar o cabeçalho deixa todo
+    # clone antigo em conflito. Por isso ele fica como estava em 30/11/2026.
     nomes = [resp["nos"]["primario"]["nome"]]
     if resp["nos"].get("secundario", {}).get("nome"):
         nomes.append(resp["nos"]["secundario"]["nome"])
@@ -1086,9 +1089,8 @@ def render_patterns(resp: dict) -> str:
 # Gerado por IaC/bootstrap/bootstrap.py em {date.today().isoformat()}.
 # NÃO versionado — ver o cabeçalho de .githooks/secret-patterns.txt.
 #
-# ⚠️ Ao mudar hostname ou domínio, edite IaC/homelab.local.yml (`outros_hostnames`)
-# e rode `make bootstrap` de novo. Edição direta aqui faz o bootstrap parar com
-# conflito. Padrão desatualizado é pior que padrão nenhum: dá a sensação de proteção.
+# ⚠️ Ao mudar hostname ou domínio, rode `make bootstrap` de novo ou edite aqui.
+# Padrão desatualizado é pior que padrão nenhum: dá a sensação de proteção.
 
 hostname de dispositivo%%\\b({alt})\\b%%^\\.githooks/
 domínio real%%\\b({dom})\\b%%^\\.githooks/
