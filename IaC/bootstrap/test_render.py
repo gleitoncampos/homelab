@@ -875,6 +875,24 @@ def test_sinal_limpa_temporarios():
         assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
 
 
+def test_senhas_com_enter_preserva_dev():
+    # --senhas com Enter em tudo: dev guarda senhas próprias (render_vault) e o
+    # valor que prod escolheu não pode ser gravado nele como troca.
+    real = bs.montar_segredos
+    with clone_bootstrap() as (rodar, _, montar, _, vaults, _, _, sentinelas), \
+            patch.object(bs, "bcrypt_hash", side_effect=lambda senha: "$2b$" + sha256(senha.encode()).hexdigest()[:24]):
+        # Hash que depende da senha: um hash trocado sem a senha também acusa.
+        montar.side_effect = real
+        root = lambda label, obrigatorio=True: "RootSintetico2026" if label in ("Senha de root do OPNsense", "Repita") else ""
+        with patch.object(bs, "ask_secret", side_effect=root), patch.object(bs, "cert_autoassinado", return_value=("crt", "key")):
+            rodar()
+        antes = sentinelas()
+        rodar("--senhas")
+        depois = sentinelas()
+        assert depois[vaults[1]] == antes[vaults[1]], "--senhas com Enter reescreveu o vault de dev"
+        assert depois[vaults[0]] == antes[vaults[0]], "--senhas com Enter reescreveu o vault de prod"
+
+
 def test_revalidacao_e_par_exclusivo():
     with clone_bootstrap() as (rodar, _, montar, saidas, *_resto):
         legado(saidas, data_antiga=True)
@@ -901,7 +919,7 @@ def test_revalidacao_e_par_exclusivo():
 
 for teste in (test_seis_conflitos, test_migracao_e_regeneracao, test_pre_voo_configuracao,
               test_instalacao_e_padrao_inicial, test_pre_voo_vault_e_ignorados, test_vault_e_export_existentes,
-              test_cifra_falha_sem_publicar, test_atomicidade_retry_e_lock, test_sinal_limpa_temporarios,
+              test_cifra_falha_sem_publicar, test_atomicidade_retry_e_lock, test_sinal_limpa_temporarios, test_senhas_com_enter_preserva_dev,
               test_revalidacao_e_par_exclusivo):
     teste()
     print(f"  OK {teste.__name__}")

@@ -218,6 +218,21 @@ LIMITES_SENHA = {
 # root do OPNsense, perguntados em segredos_opnsense).
 MINIMO_ADMIN = 12
 
+# Valores por ambiente: render_vault gera senha própria de dev para os que são
+# senha. O token da Cloudflare só segue o vault de cada ambiente; o bootstrap
+# não o separa sozinho.
+POR_AMBIENTE = {
+    "cloudflare_api_token",
+    "postgres_paperless_password",
+    "postgres_vikunja_password",
+    "postgres_linkwarden_password",
+    "portainer_admin_password",
+    "grafana_admin_password",
+    "ntfy_alertmanager_password",
+    "ntfy_celular_password",
+    "ntfy_nut_password",
+}
+
 # Senha recusada em QUALQUER pergunta, além do nome de usuário da conta:
 # nomes de conta e padrões de fábrica que um ataque tenta primeiro.
 SENHAS_PROIBIDAS = ("admin", "root", "opnsense", "password", "senha")
@@ -759,17 +774,7 @@ def render_vault(env: str, resp: dict, seg: dict, ssh_pub: str) -> str:
     # (domínio, chave SSH, usuário) é compartilhado.
     def por_ambiente(chave: str) -> str:
         v = seg[chave]
-        if env == "dev" and chave in {
-            "cloudflare_api_token",
-            "postgres_paperless_password",
-            "postgres_vikunja_password",
-            "postgres_linkwarden_password",
-            "portainer_admin_password",
-            "grafana_admin_password",
-            "ntfy_alertmanager_password",
-            "ntfy_celular_password",
-            "ntfy_nut_password",
-        }:
+        if env == "dev" and chave in POR_AMBIENTE:
             return gen("senha") if "password" in chave else v
         return v
 
@@ -1511,7 +1516,8 @@ def executar(args: argparse.Namespace, temps: list[Path]) -> None:
         # dev tem senhas próprias para o que isola ambiente (render_vault gera
         # outras a cada execução): trocar em prod não pode reescrevê-las em dev.
         if env == "dev":
-            trocadas -= {"portainer_admin_password", "grafana_admin_password"}
+            proprias = {k for k in POR_AMBIENTE if "password" in k}
+            trocadas -= proprias | {f"{k}_hash" for k in proprias}
         else:
             humanas_prod = humanas
         conteudos[env] = (render_vault(env, resp, seg, ssh_pub), trocadas)
