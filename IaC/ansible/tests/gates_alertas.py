@@ -50,7 +50,9 @@ ALL_YML = REPO / "IaC/ansible/inventories/_common/all.yml"
 SEVERIDADES = {"critico", "aviso"}
 OBRIGATORIOS = {"Watchdog", "AlvoFora", "NobreakNaBateria", "NobreakBateriaBaixa", "WanDpingerSemResposta",
                 "WanPerdaAlta", "WanTextfileParado", "DiscoQuaseCheio", "DiscoEnchendo", "MemoriaAlta",
-                "NoDoSwarmSumiu"}
+                "NoDoSwarmSumiu", "NobreakLB", "NobreakTensaoEntradaCritica", "NobreakTensaoEntradaPrecaria",
+                "NobreakPotenciaAlta", "NobreakPotenciaCritica", "NobreakTemperaturaAlta", "NobreakTemperaturaCritica",
+                "NobreakTrocarBateria"}
 
 falhas = []
 

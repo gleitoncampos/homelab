@@ -806,7 +806,7 @@
               },
               {
                 "color": "dark-red",
-                "value": 140
+                "value": 135.1
               }
             ]
           },
@@ -894,7 +894,7 @@
               "mode": "none"
             },
             "thresholdsStyle": {
-              "mode": "off"
+              "mode": "line+area"
             }
           },
           "mappings": [],
@@ -919,7 +919,7 @@
               },
               {
                 "color": "dark-red",
-                "value": 140
+                "value": 135.1
               }
             ]
           },

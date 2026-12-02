@@ -524,3 +524,349 @@ tests:
             exp_annotations:
               summary: "Certificado de servico-a perto de expirar"
               description: "O certificado TLS de servico-a (job blackbox_http_2xx) expira em menos de 7 dias."
+
+  # ---------------------------------------------------------------- Nobreak: LB, tensão, potência, temperatura, RB
+
+  - name: NobreakLB dispara no primeiro ciclo com o flag LB
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="LB"}'
+        values: "0 0 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: NobreakLB
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: NobreakLB
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: nut
+              instance: NOBREAK
+            exp_annotations:
+              summary: "NOBREAK com bateria no fim (LB)"
+              description: "O nobreak NOBREAK sinalizou LB (low battery): o desligamento dos hosts está em curso ou prestes a começar."
+
+  - name: NobreakLB NÃO dispara sem LB
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="LB"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NobreakLB
+        exp_alerts: []
+
+  - name: NobreakTensaoEntradaCritica dispara com 90 V por mais de 1 min
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_input_voltage{job="nut",instance="NOBREAK"}'
+        values: "90x30"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: NobreakTensaoEntradaCritica
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: NobreakTensaoEntradaCritica
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: nut
+              instance: NOBREAK
+            exp_annotations:
+              summary: "Tensão da rede crítica em NOBREAK"
+              description: "A entrada do nobreak NOBREAK está em 90.0 V, na faixa crítica (abaixo de 110 V ou acima de 135 V para 127 V) há mais de 1 minuto."
+
+  - name: NobreakTensaoEntradaCritica dispara com 140 V por mais de 1 min
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_input_voltage{job="nut",instance="NOBREAK"}'
+        values: "140x30"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NobreakTensaoEntradaCritica
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: nut
+              instance: NOBREAK
+            exp_annotations:
+              summary: "Tensão da rede crítica em NOBREAK"
+              description: "A entrada do nobreak NOBREAK está em 140.0 V, na faixa crítica (abaixo de 110 V ou acima de 135 V para 127 V) há mais de 1 minuto."
+
+  - name: NobreakTensaoEntradaCritica dispara com 105 V (abaixo do limite de 110 V, acima de 100 V)
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_input_voltage{job="nut",instance="NOBREAK"}'
+        values: "105x30"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NobreakTensaoEntradaCritica
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: nut
+              instance: NOBREAK
+            exp_annotations:
+              summary: "Tensão da rede crítica em NOBREAK"
+              description: "A entrada do nobreak NOBREAK está em 105.0 V, na faixa crítica (abaixo de 110 V ou acima de 135 V para 127 V) há mais de 1 minuto."
+
+  - name: NobreakTensaoEntradaCritica NÃO dispara com 112 V (precária, não crítica)
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_input_voltage{job="nut",instance="NOBREAK"}'
+        values: "112x30"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NobreakTensaoEntradaCritica
+        exp_alerts: []
+
+  - name: NobreakTensaoEntradaCritica NÃO dispara em 127 V, em queda total (5 V) nem em queda de 45 s
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_input_voltage{job="nut",instance="NOBREAK"}'
+        values: "127x30"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NobreakTensaoEntradaCritica
+        exp_alerts: []
+
+  - name: NobreakTensaoEntradaCritica NÃO dispara em queda total (< 20 V, é do NobreakNaBateria)
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_input_voltage{job="nut",instance="NOBREAK"}'
+        values: "5x30"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NobreakTensaoEntradaCritica
+        exp_alerts: []
+
+  - name: NobreakTensaoEntradaCritica NÃO dispara em afundamento de 45 s
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_input_voltage{job="nut",instance="NOBREAK"}'
+        values: "90 90 90 127x30"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NobreakTensaoEntradaCritica
+        exp_alerts: []
+
+  - name: NobreakTensaoEntradaPrecaria dispara com média de 10 min em 100 V
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_input_voltage{job="nut",instance="NOBREAK"}'
+        values: "100x80"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: NobreakTensaoEntradaPrecaria
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: nut
+              instance: NOBREAK
+            exp_annotations:
+              summary: "Tensão da rede fora da faixa adequada em NOBREAK"
+              description: "A média de 10 min da entrada do nobreak NOBREAK é 100.0 V, fora da faixa adequada de 117 a 133 V (127 V)."
+
+  - name: NobreakTensaoEntradaPrecaria dispara com média de 10 min em 140 V
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_input_voltage{job="nut",instance="NOBREAK"}'
+        values: "140x80"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: NobreakTensaoEntradaPrecaria
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: nut
+              instance: NOBREAK
+            exp_annotations:
+              summary: "Tensão da rede fora da faixa adequada em NOBREAK"
+              description: "A média de 10 min da entrada do nobreak NOBREAK é 140.0 V, fora da faixa adequada de 117 a 133 V (127 V)."
+
+  - name: NobreakTensaoEntradaPrecaria NÃO dispara em 127 V nem em queda total
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_input_voltage{job="nut",instance="NOBREAK"}'
+        values: "127x80"
+      - series: 'network_ups_tools_input_voltage{job="nut",instance="NOBREAK2"}'
+        values: "5x80"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: NobreakTensaoEntradaPrecaria
+        exp_alerts: []
+
+  - name: NobreakPotenciaCritica dispara com 684 W por mais de 2 min
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_output_voltage{job="nut",instance="NOBREAK"}'
+        values: "115x60"
+      - series: 'network_ups_tools_output_current{job="nut",instance="NOBREAK"}'
+        values: "8.5x60"
+      - series: 'network_ups_tools_ups_realpower_nominal{job="nut",instance="NOBREAK"}'
+        values: "840x60"
+      - series: 'network_ups_tools_ups_power_nominal{job="nut",instance="NOBREAK"}'
+        values: "1200x60"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: NobreakPotenciaCritica
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: NobreakPotenciaCritica
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: nut
+              instance: NOBREAK
+            exp_annotations:
+              summary: "Potência do NOBREAK acima de 80%"
+              description: "O nobreak NOBREAK está entregando 684 W (limite crítico 672 W, 80% de 840 W) há mais de 2 minutos."
+
+  - name: NobreakPotenciaCritica NÃO dispara com 523 W
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_output_voltage{job="nut",instance="NOBREAK"}'
+        values: "115x60"
+      - series: 'network_ups_tools_output_current{job="nut",instance="NOBREAK"}'
+        values: "6.5x60"
+      - series: 'network_ups_tools_ups_realpower_nominal{job="nut",instance="NOBREAK"}'
+        values: "840x60"
+      - series: 'network_ups_tools_ups_power_nominal{job="nut",instance="NOBREAK"}'
+        values: "1200x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NobreakPotenciaCritica
+        exp_alerts: []
+
+  - name: NobreakPotenciaAlta dispara com 523 W por mais de 5 min
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_output_voltage{job="nut",instance="NOBREAK"}'
+        values: "115x60"
+      - series: 'network_ups_tools_output_current{job="nut",instance="NOBREAK"}'
+        values: "6.5x60"
+      - series: 'network_ups_tools_ups_realpower_nominal{job="nut",instance="NOBREAK"}'
+        values: "840x60"
+      - series: 'network_ups_tools_ups_power_nominal{job="nut",instance="NOBREAK"}'
+        values: "1200x60"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NobreakPotenciaAlta
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: NobreakPotenciaAlta
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: nut
+              instance: NOBREAK
+            exp_annotations:
+              summary: "Potência do NOBREAK acima de 60%"
+              description: "O nobreak NOBREAK está entregando 523 W (limite de aviso 504 W, 60% de 840 W) há mais de 5 minutos."
+
+  - name: NobreakPotenciaAlta NÃO dispara com 241 W
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_output_voltage{job="nut",instance="NOBREAK"}'
+        values: "115x60"
+      - series: 'network_ups_tools_output_current{job="nut",instance="NOBREAK"}'
+        values: "3x60"
+      - series: 'network_ups_tools_ups_realpower_nominal{job="nut",instance="NOBREAK"}'
+        values: "840x60"
+      - series: 'network_ups_tools_ups_power_nominal{job="nut",instance="NOBREAK"}'
+        values: "1200x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NobreakPotenciaAlta
+        exp_alerts: []
+
+  - name: NobreakTemperaturaCritica dispara com 70 °C por mais de 2 min
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_ups_temperature{job="nut",instance="NOBREAK"}'
+        values: "70x40"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: NobreakTemperaturaCritica
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: NobreakTemperaturaCritica
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: nut
+              instance: NOBREAK
+            exp_annotations:
+              summary: "Temperatura do NOBREAK crítica"
+              description: "O nobreak NOBREAK está a 70 °C (limite crítico 65 °C) há mais de 2 minutos."
+
+  - name: NobreakTemperaturaCritica NÃO dispara com 60 °C
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_ups_temperature{job="nut",instance="NOBREAK"}'
+        values: "60x40"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: NobreakTemperaturaCritica
+        exp_alerts: []
+
+  - name: NobreakTemperaturaAlta dispara com 60 °C por mais de 5 min
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_ups_temperature{job="nut",instance="NOBREAK"}'
+        values: "60x40"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NobreakTemperaturaAlta
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: NobreakTemperaturaAlta
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: nut
+              instance: NOBREAK
+            exp_annotations:
+              summary: "Temperatura do NOBREAK alta"
+              description: "O nobreak NOBREAK está a 60 °C (limite de aviso 55 °C) há mais de 5 minutos."
+
+  - name: NobreakTemperaturaAlta NÃO dispara com 52 °C
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_ups_temperature{job="nut",instance="NOBREAK"}'
+        values: "52x40"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: NobreakTemperaturaAlta
+        exp_alerts: []
+
+  - name: NobreakTrocarBateria dispara com o flag RB por mais de 10 min
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="RB"}'
+        values: "1x80"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NobreakTrocarBateria
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: NobreakTrocarBateria
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: nut
+              instance: NOBREAK
+            exp_annotations:
+              summary: "NOBREAK pede troca de bateria"
+              description: "O nobreak NOBREAK sinalizou RB (replace battery) há mais de 10 minutos."
+
+  - name: NobreakTrocarBateria NÃO dispara sem RB
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="RB"}'
+        values: "0x80"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: NobreakTrocarBateria
+        exp_alerts: []

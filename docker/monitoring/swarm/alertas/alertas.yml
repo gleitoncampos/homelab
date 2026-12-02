@@ -47,6 +47,52 @@ groups:
           summary: "Bateria do {{ $labels.instance }} baixa"
           description: "O nobreak {{ $labels.instance }} está com a bateria baixa (carga abaixo de 30% ou sinal LB)."
 
+      # LB (low battery) é o sinal do próprio nobreak: a bateria está no fim e o
+      # desligamento do host já foi pedido. Alerta separado do de carga abaixo.
+      - alert: NobreakLB
+        expr: max by (instance, job) (network_ups_tools_ups_status{flag="LB"}) == 1
+        for: 0m
+        labels:
+          severity: critico
+        annotations:
+          summary: "{{ $labels.instance }} com bateria no fim (LB)"
+          description: "O nobreak {{ $labels.instance }} sinalizou LB (low battery): o desligamento dos hosts está em curso ou prestes a começar."
+
+      # Faixa CRÍTICA do PRODIST Módulo 8 para 127 V: abaixo de 110 V ou acima de 135 V.
+      # Fonte secundária (cartilha da Energisa), validar contra o Anexo 8.A.
+      # `> 20`: queda total de energia (leitura de poucos volts) é do NobreakNaBateria.
+      - alert: NobreakTensaoEntradaCritica
+        expr: |
+          (network_ups_tools_input_voltage > 20 and network_ups_tools_input_voltage < 110)
+            or
+          (network_ups_tools_input_voltage > 135)
+        for: 1m
+        labels:
+          severity: critico
+        annotations:
+          summary: "Tensão da rede crítica em {{ $labels.instance }}"
+          description: "A entrada do nobreak {{ $labels.instance }} está em {{ $value | printf \"%.1f\" }} V, na faixa crítica (abaixo de 110 V ou acima de 135 V para 127 V) há mais de 1 minuto."
+
+      # 672 W = 80% da potência real nominal (840 W), o mesmo limite vermelho do painel.
+      - alert: NobreakPotenciaCritica
+        expr: (network_ups_tools_output_voltage * on (instance, job) network_ups_tools_output_current * on (instance, job) (network_ups_tools_ups_realpower_nominal / network_ups_tools_ups_power_nominal)) > 672
+        for: 2m
+        labels:
+          severity: critico
+        annotations:
+          summary: "Potência do {{ $labels.instance }} acima de 80%"
+          description: "O nobreak {{ $labels.instance }} está entregando {{ $value | printf \"%.0f\" }} W (limite crítico 672 W, 80% de 840 W) há mais de 2 minutos."
+
+      # 65 °C: o mesmo limite vermelho do painel de temperatura.
+      - alert: NobreakTemperaturaCritica
+        expr: network_ups_tools_ups_temperature > 65
+        for: 2m
+        labels:
+          severity: critico
+        annotations:
+          summary: "Temperatura do {{ $labels.instance }} crítica"
+          description: "O nobreak {{ $labels.instance }} está a {{ $value | printf \"%.0f\" }} °C (limite crítico 65 °C) há mais de 2 minutos."
+
       # Quando um nó do Swarm sai, o dns_sd tira o alvo e a série `up` DEIXA DE
       # EXISTIR: `up == 0` (AlvoFora) nunca dispara. O que denuncia é a contagem.
       # `or vector(0)` cobre o caso de nenhum alvo de pé (count vazio).
@@ -103,6 +149,50 @@ groups:
         annotations:
           summary: "Watchdog: a cadeia de alertas está viva"
           description: "Alerta que dispara sempre. Se ele para de chegar, o Prometheus, o Alertmanager ou o caminho até o celular quebrou."
+
+      # Faixa PRECÁRIA do PRODIST Módulo 8 para 127 V: média de 10 min fora da faixa
+      # adequada (117 a 133 V). Mesmo critério de média do indicador DRP da ANEEL.
+      # O subquery descarta a queda total (< 20 V), do NobreakNaBateria.
+      - alert: NobreakTensaoEntradaPrecaria
+        expr: |
+          avg_over_time((network_ups_tools_input_voltage > 20)[10m:15s]) < 117
+            or
+          avg_over_time((network_ups_tools_input_voltage > 20)[10m:15s]) > 133
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Tensão da rede fora da faixa adequada em {{ $labels.instance }}"
+          description: "A média de 10 min da entrada do nobreak {{ $labels.instance }} é {{ $value | printf \"%.1f\" }} V, fora da faixa adequada de 117 a 133 V (127 V)."
+
+      # 504 W = 60% da potência real nominal (840 W), o mesmo limite amarelo do painel.
+      - alert: NobreakPotenciaAlta
+        expr: (network_ups_tools_output_voltage * on (instance, job) network_ups_tools_output_current * on (instance, job) (network_ups_tools_ups_realpower_nominal / network_ups_tools_ups_power_nominal)) > 504
+        for: 5m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Potência do {{ $labels.instance }} acima de 60%"
+          description: "O nobreak {{ $labels.instance }} está entregando {{ $value | printf \"%.0f\" }} W (limite de aviso 504 W, 60% de 840 W) há mais de 5 minutos."
+
+      # 55 °C: o mesmo limite amarelo do painel de temperatura.
+      - alert: NobreakTemperaturaAlta
+        expr: network_ups_tools_ups_temperature > 55
+        for: 5m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Temperatura do {{ $labels.instance }} alta"
+          description: "O nobreak {{ $labels.instance }} está a {{ $value | printf \"%.0f\" }} °C (limite de aviso 55 °C) há mais de 5 minutos."
+
+      # RB (replace battery): o nobreak pede troca da bateria.
+      - alert: NobreakTrocarBateria
+        expr: max by (instance, job) (network_ups_tools_ups_status{flag="RB"}) == 1
+        for: 10m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "{{ $labels.instance }} pede troca de bateria"
+          description: "O nobreak {{ $labels.instance }} sinalizou RB (replace battery) há mais de 10 minutos."
 
       # ⚠️ `opnsense_gateway_up` é "o socket do dpinger respondeu" (gateway_metrics.sh.j2),
       # NÃO "o gateway está de pé": vale 1 mesmo com 100% de perda (medido: perda total
