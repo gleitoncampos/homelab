@@ -196,8 +196,7 @@ ESPERADO04 = {
     "SMTP_USERNAME": "{{ securo_smtp_username }}", "SMTP_PASSWORD": "{{ securo_smtp_password }}",
     "EMAIL_FROM": "{{ securo_email_from }}",
     "REGISTRATION_ENABLED": "{{ securo_registration_enabled | string | lower }}",
-    "OLLAMA_URL": "{{ ('http://' ~ hostvars[groups['gpu'][0]].ansible_host ~ ':11434') "
-                  "if (groups['gpu'] | default([]) | length > 0) else '' }}",
+    "OLLAMA_URL": "",  # sem IA no Securo (05/12/2026): só o MCP; o backend sobe sem Ollama
 }
 checar(set(ESPERADO04) == CONSUMIDAS, "gate: ESPERADO04 cobre as mesmas 16 variáveis do compose")
 for nome, valor in sorted(ESPERADO04.items()):

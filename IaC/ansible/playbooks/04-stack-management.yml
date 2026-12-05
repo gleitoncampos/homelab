@@ -53,8 +53,9 @@
         portainer_endpoint_id: "{{ endpoint_id }}"
 
     # SMTP_PORT nunca chega vazio (int no backend): `default(587, true)` cobre
-    # ausente e "". OLLAMA_URL cai em "" sem o grupo `gpu` (o Securo sobe sem
-    # embeddings remotos). EMAIL_ENABLED é fixo no compose, não é variável.
+    # ausente e "". OLLAMA_URL é "" de propósito (05/12/2026): o Securo roda sem IA,
+    # só o MCP; ligar o Ollama do hulk depois é trocar este valor. EMAIL_ENABLED é
+    # fixo no compose, não é variável.
     - name: Deploy da Stack Securo (Financas)
       ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
       vars:
@@ -94,7 +95,7 @@
           - name: "REGISTRATION_ENABLED"
             value: "{{ securo_registration_enabled | string | lower }}"
           - name: "OLLAMA_URL"
-            value: "{{ ('http://' ~ hostvars[groups['gpu'][0]].ansible_host ~ ':11434') if (groups['gpu'] | default([]) | length > 0) else '' }}"
+            value: ""
         portainer_url: "http://localhost:9000"
         portainer_endpoint_id: "{{ endpoint_id }}"
       no_log: true
