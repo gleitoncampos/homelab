@@ -70,6 +70,9 @@ for nome, s in svcs.items():
     checar(not any("traefik." in str(lb) for lb in s.get("labels") or []),
            f"{nome}: label do Traefik só em deploy.labels (o provider swarm não lê o do container)")
     for lb in (s.get("deploy") or {}).get("labels") or []:
+        if "traefik." in str(lb):
+            checar(nome in ("frontend", "mcp-server") and not re.match(r"traefik\.(tcp|udp)\.", str(lb)),
+                   f"{nome}: label do Traefik só HTTP e só no frontend e no mcp-server ({lb})")
         m = re.match(r"traefik\.http\.routers\.([^.]+)\.(.+?)=(.*)$", str(lb))
         if m:
             routers.setdefault(m.group(1), {})[m.group(2)] = (nome, m.group(3))
@@ -125,6 +128,11 @@ for nome in ("plugins-runner", "plugins-egress"):
     env = (svcs.get(nome) or {}).get("environment") or {}
     achadas = sorted(k for k in env if any(p in k for p in PROIBIDAS))
     checar(not achadas, f"{nome}: sem banco, SECRET_KEY nem credencial de provedor (achado: {achadas})")
+    refs = sorted({r for v in env.values() for r in re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", str(v))}
+                  - {"PLUGINS_RUNNER_TOKEN", "PLUGINS_EGRESS_SECRET"})
+    checar(not refs, f"{nome}: nenhum valor referencia segredo do backend, com ou sem chaves (achado: {refs})")
+    extra = sorted(k for k in ("env_file", "secrets") if k in (svcs.get(nome) or {}))
+    checar(not extra, f"{nome}: sem env_file nem secrets (achado: {extra})")
 
 # 7. migrate de execução única.
 mig = (svcs.get("migrate") or {}).get("deploy") or {}
@@ -154,9 +162,15 @@ for nome, s in svcs.items():
         checar("node.role == manager" in rest, f"{nome}: tem volume e está preso ao node.role == manager")
 checar(vistos == SUBDIRS, f"subdiretórios de dados = os 7 que a Task 3 cria (achado: {sorted(vistos)})")
 checar("volumes" not in compose, "nenhum volume nomeado no topo")
-for nome in COM_APP:
-    checar(sorted(set((svcs.get(nome) or {}).get("networks") or []) - {"traefik_public"}) == ["default", "plugins"],
-           f"{nome}: redes default e plugins (a âncora não se perde no `<<:`)")
+REDES = {"redis": ["default"], "db": ["default"], "frontend": ["default", "traefik_public"],
+         "mcp-server": ["default", "plugins", "traefik_public"], "backend": ["default", "plugins"],
+         "migrate": ["default", "plugins"], "celery-worker": ["default", "plugins"],
+         "celery-beat": ["default", "plugins"], "plugins-runner": ["plugins"],
+         "plugins-egress": ["default", "plugins"]}
+for nome, esperado in REDES.items():
+    achado = sorted((svcs.get(nome) or {}).get("networks") or [])
+    checar(achado == esperado, f"{nome}: redes exatas {esperado} (achado: {achado})")
+checar(set(svcs) == set(REDES), f"serviços = os 10 do desenho (achado: {sorted(set(svcs) ^ set(REDES))})")
 
 # 9. Inventário: registro aberto desligado.
 inv = yaml.safe_load(ler(RAIZ / "inventories/_common/all.yml", "inventories/_common/all.yml") or "{}") or {}
