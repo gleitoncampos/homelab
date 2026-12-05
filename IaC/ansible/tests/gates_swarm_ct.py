@@ -46,6 +46,14 @@ for nome, vcpus in VCPUS.items():
 
 checar("unprivileged: 1" in PB, "00-proxmox-setup só aplica keyctl em CT `unprivileged: 1`")
 
+# GUI/API do PVE (8006): ALLOW_FROM = gerência + IPs do operador (/32, de `pve_api_operador_ips`,
+# arquivo local). Nunca a VLAN MAIN inteira nem `traefik_admin_cidrs` (que a inclui) — 05/12/2026.
+checar("ALLOW_FROM=\"{{ (mgmt_allowed_cidrs + (pve_api_operador_ips | default([]))) | join(',') }}\"" in PB,
+       "00-proxmox-setup: ALLOW_FROM do pveproxy = mgmt_allowed_cidrs + pve_api_operador_ips")
+checar("ALLOW_FROM=\"{{ traefik_admin_cidrs" not in PB,
+       "00-proxmox-setup: ALLOW_FROM do pveproxy não usa traefik_admin_cidrs (traz a MAIN inteira)")
+checar('DENY_FROM="all"' in PB, "00-proxmox-setup: pveproxy mantém DENY_FROM=all")
+
 # Em CT privilegiado, QUALQUER feature (nesting incluso) só pode ser definida
 # por root@pam: com `features {}` no Terraform o token tomava 403 na criação
 # (13/10/2026). As features vêm do 00-proxmox-setup (root), como o keyctl.

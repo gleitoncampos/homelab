@@ -1288,9 +1288,13 @@
     # GUI e API do PVE (8006) só a partir das redes de gerência (15/10/2026).
     # Sem isto, qualquer VLAN que roteia até o hipervisor chegava ao login do
     # root@pam — a MAIN inclusive. A lista é a mesma `mgmt_allowed_cidrs` que o
-    # bootstrap gera e o Traefik usa: LAN, VLAN 10 e VLAN 20. Ela cobre a
-    # estação (LAN), o Traefik e o prometheus@pve no manager (VLAN 20) e o
-    # Tailscale, porque o firewall faz SNAT dos peers para o IP dele na LAN.
+    # bootstrap gera e o Traefik usa: LAN, VLAN 10 e VLAN 20. Ela cobre o
+    # Traefik e o prometheus@pve no manager (VLAN 20) e o Tailscale, porque o
+    # firewall faz SNAT dos peers para o IP dele na LAN.
+    # `pve_api_operador_ips` (05/12/2026): IP(s) da estação do operador, que roda o
+    # terraform da MAIN (VLAN 30, DHCP com reserva) — só o /32, não a VLAN inteira.
+    # Mora em group_vars/all/96-proxmox-api.local.yml (não versionado); sem ela a
+    # lista é só a de gerência.
     # O SSH fica de fora disto: é a rota de volta se a lista sair errada.
     - name: Exigir mgmt_allowed_cidrs para restringir a GUI do PVE
       ansible.builtin.assert:
@@ -1309,7 +1313,7 @@
         dest: /etc/default/pveproxy
         content: |
           # Gerado pelo 00-proxmox-setup.yml — não editar à mão.
-          ALLOW_FROM="{{ mgmt_allowed_cidrs | join(',') }}"
+          ALLOW_FROM="{{ (mgmt_allowed_cidrs + (pve_api_operador_ips | default([]))) | join(',') }}"
           DENY_FROM="all"
           POLICY="allow"
         owner: root
