@@ -1,39 +1,28 @@
 #!/usr/bin/env python3
-"""Gate do CPU pinning da VM do firewall (make gates-cpu-pinning).
+"""Gate: a VM do firewall e o CT 200 NÃO têm pinning de CPU (make gates-cpu-pinning).
 
-⚠️ O defeito que este gate existe para impedir: `00-proxmox-setup.yml` escrevia
-`affinity: 0` na configuração da VM do firewall SEM conferir quantos vCPUs ela
-tem. `affinity: 0` prende a VM ao núcleo 0 — um núcleo físico. Numa VM com
-quatro vCPUs isso não é pinning, é contenção: os quatro disputam o mesmo
-núcleo, e o sintoma é lentidão sem nenhuma mensagem que aponte para a causa.
+⚠️ Por que o gate existe. Até 05/12/2026 o playbook do Proxmox escrevia
+`affinity: 0` na VM do firewall. Esse valor nunca foi aplicado — o PVE 9.2 só
+monta o `taskset` quando `$conf->{affinity}` é verdadeiro, e a string "0" é
+falsa em Perl —, então o pinning no IaC descrevia um efeito que não existia, e
+um "conserto" para `0-0` prenderia a VM ao núcleo 0, junto do CT 200.
+Do mesmo modo, `cores` num CT LXC vira cpuset: com 1, o CT 200 ficava preso ao
+núcleo 0 (PSI some 37% com o host ocioso). `cores` não pode ser omitido: sem ele
+o PVE devolve `cpus` como string e o provider bpg falha ao ler o CT.
 
-O gate tem duas metades, e elas não são a mesma checagem em duas formas:
-
-  1. AFIRMA A FORMA DO ALVO REAL — que as quatro tasks existem, com os nomes
-     e, sobretudo, NA ORDEM certa. Asserção depois da escrita seria inútil.
-  2. EXECUTA as expressões extraídas do playbook contra configurações
-     sintéticas. Sem isso o gate provaria só que alguém escreveu um `assert`,
-     não que ele reprova o caso ruim.
-
-A metade (2) roda o Ansible de verdade, com as tasks copiadas VERBATIM do
-playbook — nunca reescritas aqui. Um teste que reimplementa a lógica passa
-mesmo com o alvo apagado.
+O gate afirma a ausência, nos dois lugares onde ela poderia voltar:
+  1. o playbook não escreve `affinity` em config de VM;
+  2. o `main.tf` não declara `affinity` na VM 100, e o CT 200 declara
+     `cores = 4` (todos os núcleos do host, cpuset 0-3) com `limit = 2`.
+Trava de mutação: ver os casos sintéticos no fim.
 """
-import base64
-import subprocess
+import re
 import sys
-import tempfile
 from pathlib import Path
-
-import yaml
 
 RAIZ = Path(__file__).resolve().parents[3]
 PLAYBOOK = RAIZ / "IaC/ansible/playbooks/00-proxmox-setup.yml"
-
-LER = "Ler a configuração da VM do firewall"
-DERIVAR = "Derivar quantos vCPUs a VM do firewall tem hoje"
-RECUSAR = "Recusar o pinning quando a VM tem mais de um vCPU"
-ESCREVER = "Configurar CPU Pinning na VM do OPNsense (1 núcleo dedicado - Core 0)"
+MAINTF = RAIZ / "IaC/terraform/proxmox/main.tf"
 
 falhas = []
 
@@ -44,88 +33,52 @@ def checar(ok, descricao):
         falhas.append(descricao)
 
 
-def achar_tasks():
-    plays = yaml.safe_load(PLAYBOOK.read_text(encoding="utf-8"))
-    achadas = {}
-    ordem = []
-    for play in plays:
-        for chave in ("pre_tasks", "tasks", "post_tasks"):
-            for tarefa in play.get(chave) or []:
-                nome = tarefa.get("name")
-                if nome in (LER, DERIVAR, RECUSAR, ESCREVER):
-                    achadas[nome] = tarefa
-                    ordem.append(nome)
-    return achadas, ordem
+def sem_comentario(texto):
+    return "\n".join(re.sub(r"\s#.*$|^\s*#.*$", "", l) for l in texto.split("\n"))
 
 
-print("== CAMADA 1: as quatro tasks existem, na ordem certa ==")
-tasks, ordem = achar_tasks()
-for nome in (LER, DERIVAR, RECUSAR, ESCREVER):
-    checar(nome in tasks, f'task presente: "{nome[:48]}…"')
+def bloco_cpu(corpo_recurso):
+    m = re.search(r"\bcpu\s*\{([^}]*)\}", sem_comentario(corpo_recurso), re.S)
+    return m.group(1) if m else None
 
-if len(ordem) == 4:
-    checar(ordem == [LER, DERIVAR, RECUSAR, ESCREVER],
-           "ordem: ler → derivar → recusar → ESCREVER (asserção antes da escrita)")
-    if ordem != [LER, DERIVAR, RECUSAR, ESCREVER]:
-        print(f"     ordem encontrada: {ordem}")
-else:
-    checar(False, "ordem: as quatro tasks precisam existir para a ordem ser avaliada")
 
-print("\n== CAMADA 2: a asserção compara o total de vCPUs com 1 ==")
-if RECUSAR in tasks:
-    that = tasks[RECUSAR].get("ansible.builtin.assert", {}).get("that", [])
-    texto = " ".join(str(c) for c in that)
-    checar("opnsense_vcpus" in texto, "a asserção usa `opnsense_vcpus`")
-    checar("== 1" in texto.replace(" ==1", " == 1"), "a asserção exige exatamente 1")
-    checar(bool(tasks[RECUSAR].get("ansible.builtin.assert", {}).get("fail_msg")),
-           "a asserção tem fail_msg explicando o motivo")
-else:
-    print("  -- não avaliada: a task de recusa não existe (ver camada 1)")
+def recurso(texto, nome):
+    m = re.search(rf'resource "proxmox_virtual_environment_\w+" "{nome}" \{{(.*?)\n\}}\n', texto, re.S)
+    return m.group(1) if m else ""
 
-print("\n== CAMADA 3: as expressões do playbook reprovam o caso ruim ==")
-# ⚠️ `sockets` e `cores` são OMITIDOS do arquivo do Proxmox quando valem 1 —
-# por isso as fixtures cobrem ausência, não só valores explícitos.
-FIXTURES = [
-    ("cores:1", "name: fw\ncores: 1\nmemory: 4096\n", True),
-    ("cores e sockets ausentes", "name: fw\nmemory: 4096\n", True),
-    ("cores:4", "name: fw\ncores: 4\nmemory: 4096\n", False),
-    ("cores:1 sockets:2", "name: fw\ncores: 1\nsockets: 2\n", False),
-    ("cores:2 sockets:2", "name: fw\ncores: 2\nsockets: 2\n", False),
-    ("cores no meio de outra linha", "name: fw\nsmbios1: cores: 9\ncores: 1\n", True),
-]
 
-if DERIVAR in tasks and RECUSAR in tasks:
-    for rotulo, conteudo, deve_passar in FIXTURES:
-        play = [{
-            "hosts": "localhost",
-            "gather_facts": False,
-            "vars": {
-                "opnsense_vmid": 100,
-                "opnsense_vm_conf": {"stat": {"exists": True}},
-                "opnsense_vm_raw": {
-                    "content": base64.b64encode(conteudo.encode()).decode()
-                },
-            },
-            # VERBATIM do playbook: se as expressões mudarem lá, mudam aqui.
-            "tasks": [tasks[DERIVAR], tasks[RECUSAR]],
-        }]
-        with tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False) as fh:
-            yaml.safe_dump(play, fh, allow_unicode=True, sort_keys=False)
-            caminho = fh.name
-        proc = subprocess.run(
-            ["ansible-playbook", "-i", "localhost,", "-c", "local", caminho],
-            capture_output=True, text=True, stdin=subprocess.DEVNULL,
-        )
-        Path(caminho).unlink(missing_ok=True)
-        passou = proc.returncode == 0
-        checar(passou == deve_passar,
-               f"{rotulo}: {'passa' if deve_passar else 'REPROVA'} "
-               f"(rc={proc.returncode})")
-else:
-    print("  -- não avaliada: as tasks não existem (ver camada 1)")
+def escreve_affinity(playbook):
+    return re.search(r"affinity\s*:", sem_comentario(playbook)) is not None
+
+
+def vm_tem_affinity(tf):
+    return re.search(r"\baffinity\b", sem_comentario(recurso(tf, "opnsense"))) is not None
+
+
+def ct_ok(tf):
+    cpu = bloco_cpu(recurso(tf, "docker_swarm_node01"))
+    return cpu is not None and re.search(r"\blimit\s*=\s*2\b", cpu) and re.search(r"\bcores\s*=\s*4\b", cpu)
+
+
+print("== alvo real ==")
+pb, tf = PLAYBOOK.read_text(encoding="utf-8"), MAINTF.read_text(encoding="utf-8")
+checar(not escreve_affinity(pb), "00-proxmox-setup.yml não escreve `affinity`")
+checar(recurso(tf, "opnsense") != "", "recurso `opnsense` encontrado no main.tf")
+checar(not vm_tem_affinity(tf), "VM 100 (opnsense) sem `affinity` no main.tf")
+checar(bool(ct_ok(tf)), "CT 200 com `cores = 4` (todos os núcleos) e `limit = 2`")
+
+print("\n== o gate reprova o caso ruim (mutação sintética) ==")
+checar(escreve_affinity("- lineinfile:\n    line: \"affinity: 0\"\n"), "detecta `affinity: 0` escrito no playbook")
+checar(not escreve_affinity("# affinity: 0 é falso em Perl\n"), "ignora `affinity` só em comentário")
+vm = 'resource "proxmox_virtual_environment_vm" "opnsense" {\n  cpu {\n    cores = 1\n    affinity = "0"\n  }\n}\n'
+checar(vm_tem_affinity(vm), "detecta `affinity` no recurso da VM")
+ct_ruim = 'resource "proxmox_virtual_environment_container" "docker_swarm_node01" {\n  cpu {\n    cores = 2\n    limit = 2\n  }\n}\n'
+checar(not ct_ok(ct_ruim), "reprova CT com `cores` menor que 4 (cpuset fixo)")
+ct_sem_limit = 'resource "proxmox_virtual_environment_container" "docker_swarm_node01" {\n  cpu {\n  }\n}\n'
+checar(not ct_ok(ct_sem_limit), "reprova CT sem `limit`")
 
 print()
 if falhas:
     print(f"  {len(falhas)} FALHA(S)")
     sys.exit(1)
-print("  CPU PINNING OK (asserção presente, antes da escrita, e reprova o caso ruim)")
+print("  SEM PINNING OK (VM 100 sem affinity; CT 200 com cores = 4 e cpulimit 2)")
