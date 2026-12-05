@@ -185,9 +185,23 @@ checar(set(env04) == CONSUMIDAS, f"04: stack_env = as 16 do compose (sobra: {sor
        f"falta: {sorted(CONSUMIDAS - set(env04))})")
 checar(item.get("no_log") is True, "04: item do Securo com no_log: true")
 checar(vars_item.get("stack_repo_ref") == "{{ securo_repo_ref }}", "04: stack_repo_ref = securo_repo_ref")
-checar("default(587, true)" in env04.get("SMTP_PORT", ""), "04: SMTP_PORT nunca vazio (default(587, true))")
-checar("default([])" in env04.get("OLLAMA_URL", "") and "'' }}" in env04.get("OLLAMA_URL", ""),
-       "04: OLLAMA_URL cai em \"\" sem o grupo gpu")
+ESPERADO04 = {
+    "FQDN": "{{ fqdn_securo }}", "FQDN_MCP": "{{ fqdn_securo_mcp }}",
+    "POSTGRES_PASSWORD": "{{ securo_postgres_password }}", "SECRET_KEY": "{{ securo_secret_key }}",
+    "AGENTS_MCP_JWT_SECRET": "{{ securo_agents_mcp_jwt_secret }}",
+    "PLUGINS_RUNNER_TOKEN": "{{ securo_plugins_runner_token }}",
+    "PLUGINS_EGRESS_SECRET": "{{ securo_plugins_egress_secret }}",
+    "PLUGGY_CLIENT_ID": "{{ securo_pluggy_client_id }}", "PLUGGY_CLIENT_SECRET": "{{ securo_pluggy_client_secret }}",
+    "SMTP_HOST": "{{ securo_smtp_host }}", "SMTP_PORT": "{{ securo_smtp_port | default(587, true) | string }}",
+    "SMTP_USERNAME": "{{ securo_smtp_username }}", "SMTP_PASSWORD": "{{ securo_smtp_password }}",
+    "EMAIL_FROM": "{{ securo_email_from }}",
+    "REGISTRATION_ENABLED": "{{ securo_registration_enabled | string | lower }}",
+    "OLLAMA_URL": "{{ ('http://' ~ hostvars[groups['gpu'][0]].ansible_host ~ ':11434') "
+                  "if (groups['gpu'] | default([]) | length > 0) else '' }}",
+}
+checar(set(ESPERADO04) == CONSUMIDAS, "gate: ESPERADO04 cobre as mesmas 16 variáveis do compose")
+for nome, valor in sorted(ESPERADO04.items()):
+    checar(env04.get(nome) == valor, f"04: {nome} recebe exatamente a variável do contrato")
 req04 = set(((pb04[0].get("pre_tasks") or [{}])[0].get("vars") or {}).get("required_secrets") or [])
 GERADAS = {"securo_secret_key", "securo_postgres_password", "securo_agents_mcp_jwt_secret",
            "securo_plugins_runner_token", "securo_plugins_egress_secret"}
@@ -207,8 +221,10 @@ checar(len(pais) == 1, "01: `securo` no loop de subpastas de serviços")
 subs = [t for t in tasks01 if "/securo/{{ item }}" in str(arq(t).get("path"))]
 checar(len(subs) == 1 and sorted(subs[0].get("loop") or []) == sorted(SUBDIRS - {"pgdata"}),
        "01: subpastas do Securo (menos pgdata) criadas em task própria")
-checar(len(subs) == 1 and all(k in arq(subs[0]) for k in ("owner", "group", "mode")),
-       "01: subpastas do Securo com dono e modo do loop existente")
+perm = lambda t: {k: arq(t).get(k) for k in ("owner", "group", "mode")}
+checar(len(subs) == 1 and len(pais) == 1 and perm(subs[0]) == perm(pais[0]) and all(perm(pais[0]).values()),
+       f"01: subpastas do Securo com o mesmo dono, grupo e modo do loop existente "
+       f"(achado: {perm(subs[0]) if subs else None} contra {perm(pais[0]) if pais else None})")
 pg = [t for t in tasks01 if str(arq(t).get("path")).endswith("/securo/pgdata")]
 checar(len(pg) == 1 and arq(pg[0]).get("state") == "directory"
        and not any(k in arq(pg[0]) for k in ("owner", "group", "mode", "recurse")),
