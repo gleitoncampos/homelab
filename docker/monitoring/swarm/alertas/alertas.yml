@@ -200,9 +200,9 @@ groups:
       # inteira fora (backend junto) não é este alerta: é desligamento ou o nó (AlvoFora,
       # NoDoSwarmSumiu). `on ()`, sem `instance`: beat e backend podem estar em nós distintos.
       # Janela de 5 min (scrape de 60 s) + `for: 15m`: dispara ~20 min depois de o beat sumir.
-      # ⚠️ O rótulo `container_label_com_docker_swarm_service_name` é o do cAdvisor para o
-      # label do Swarm; não conferido contra o Prometheus (o Securo ainda não subiu). Conferir
-      # na Task 5: count by (container_label_com_docker_swarm_service_name) (container_last_seen)
+      # O rótulo `container_label_com_docker_swarm_service_name` é o do cAdvisor para o label do
+      # Swarm, no formato `stack_serviço`: conferido no Prometheus em 05/12/2026 (ex.:
+      # `monitoring_cadvisor`). Os nomes `securo_*` só aparecem depois do deploy (Task 5).
       - alert: SecuroBeatParado
         expr: |
           absent_over_time(container_last_seen{container_label_com_docker_swarm_service_name="securo_celery-beat"}[5m])
