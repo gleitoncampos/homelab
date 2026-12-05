@@ -176,6 +176,44 @@ checar(set(svcs) == set(REDES), f"serviços = os 10 do desenho (achado: {sorted(
 inv = yaml.safe_load(ler(RAIZ / "inventories/_common/all.yml", "inventories/_common/all.yml") or "{}") or {}
 checar(inv.get("securo_registration_enabled") is False, "inventário: securo_registration_enabled: false")
 
+# 10. Playbook 04: o stack_env preenche as 16 variáveis do compose, nem uma a mais.
+pb04 = yaml.safe_load(ler(RAIZ / "playbooks/04-stack-management.yml", "playbooks/04-stack-management.yml") or "[]") or [{}]
+item = next((t for t in pb04[0].get("tasks") or [] if (t.get("vars") or {}).get("stack_name") == "securo"), {})
+vars_item = item.get("vars") or {}
+env04 = {e.get("name"): str(e.get("value")) for e in vars_item.get("stack_env") or []}
+checar(set(env04) == CONSUMIDAS, f"04: stack_env = as 16 do compose (sobra: {sorted(set(env04) - CONSUMIDAS)}, "
+       f"falta: {sorted(CONSUMIDAS - set(env04))})")
+checar(item.get("no_log") is True, "04: item do Securo com no_log: true")
+checar(vars_item.get("stack_repo_ref") == "{{ securo_repo_ref }}", "04: stack_repo_ref = securo_repo_ref")
+checar("default(587, true)" in env04.get("SMTP_PORT", ""), "04: SMTP_PORT nunca vazio (default(587, true))")
+checar("default([])" in env04.get("OLLAMA_URL", "") and "'' }}" in env04.get("OLLAMA_URL", ""),
+       "04: OLLAMA_URL cai em \"\" sem o grupo gpu")
+req04 = set(((pb04[0].get("pre_tasks") or [{}])[0].get("vars") or {}).get("required_secrets") or [])
+GERADAS = {"securo_secret_key", "securo_postgres_password", "securo_agents_mcp_jwt_secret",
+           "securo_plugins_runner_token", "securo_plugins_egress_secret"}
+checar(GERADAS <= req04, f"04: required_secrets inclui as 5 geradas do Securo (falta: {sorted(GERADAS - req04)})")
+
+# 11. Playbook 01: subpastas que o Swarm exige antes do deploy; pgdata sem dono/modo impostos.
+pb01 = yaml.safe_load(ler(RAIZ / "playbooks/01-bootstrap-os.yml", "playbooks/01-bootstrap-os.yml") or "[]") or [{}]
+tasks01 = pb01[0].get("tasks") or []
+
+
+def arq(t):
+    return t.get("ansible.builtin.file") or {}
+
+
+pais = [t for t in tasks01 if "securo" in (t.get("loop") or []) and "{{ item }}" in str(arq(t).get("path"))]
+checar(len(pais) == 1, "01: `securo` no loop de subpastas de serviços")
+subs = [t for t in tasks01 if "/securo/{{ item }}" in str(arq(t).get("path"))]
+checar(len(subs) == 1 and sorted(subs[0].get("loop") or []) == sorted(SUBDIRS - {"pgdata"}),
+       "01: subpastas do Securo (menos pgdata) criadas em task própria")
+checar(len(subs) == 1 and all(k in arq(subs[0]) for k in ("owner", "group", "mode")),
+       "01: subpastas do Securo com dono e modo do loop existente")
+pg = [t for t in tasks01 if str(arq(t).get("path")).endswith("/securo/pgdata")]
+checar(len(pg) == 1 and arq(pg[0]).get("state") == "directory"
+       and not any(k in arq(pg[0]) for k in ("owner", "group", "mode", "recurse")),
+       "01: pgdata criada sem impor dono nem modo (o entrypoint do postgres faz chown)")
+
 if falhas:
     print(f"\n{len(falhas)} falha(s)")
     sys.exit(1)

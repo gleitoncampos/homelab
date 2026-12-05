@@ -315,6 +315,7 @@
         - vikunja
         - actual-budget
         - firefly3
+        - securo
         - wallos
         - thrifty
         - obsidian
@@ -328,6 +329,32 @@
         - jdownloader
         - kasm
         - zoneminder
+
+    # O Swarm recusa bind mount com origem inexistente, e nenhuma stack deste
+    # repositório cria as próprias subpastas: as do Securo nascem aqui, com o
+    # dono e o modo do loop acima.
+    - name: Criar subpastas de dados do Securo (bind mounts da stack)
+      ansible.builtin.file:
+        path: "{{ containers_base_dir }}/securo/{{ item }}"
+        state: directory
+        owner: "{{ system_user }}"
+        group: docker
+        mode: '0750'
+      loop:
+        - secrets
+        - backups
+        - attachments
+        - agent_knowledge
+        - embedding_models
+        - plugins
+
+    # Sem owner/group/mode, de propósito: o entrypoint do Postgres faz chown
+    # para o uid 999 na primeira subida, e impor dono aqui brigaria com ele a
+    # cada execução do play.
+    - name: Criar o diretório pgdata do Securo  # noqa: risky-file-permissions
+      ansible.builtin.file:
+        path: "{{ containers_base_dir }}/securo/pgdata"
+        state: directory
 
     - name: Restringir ownership do diretório de dados do Traefik (contém certificados/ACME)
       ansible.builtin.file:
