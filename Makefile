@@ -287,7 +287,7 @@ gates-vault-local: ## Vault cifrado e senha do vault em 600, quando existirem
 	else echo "· sem $$p (CI ou clone de terceiro): nada a conferir"; fi; \
 	exit $$fail
 
-gates-cpu-pinning: ## Afirma que o pinning da VM do firewall recusa VM com mais de 1 vCPU
+gates-cpu-pinning: ## Afirma que VM 100 e CT 200 não têm pinning de CPU (sem affinity/cores)
 	@python3 $(ANSIBLE_DIR)/tests/gates_cpu_pinning.py
 
 gates-proxmox-hardening: ## Confere unattended-upgrades só de segurança, sysctl, export 0700, consent-text, Fail2ban e pwquality dos Proxmox

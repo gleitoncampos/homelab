@@ -36,13 +36,16 @@ for nome in ("docker_swarm_node01", "docker_swarm_node02", "docker_dev_node"):
     checar(re.search(r"^\s*unprivileged\s*=\s*false\b", corpo, re.M) is not None,
            f"{nome}: unprivileged = false")
 
-# node01 tem 2 vCPU desde 05/12/2026 (com 1 o CT ficava preso ao núcleo 0 e esperava CPU
-# 37% do tempo com o host ocioso); node02 segue com 1, sem medição que peça mais.
-VCPUS = {"docker_swarm_node01": 2, "docker_swarm_node02": 1}
-for nome, vcpus in VCPUS.items():
-    corpo = recurso(nome)
-    checar(re.search(rf"cpu\s*\{{[^}}]*\bcores\s*=\s*{vcpus}\b", corpo, re.S) is not None, f"{nome}: {vcpus} vCPU")
-    checar(re.search(r"memory\s*\{[^}]*\bdedicated\s*=\s*4096\b", corpo, re.S) is not None, f"{nome}: 4 GB")
+# node01: `cores = 4` (todos os núcleos do host: cpuset 0-3, sem pinning) com `limit = 2`
+# (cpulimit). Com 1 core o CT ficava preso ao núcleo 0 e esperava CPU 37% do tempo com o
+# host ocioso; decisão de 05/12/2026, travada também pelo gates_cpu_pinning.py.
+# node02 segue com 1 vCPU, sem medição que peça mais.
+corpo = recurso("docker_swarm_node01")
+checar(re.search(r"cpu\s*\{[^}]*\bcores\s*=\s*4\b[^}]*\blimit\s*=\s*2\b", corpo, re.S) is not None, "docker_swarm_node01: cores 4 e cpulimit 2")
+corpo = recurso("docker_swarm_node02")
+checar(re.search(r"cpu\s*\{[^}]*\bcores\s*=\s*1\b", corpo, re.S) is not None, "docker_swarm_node02: 1 vCPU")
+for nome in ("docker_swarm_node01", "docker_swarm_node02"):
+    checar(re.search(r"memory\s*\{[^}]*\bdedicated\s*=\s*4096\b", recurso(nome), re.S) is not None, f"{nome}: 4 GB")
 
 checar("unprivileged: 1" in PB, "00-proxmox-setup só aplica keyctl em CT `unprivileged: 1`")
 

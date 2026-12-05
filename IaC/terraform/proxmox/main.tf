@@ -25,12 +25,13 @@ resource "proxmox_virtual_environment_vm" "opnsense" {
   name        = "opnsense-firewall"
   description = "OPNsense Core Firewall & Gateway - Segmentação Multi-VLAN"
 
-  # Sem `affinity` aqui: o PVE só aceita essa opção do root@pam ("only root
-  # can set 'affinity' config") e quem aplica é o token. O pinning no núcleo 0
-  # é escrito como root por ansible/playbooks/00-proxmox-setup.yml, que antes
-  # confere que a VM tem 1 vCPU. Ver o ignore_changes no fim deste recurso.
+  # SEM `affinity`, de propósito (05/12/2026): `affinity: 0` nunca foi aplicado.
+  # O PVE 9.2 só monta o `taskset` quando `$conf->{affinity}` é verdadeiro, e a
+  # string "0" é falsa em Perl — a VM do start de 02/12 rodou nos 4 núcleos, sem fila
+  # (PSI 0, run_delay ~0,1%). Prender de verdade ao núcleo 0 a poria junto do
+  # CT 200 e do kvm. gates_cpu_pinning.py impede a volta da linha.
   cpu {
-    cores = 1 # 1 núcleo dedicado para teste de performance
+    cores = 1 # 1 vCPU (uma thread), livre para migrar entre os núcleos do host
     type  = "host"
   }
 
@@ -166,11 +167,6 @@ resource "proxmox_virtual_environment_vm" "opnsense" {
   # do primeiro apply - se ela também já existir manualmente, importe-a
   # primeiro (mesmo procedimento usado para os CTs 200/201).
 
-  # O `affinity: 0` que o Ansible escreve não está declarado aqui; sem isto o
-  # plan seguinte tentaria removê-lo e falharia pelo mesmo motivo de root.
-  lifecycle {
-    ignore_changes = [cpu[0].affinity]
-  }
 }
 
 # ------------------------------------------------------------------------------
@@ -266,8 +262,15 @@ resource "proxmox_virtual_environment_container" "docker_swarm_node01" {
     }
   }
 
+  # `cores = 4` = todos os núcleos do host: o cpuset fica 0-3, ou seja, SEM pinning
+  # (com 1 o CT ficava preso ao núcleo 0: PSI some 37% com o host ocioso). O teto é
+  # `limit` (cpulimit): cota de 2 núcleos de tempo, em qualquer um dos 4. Não dá para
+  # omitir `cores`: sem ele o PVE devolve `cpus` como string e o provider bpg falha
+  # ao ler o CT (05/12/2026). Se o host mudar de 4 núcleos, ajustar o `cores`.
+  # Medido em 60 s: PSI some/full 8%/6%, contra 11%/5% com `cores = 2`.
   cpu {
-    cores = 2 # 1 até 05/12/2026: o CT ficava preso ao núcleo 0 e a espera de CPU (PSI some) chegava a 37%, com o host ocioso
+    cores = 4
+    limit = 2
   }
 
   memory {

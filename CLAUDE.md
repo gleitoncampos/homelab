@@ -458,13 +458,15 @@ renderiza o config do OPNsense para provar que o template cria de fato uma
 interface por VLAN — sem essa segunda camada o asserto do playbook compararia
 contra `vlans` e passaria a mentir no dia em que o template parasse de emitir.
 
-Depois vem `gates-cpu-pinning`, que protege a VM do firewall de um defeito
-silencioso: o playbook do Proxmox escrevia `affinity: 0` — que prende a VM ao
-núcleo 0, UM núcleo físico — sem conferir quantos vCPUs ela tem. Numa VM com
-quatro, isso não é pinning, é contenção, e o sintoma é lentidão sem mensagem
-nenhuma apontando para a causa. O gate não se contenta em ver o `assert`
-escrito: ele **executa** as expressões extraídas do playbook contra
-configurações sintéticas de VM e confirma que o caso ruim reprova de verdade.
+Depois vem `gates-cpu-pinning`, que protege a VM do firewall e o CT 200 do
+pinning de CPU que nunca funcionou: o playbook do Proxmox escrevia
+`affinity: 0` na VM, e o PVE 9.2 só monta o `taskset` quando o valor é
+verdadeiro — a string "0" é falsa em Perl —, então a VM sempre rodou solta e o
+IaC descrevia um efeito inexistente. Em LXC, `cores` vira cpuset: com 1, o CT
+200 ficava preso ao núcleo 0 (PSI some 37% com o host ocioso); hoje ele usa
+`cores = 4` com `limit = 2` (todos os núcleos, cota de 2); sem `cores` o provider quebra. O gate afirma a
+ausência de `affinity` (playbook e VM 100) e de cpuset fixo (CT 200), e reprova
+os casos sintéticos que a reintroduzem.
 
 Depois `render-traefik`, que fecha o mesmo tipo de buraco por outro lado: o
 bind mount das rotas de arquivo do Traefik existia no compose, o conteúdo
