@@ -153,58 +153,6 @@ tests:
         alertname: NobreakNaBateria
         exp_alerts: []
 
-  - name: NobreakBateriaBaixa dispara com carga abaixo de 30% por 1 min
-    interval: 15s
-    input_series:
-      - series: 'network_ups_tools_battery_charge{job="nut",instance="NOBREAK"}'
-        values: "100 100 20x20"
-    alert_rule_test:
-      - eval_time: 1m
-        alertname: NobreakBateriaBaixa
-        exp_alerts: []
-      - eval_time: 2m
-        alertname: NobreakBateriaBaixa
-        exp_alerts:
-          - exp_labels:
-              severity: critico
-              job: nut
-              instance: NOBREAK
-            exp_annotations:
-              summary: "Bateria do NOBREAK baixa"
-              description: "O nobreak NOBREAK está com a bateria baixa (carga abaixo de 30% ou sinal LB)."
-
-  - name: NobreakBateriaBaixa dispara pelo sinal LB mesmo com carga alta informada
-    interval: 15s
-    input_series:
-      - series: 'network_ups_tools_battery_charge{job="nut",instance="NOBREAK"}'
-        values: "100x20"
-      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="LB"}'
-        values: "1x20"
-    alert_rule_test:
-      - eval_time: 2m
-        alertname: NobreakBateriaBaixa
-        exp_alerts:
-          - exp_labels:
-              severity: critico
-              job: nut
-              instance: NOBREAK
-            exp_annotations:
-              summary: "Bateria do NOBREAK baixa"
-              description: "O nobreak NOBREAK está com a bateria baixa (carga abaixo de 30% ou sinal LB)."
-
-  - name: NobreakBateriaBaixa NÃO dispara com bateria cheia
-    interval: 15s
-    input_series:
-      - series: 'network_ups_tools_battery_charge{job="nut",instance="NOBREAK"}'
-        values: "100x20"
-      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="LB"}'
-        values: "0x20"
-    alert_rule_test:
-      - eval_time: 4m
-        alertname: NobreakBateriaBaixa
-        exp_alerts: []
-
-  # ---------------------------------------------------------------- WAN
   - name: WanDpingerSemResposta (aviso) dispara com o dpinger sem resposta por 1 min
     interval: 15s
     input_series:

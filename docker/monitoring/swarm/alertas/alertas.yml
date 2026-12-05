@@ -34,21 +34,8 @@ groups:
           summary: "{{ $labels.instance }} na bateria"
           description: "O nobreak {{ $labels.instance }} está na bateria: faltou energia na rede. Confira o nível da bateria."
 
-      # Carga baixa OU o próprio sinal LB (low battery) do nobreak.
-      - alert: NobreakBateriaBaixa
-        expr: |
-          (network_ups_tools_battery_charge < 30)
-            or on (instance, job)
-          (max by (instance, job) (network_ups_tools_ups_status{flag="LB"}) == 1)
-        for: 1m
-        labels:
-          severity: critico
-        annotations:
-          summary: "Bateria do {{ $labels.instance }} baixa"
-          description: "O nobreak {{ $labels.instance }} está com a bateria baixa (carga abaixo de 30% ou sinal LB)."
-
       # LB (low battery) é o sinal do próprio nobreak: a bateria está no fim e o
-      # desligamento do host já foi pedido. Alerta separado do de carga abaixo.
+      # desligamento do host já foi pedido.
       - alert: NobreakLB
         expr: max by (instance, job) (network_ups_tools_ups_status{flag="LB"}) == 1
         for: 0m
