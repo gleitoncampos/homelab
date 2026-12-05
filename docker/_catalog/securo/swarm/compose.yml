@@ -1,0 +1,206 @@
+# Securo v0.23.0 — finanças pessoais. Adaptado do docker-compose.prod.yml do
+# upstream para o Swarm (desenho: Frentes/homelab/desenho-2026-11-30-securo.md).
+# Trava em IaC/ansible/tests/gates_securo.py.
+#
+# - Sem depends_on: o entrypoint do backend recusa subir antes de o schema
+#   estar em head (`alembic current --check-heads`) e o Swarm reinicia até lá.
+# - Todas as variáveis `${...}` vêm do playbook 04; nenhuma tem padrão, para um
+#   segredo vazio não virar valor público.
+# - Primeiro administrador: /api/setup/create-admin, que só responde enquanto
+#   não há usuário, independe de REGISTRATION_ENABLED.
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD}@db:5432/securo
+  SECRET_KEY: "${SECRET_KEY}"
+  REQUIRE_SECRET_KEY: "true"
+  FRONTEND_URL: "https://${FQDN}"
+  PLUGGY_CLIENT_ID: "${PLUGGY_CLIENT_ID}"
+  PLUGGY_CLIENT_SECRET: "${PLUGGY_CLIENT_SECRET}"
+  REGISTRATION_ENABLED: "${REGISTRATION_ENABLED}"
+  PLUGINS_ENABLED: "true"
+  PLUGINS_RUNNER_URL: "http://plugins-runner:8090"
+  PLUGINS_RUNNER_TOKEN: "${PLUGINS_RUNNER_TOKEN}"
+  # Traefik e o nginx do frontend: o IP do visitante está a dois saltos.
+  TRUSTED_PROXY_HOPS: "2"
+  REDIS_URL: "redis://redis:6379/0"
+  STORAGE_LOCAL_PATH: /app/data/attachments
+  AGENTS_KNOWLEDGE_STORAGE_PATH: /app/data/agent_knowledge
+  AGENTS_ENABLED: "true"
+  # Próprio, não derivado do SECRET_KEY: um gira sem o outro.
+  AGENTS_MCP_JWT_SECRET: "${AGENTS_MCP_JWT_SECRET}"
+  # Vazio recusa toda origem de navegador; cliente MCP não manda Origin.
+  AGENTS_MCP_ALLOWED_ORIGINS: ""
+  AGENTS_OLLAMA_BASE_URL: "${OLLAMA_URL}"
+  # Com EMAIL_ENABLED=true e SMTP_HOST vazio o backend não sobe (config.py
+  # da 0.23.0). Liga quando o SMTP estiver no vault.
+  EMAIL_ENABLED: "false"
+  SMTP_HOST: "${SMTP_HOST}"
+  SMTP_PORT: "${SMTP_PORT}"
+  SMTP_USERNAME: "${SMTP_USERNAME}"
+  SMTP_PASSWORD: "${SMTP_PASSWORD}"
+  EMAIL_FROM: "${EMAIL_FROM}"
+
+x-manager: &manager
+  placement:
+    constraints: [node.role == manager]
+
+x-backend-base: &backend-base
+  image: ghcr.io/securo-finance/securo-backend:0.23.0
+  environment: *backend-env
+  entrypoint: ["sh", "-c", 'alembic current --check-heads && exec "$$@"', "sh"]
+  volumes:
+    - /srv/containers/securo/secrets:/app/secrets:ro
+    - /srv/containers/securo/attachments:/app/data/attachments
+    # BACKUP_HOST_PATH do upstream: os ZIPs agendados do próprio Securo.
+    - /srv/containers/securo/backups:/app/data/backups
+    - /srv/containers/securo/agent_knowledge:/app/data/agent_knowledge
+    - /srv/containers/securo/embedding_models:/app/data/embedding_models
+  # `plugins` é interna: só leva o backend até o runner.
+  networks: [default, plugins]
+  deploy: *manager
+
+services:
+  redis:
+    image: docker.io/library/redis:8.4.0-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks: [default]
+
+  db:
+    image: docker.io/pgvector/pgvector:0.8.1-pg16
+    command: ["postgres", "-c", "jit=off"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+      POSTGRES_DB: securo
+    volumes:
+      - /srv/containers/securo/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      # O Swarm mata task unhealthy: o initdb da primeira subida não pode ser cortado.
+      start_period: 60s
+    networks: [default]
+    deploy: *manager
+
+  # Execução única: reinicia até o banco aceitar e o upgrade passar.
+  migrate:
+    <<: *backend-base
+    entrypoint: ["alembic"]
+    command: ["upgrade", "head"]
+    deploy:
+      <<: *manager
+      restart_policy:
+        condition: on-failure
+        delay: 10s
+
+  backend:
+    <<: *backend-base
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
+      interval: 5s
+      timeout: 6s
+      start_period: 30s
+      retries: 12
+
+  frontend:
+    image: ghcr.io/securo-finance/securo-frontend:0.23.0
+    environment:
+      BACKEND_URL: "http://backend:8000"
+      FRONTEND_URL: "https://${FQDN}"
+    networks: [default, traefik_public]
+    deploy:
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.routers.securo.rule=Host(\"${FQDN}\")"
+        - "traefik.http.routers.securo.entrypoints=websecure"
+        - "traefik.http.services.securo.loadbalancer.server.port=8080"
+        - "traefik.http.routers.securo.service=securo"
+        - "traefik.http.routers.securo.tls.certresolver=cloudflare"
+        # Dados financeiros: só as redes de gerência e a MAIN (rotas.yml.j2).
+        - "traefik.http.routers.securo.middlewares=rede-admin@file"
+
+  celery-worker:
+    <<: *backend-base
+    command: ["celery", "-A", "app.worker", "worker", "--loglevel=info", "--concurrency=2"]
+
+  # O alerta da Task 4 procura o container `securo_celery-beat`.
+  celery-beat:
+    <<: *backend-base
+    command: ["celery", "-A", "app.worker", "beat", "--loglevel=info"]
+
+  # Acesso externo ao MCP (Claude Desktop, n8n): JWT sempre, e a rota também
+  # atrás de rede-admin. Os agentes internos usam http://mcp-server:8765/mcp.
+  mcp-server:
+    <<: *backend-base
+    command: ["uvicorn", "mcp_server.main:app", "--host", "0.0.0.0", "--port", "8765"]
+    networks: [default, plugins, traefik_public]
+    deploy:
+      <<: *manager
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.routers.securo-mcp.rule=Host(\"${FQDN_MCP}\")"
+        - "traefik.http.routers.securo-mcp.entrypoints=websecure"
+        - "traefik.http.services.securo-mcp.loadbalancer.server.port=8765"
+        - "traefik.http.routers.securo-mcp.service=securo-mcp"
+        - "traefik.http.routers.securo-mcp.tls.certresolver=cloudflare"
+        - "traefik.http.routers.securo-mcp.middlewares=rede-admin@file"
+
+  # Código de plugin de terceiros. Mesma imagem, nada do ambiente do backend:
+  # sem banco, sem SECRET_KEY, sem credencial de provedor. Só na rede interna;
+  # sai apenas pelo plugins-egress, para os hosts que o plugin declarou.
+  # `security_opt: no-new-privileges` do upstream não existe no
+  # `docker stack deploy` e fica de fora (desenho, D4).
+  plugins-runner:
+    image: ghcr.io/securo-finance/securo-backend:0.23.0
+    command: ["uvicorn", "--factory", "plugin_runner.main:create_app", "--host", "0.0.0.0", "--port", "8090"]
+    environment:
+      PLUGINS_RUNNER_TOKEN: "${PLUGINS_RUNNER_TOKEN}"
+      PLUGINS_EGRESS_SECRET: "${PLUGINS_EGRESS_SECRET}"
+      PLUGINS_EGRESS_PROXY: "plugins-egress:3128"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - /srv/containers/securo/plugins:/var/lib/securo-plugins
+      - type: tmpfs
+        target: /tmp
+    networks: [plugins]
+    read_only: true
+    # Root só para dar a cada plugin o próprio usuário e limpar depois.
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE, FOWNER, KILL]
+    # Recolhe o que os processos mortos dos plugins deixam (o runner não é PID 1).
+    init: true
+    deploy:
+      <<: *manager
+      resources:
+        limits:
+          memory: 2G
+          pids: 512
+
+  # Única saída dos plugins: proxy CONNECT que confere o passe assinado contra
+  # os hosts declarados e recusa endereço privado.
+  plugins-egress:
+    image: ghcr.io/securo-finance/securo-backend:0.23.0
+    command: ["python", "-m", "plugin_runner.egress"]
+    environment:
+      PLUGINS_EGRESS_SECRET: "${PLUGINS_EGRESS_SECRET}"
+      PYTHONDONTWRITEBYTECODE: "1"
+    networks: [default, plugins]
+    read_only: true
+    cap_drop: [ALL]
+    user: "65534:65534"
+
+networks:
+  default:
+    driver: overlay
+  plugins:
+    driver: overlay
+    internal: true
+  traefik_public:
+    external: true
