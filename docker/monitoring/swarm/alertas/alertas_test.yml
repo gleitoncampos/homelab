@@ -448,6 +448,83 @@ tests:
         alertname: NoDoSwarmSumiu
         exp_alerts: []
 
+  # ---------------------------------------------------------------- Securo
+  # Janela do absent_over_time (5 m) + for (15 m): a série some no minuto 10, a regra
+  # vê a ausência a partir do 15 e dispara no 30. 27 m (ainda pendente) e 33 m
+  # (disparado) dão 3 min de folga de cada lado e prendem o `for`.
+  - name: SecuroBeatParado NÃO dispara com o beat presente
+    interval: 1m
+    input_series:
+      - series: 'container_last_seen{job="cadvisor",instance="192.0.2.10:8080",container_label_com_docker_swarm_service_name="securo_backend",image="securo-backend:0.23.0"}'
+        values: "1x90"
+      - series: 'container_last_seen{job="cadvisor",instance="192.0.2.11:8080",container_label_com_docker_swarm_service_name="securo_celery-beat",image="securo-backend:0.23.0"}'
+        values: "1x90"
+    alert_rule_test:
+      - eval_time: 33m
+        alertname: SecuroBeatParado
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SecuroBeatParado
+        exp_alerts: []
+
+  - name: SecuroBeatParado dispara com o beat ausente por 15 min e o backend de pé
+    interval: 1m
+    input_series:
+      # Backend e worker em outros nós e de pé: só o beat sumiu.
+      - series: 'container_last_seen{job="cadvisor",instance="192.0.2.10:8080",container_label_com_docker_swarm_service_name="securo_backend",image="securo-backend:0.23.0"}'
+        values: "1x90"
+      - series: 'container_last_seen{job="cadvisor",instance="192.0.2.10:8080",container_label_com_docker_swarm_service_name="securo_celery-worker",image="securo-backend:0.23.0"}'
+        values: "1x90"
+      - series: 'container_last_seen{job="cadvisor",instance="192.0.2.11:8080",container_label_com_docker_swarm_service_name="securo_celery-beat",image="securo-backend:0.23.0"}'
+        values: "1x10 stale _x80"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: SecuroBeatParado
+        exp_alerts: []
+      - eval_time: 27m
+        alertname: SecuroBeatParado
+        exp_alerts: []
+      - eval_time: 33m
+        alertname: SecuroBeatParado
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              container_label_com_docker_swarm_service_name: securo_celery-beat
+            exp_annotations:
+              summary: "Beat do Securo parado"
+              description: "O container securo_celery-beat sumiu do cAdvisor há mais de 15 minutos com o backend do Securo de pé: as tarefas agendadas (como a sincronização automática) não rodam."
+
+  - name: SecuroBeatParado NÃO dispara sem nenhuma série do Securo (dev, ou prod antes do deploy)
+    interval: 1m
+    input_series:
+      # O cAdvisor responde e há outros serviços, mas nenhum é do Securo.
+      - series: 'container_last_seen{job="cadvisor",instance="192.0.2.10:8080",container_label_com_docker_swarm_service_name="outra_stack_app",image="app:1.0.0"}'
+        values: "1x90"
+    alert_rule_test:
+      - eval_time: 33m
+        alertname: SecuroBeatParado
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SecuroBeatParado
+        exp_alerts: []
+
+  - name: SecuroBeatParado NÃO dispara quando a stack inteira sai (backend e beat somem juntos)
+    interval: 1m
+    input_series:
+      - series: 'container_last_seen{job="cadvisor",instance="192.0.2.10:8080",container_label_com_docker_swarm_service_name="securo_backend",image="securo-backend:0.23.0"}'
+        values: "1x10 stale _x80"
+      - series: 'container_last_seen{job="cadvisor",instance="192.0.2.11:8080",container_label_com_docker_swarm_service_name="securo_celery-beat",image="securo-backend:0.23.0"}'
+        values: "1x10 stale _x80"
+      - series: 'container_last_seen{job="cadvisor",instance="192.0.2.10:8080",container_label_com_docker_swarm_service_name="outra_stack_app",image="app:1.0.0"}'
+        values: "1x90"
+    alert_rule_test:
+      - eval_time: 33m
+        alertname: SecuroBeatParado
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: SecuroBeatParado
+        exp_alerts: []
+
   # ---------------------------------------------------------------- Certificado
   - name: CertificadoExpirando dispara com menos de 7 dias, e só então
     interval: 1m

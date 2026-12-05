@@ -269,3 +269,26 @@ groups:
         annotations:
           summary: "Certificado de {{ $labels.instance }} perto de expirar"
           description: "O certificado TLS de {{ $labels.instance }} (job {{ $labels.job }}) expira em menos de 7 dias."
+
+      # O beat (agendador do celery) do Securo é um serviço Swarm `securo_celery-beat`;
+      # parado, as tarefas agendadas não rodam e nada falha em voz alta. Container que
+      # morre some do cAdvisor (a série não vira 0): o que denuncia é `absent_over_time`.
+      # Só vale com a stack de pé: o `and on ()` exige o `securo_backend` presente, senão
+      # dev e prod antes do deploy (sem nenhuma série do Securo) disparariam sempre. Stack
+      # inteira fora (backend junto) não é este alerta: é desligamento ou o nó (AlvoFora,
+      # NoDoSwarmSumiu). `on ()`, sem `instance`: beat e backend podem estar em nós distintos.
+      # Janela de 5 min (scrape de 60 s) + `for: 15m`: dispara ~20 min depois de o beat sumir.
+      # O rótulo `container_label_com_docker_swarm_service_name` é o do cAdvisor para o label do
+      # Swarm, no formato `stack_serviço`: conferido no Prometheus em 05/12/2026 (ex.:
+      # `monitoring_cadvisor`). Os nomes `securo_*` só aparecem depois do deploy (Task 5).
+      - alert: SecuroBeatParado
+        expr: |
+          absent_over_time(container_last_seen{container_label_com_docker_swarm_service_name="securo_celery-beat"}[5m])
+            and on ()
+          (count(container_last_seen{container_label_com_docker_swarm_service_name="securo_backend"}) > 0)
+        for: 15m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Beat do Securo parado"
+          description: "O container securo_celery-beat sumiu do cAdvisor há mais de 15 minutos com o backend do Securo de pé: as tarefas agendadas (como a sincronização automática) não rodam."

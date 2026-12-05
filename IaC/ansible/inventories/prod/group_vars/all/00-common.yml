@@ -134,6 +134,18 @@ fqdn_linkwarden: "links.{{ homelab_domain }}"
 fqdn_stirling: "pdf.{{ homelab_domain }}"
 fqdn_bytestash: "snippets.{{ homelab_domain }}"
 fqdn_ittools: "tools.{{ homelab_domain }}"
+fqdn_securo: "securo.{{ homelab_domain }}"
+fqdn_securo_mcp: "securo-mcp.{{ homelab_domain }}"
+
+# Securo. SMTP e remetente vazios desativam o e-mail; o registro aberto fica
+# desligado (a família entra por convite). `securo_repo_ref` aponta a stack
+# para a branch de feature no teste da Fase 1; resolve `github_repo_branch` na
+# hora do uso, embora a variável seja definida fora deste arquivo.
+securo_smtp_host: ""
+securo_smtp_port: 587
+securo_email_from: ""
+securo_registration_enabled: false
+securo_repo_ref: "{{ github_repo_branch }}"
 
 # Split-horizon de DNS: faz `*.<homelab_domain>` resolver para o manager do
 # Swarm DENTRO de casa, em vez de sair para o IP público. É o que sustenta o

@@ -58,6 +58,7 @@ Das 26 no total, tirando Traefik e Portainer já apresentadas na §1, sobram 24.
 | **Gestão & Finanças** | Vikunja | `docker/_catalog/vikunja/` | Gestão de Tarefas e Projetos |
 | | Actual Budget | `docker/_catalog/actual-budget/` | Controle Financeiro Pessoal |
 | | Firefly III | `docker/_catalog/firefly3/` | Gestão de Finanças Avançada |
+| | Securo | `docker/_catalog/securo/` | Finanças Pessoais com Open Finance e Agentes de IA |
 | | Wallos | `docker/_catalog/wallos/` | Rastreador de Assinaturas e Mensalidades |
 | | Thrifty | `docker/_catalog/thrifty/` | Gerenciador de Despesas Leve |
 | | PriceBuddy | `docker/_catalog/pricebuddy/` | Acompanhamento de Preços |
