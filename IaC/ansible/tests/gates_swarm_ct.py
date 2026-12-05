@@ -6,8 +6,8 @@ service for vip ... operation not permitted"): sem ele, o routing mesh e o VIP
 de serviço do Swarm não funcionam (13/10/2026). Os CTs seguiam o padrão do
 script de Docker do community-scripts (`var_unprivileged=1`), feito para Docker
 sem Swarm. Decisão: CT privilegiado — a opção "Privileged" do mesmo script —
-nos três (200/201 produção, 210 dev, que espelha a produção), 1 vCPU e 4 GB
-nos de produção. `keyctl=1` só em não privilegiado, igual ao community-scripts.
+nos três (200/201 produção, 210 dev, que espelha a produção), 4 GB nos de
+produção e 2 vCPU no 200 (1 no 201). `keyctl=1` só em não privilegiado, igual ao community-scripts.
 """
 import re
 import sys
@@ -36,9 +36,12 @@ for nome in ("docker_swarm_node01", "docker_swarm_node02", "docker_dev_node"):
     checar(re.search(r"^\s*unprivileged\s*=\s*false\b", corpo, re.M) is not None,
            f"{nome}: unprivileged = false")
 
-for nome in ("docker_swarm_node01", "docker_swarm_node02"):
+# node01 tem 2 vCPU desde 05/12/2026 (com 1 o CT ficava preso ao núcleo 0 e esperava CPU
+# 37% do tempo com o host ocioso); node02 segue com 1, sem medição que peça mais.
+VCPUS = {"docker_swarm_node01": 2, "docker_swarm_node02": 1}
+for nome, vcpus in VCPUS.items():
     corpo = recurso(nome)
-    checar(re.search(r"cpu\s*\{[^}]*\bcores\s*=\s*1\b", corpo, re.S) is not None, f"{nome}: 1 vCPU")
+    checar(re.search(rf"cpu\s*\{{[^}}]*\bcores\s*=\s*{vcpus}\b", corpo, re.S) is not None, f"{nome}: {vcpus} vCPU")
     checar(re.search(r"memory\s*\{[^}]*\bdedicated\s*=\s*4096\b", corpo, re.S) is not None, f"{nome}: 4 GB")
 
 checar("unprivileged: 1" in PB, "00-proxmox-setup só aplica keyctl em CT `unprivileged: 1`")

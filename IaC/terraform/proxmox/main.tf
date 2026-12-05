@@ -267,7 +267,7 @@ resource "proxmox_virtual_environment_container" "docker_swarm_node01" {
   }
 
   cpu {
-    cores = 1 # decisão de 13/10/2026: aumentar quando a carga pedir
+    cores = 2 # 1 até 05/12/2026: o CT ficava preso ao núcleo 0 e a espera de CPU (PSI some) chegava a 37%, com o host ocioso
   }
 
   memory {

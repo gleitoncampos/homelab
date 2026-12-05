@@ -85,7 +85,8 @@ services:
       resources:
         limits:
           cpus: '0.5'
-          memory: 256M
+          # 512M: com 256M o cAdvisor ficou a 98% do limite (251,7 MiB, 05/12/2026), risco de OOM.
+          memory: 512M
       restart_policy:
         condition: any
     networks:
