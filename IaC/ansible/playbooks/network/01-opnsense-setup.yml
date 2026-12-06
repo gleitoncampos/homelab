@@ -520,6 +520,25 @@
         mode: '0440'
         validate: 'visudo -cf %s'
 
+    # O coletor lê o status dos gateways com `jq` (/usr/local/bin/jq). Sem ele o
+    # script sai de pé e apenas deixa `opnsense_gateway_down` de fora: o alerta
+    # chega como WanTextfileParado, depois do deploy. Parar aqui, antes de instalar,
+    # dá o erro no apply e com a causa escrita.
+    - name: Verificar o jq do coletor de métricas de gateway
+      tags: metricas
+      ansible.builtin.stat:
+        path: /usr/local/bin/jq
+      register: gateway_metrics_jq
+
+    - name: Exigir o jq do coletor de métricas de gateway
+      tags: metricas
+      ansible.builtin.assert:
+        that:
+          - gateway_metrics_jq.stat.exists
+        fail_msg: >-
+          jq ausente no OPNsense: o coletor deixaria opnsense_gateway_down de fora;
+          instale com pkg install jq.
+
     # ⚠️ Nada aqui depende do apply do config.xml, e é deliberado. A primeira
     # versão agendava a coleta como `<job>` no config — caminho nativo do
     # OPNsense e visível na GUI — mas isso faz um coletor de métricas depender
