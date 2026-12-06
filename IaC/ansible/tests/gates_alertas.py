@@ -52,7 +52,7 @@ OBRIGATORIOS = {"Watchdog", "AlvoFora", "NobreakNaBateria", "WanDpingerSemRespos
                 "WanPerdaAlta", "WanTextfileParado", "DiscoQuaseCheio", "DiscoEnchendo", "MemoriaAlta",
                 "NoDoSwarmSumiu", "NobreakLB", "NobreakTensaoEntradaCritica", "NobreakTensaoEntradaPrecaria",
                 "NobreakPotenciaAlta", "NobreakPotenciaCritica", "NobreakTemperaturaAlta", "NobreakTemperaturaCritica",
-                "NobreakTrocarBateria"}
+                "NobreakTrocarBateria", "NobreakCargaBaixa"}
 
 falhas = []
 

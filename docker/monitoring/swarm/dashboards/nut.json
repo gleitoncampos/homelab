@@ -13,6 +13,21 @@
         "iconColor": "rgba(0, 211, 255, 1)",
         "name": "Annotations & Alerts",
         "type": "dashboard"
+      },
+      {
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "enable": true,
+        "expr": "ALERTS{alertname=~\"Nobreak.*\",alertstate=\"firing\",instance=~\"$instance\"}",
+        "iconColor": "red",
+        "name": "Alertas do nobreak",
+        "step": "60s",
+        "tagKeys": "severity",
+        "textFormat": "{{alertname}}",
+        "titleFormat": "{{alertname}}",
+        "useValueForTime": false
       }
     ]
   },
@@ -356,7 +371,7 @@
               "mode": "none"
             },
             "thresholdsStyle": {
-              "mode": "off"
+              "mode": "line+area"
             }
           },
           "mappings": [],
@@ -530,7 +545,7 @@
               "mode": "none"
             },
             "thresholdsStyle": {
-              "mode": "off"
+              "mode": "line+area"
             }
           },
           "mappings": [],
@@ -708,7 +723,7 @@
               "mode": "none"
             },
             "thresholdsStyle": {
-              "mode": "off"
+              "mode": "line+area"
             }
           },
           "mappings": [],
@@ -1084,7 +1099,7 @@
               "mode": "none"
             },
             "thresholdsStyle": {
-              "mode": "off"
+              "mode": "line+area"
             }
           },
           "mappings": [],
