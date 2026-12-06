@@ -49,7 +49,7 @@ ALL_YML = REPO / "IaC/ansible/inventories/_common/all.yml"
 
 SEVERIDADES = {"critico", "aviso"}
 OBRIGATORIOS = {"Watchdog", "AlvoFora", "NobreakNaBateria", "WanDpingerSemResposta",
-                "WanPerdaAlta", "WanTextfileParado", "DiscoQuaseCheio", "DiscoEnchendo", "MemoriaAlta",
+                "WanPerdaAlta", "WanTextfileParado", "WanCaiuPrincipal", "WanCaiuBackup", "WanInstavel", "DiscoQuaseCheio", "DiscoEnchendo", "MemoriaAlta",
                 "NoDoSwarmSumiu", "NobreakLB", "NobreakTensaoEntradaCritica", "NobreakTensaoEntradaPrecaria",
                 "NobreakPotenciaAlta", "NobreakPotenciaCritica", "NobreakTemperaturaAlta", "NobreakTemperaturaCritica",
                 "NobreakTrocarBateria", "NobreakCargaBaixa"}

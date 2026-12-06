@@ -142,6 +142,25 @@ groups:
           summary: "Disco quase cheio em {{ or $labels.nodename $labels.instance }}"
           description: "O dispositivo {{ $labels.device }} de {{ or $labels.nodename $labels.instance }} está com {{ $value | humanizePercentage }} de uso."
 
+      # Gateway que o OPNsense tirou do failover (`opnsense_gateway_down`, status do
+      # pluginctl; `loss`/`delay` não contam, o gateway segue no failover). O tier vem de
+      # `opnsense_gateway_tier` (1 = principal) e o join casa por `instance, gateway`:
+      # `group` fica de fora porque só a série de tier o carrega, e o `max by` garante
+      # uma série por lado (sem duplicar o alerta). Tier 2 em diante é a regra de aviso.
+      # `for: 1m` = a queda precisa sobreviver a dois scrapes de 60 s: uma amostra solta
+      # em 1 não acorda ninguém.
+      - alert: WanCaiuPrincipal
+        expr: |
+          max by (instance, gateway) (opnsense_gateway_down == 1)
+            and on (instance, gateway)
+          max by (instance, gateway) (opnsense_gateway_tier == 1)
+        for: 1m
+        labels:
+          severity: critico
+        annotations:
+          summary: "WAN principal {{ $labels.gateway }} fora em {{ $labels.instance }}"
+          description: "O gateway principal {{ $labels.gateway }} do firewall {{ $labels.instance }} saiu do failover há mais de 1 minuto: o tráfego foi para o backup ou a internet caiu."
+
   - name: alertas-avisos
     interval: 1m
     rules:
@@ -203,8 +222,9 @@ groups:
       # NÃO "o gateway está de pé": vale 1 mesmo com 100% de perda (medido: perda total
       # por 9 a 16 min com `gateway_up` nunca em 0). Por isso este alerta é AVISO e só
       # diz o que a métrica mede: o dpinger não respondeu e o coletor ficou cego.
-      # O alerta CRÍTICO de "WAN fora" (`opnsense_gateway_loss_ratio >= 1`, por todos os
-      # gateways) fica para uma etapa seguinte, decisão do Gleiton.
+      # "WAN fora" tem alerta próprio, por tier (WanCaiuPrincipal, WanCaiuBackup), a partir
+      # de `opnsense_gateway_down` (status do pluginctl), que é quem sabe se o gateway saiu
+      # do failover.
       - alert: WanDpingerSemResposta
         expr: opnsense_gateway_up == 0
         for: 1m
@@ -213,6 +233,29 @@ groups:
         annotations:
           summary: "dpinger do gateway {{ $labels.gateway }} sem resposta em {{ $labels.instance }}"
           description: "O dpinger do gateway {{ $labels.gateway }} do firewall {{ $labels.instance }} não respondeu no socket há mais de 1 minuto: o coletor não consegue ler o estado do gateway. Não prova que a WAN caiu."
+
+      - alert: WanCaiuBackup
+        expr: |
+          max by (instance, gateway) (opnsense_gateway_down == 1)
+            and on (instance, gateway)
+          max by (instance, gateway) (opnsense_gateway_tier > 1)
+        for: 1m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "WAN de backup {{ $labels.gateway }} fora em {{ $labels.instance }}"
+          description: "O gateway de backup {{ $labels.gateway }} do firewall {{ $labels.instance }} saiu do failover há mais de 1 minuto: a internet segue pela WAN principal, sem redundância."
+
+      # `opnsense_gateway_down` muda a cada queda E a cada volta: 5 mudanças em 6 h são
+      # 3 quedas. Uma queda isolada (2 mudanças) é do WanCaiu*, não deste.
+      - alert: WanInstavel
+        expr: changes(opnsense_gateway_down[6h]) >= 5
+        for: 0m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Gateway {{ $labels.gateway }} instável em {{ $labels.instance }}"
+          description: "O gateway {{ $labels.gateway }} do firewall {{ $labels.instance }} oscilou {{ $value | humanize }} vezes nas últimas 6 horas (cada queda e cada volta contam): a WAN está caindo repetidamente."
 
       - alert: WanPerdaAlta
         expr: opnsense_gateway_loss_ratio > 0.1
@@ -223,19 +266,29 @@ groups:
           summary: "Perda alta no gateway {{ $labels.gateway }} de {{ $labels.instance }}"
           description: "O gateway {{ $labels.gateway }} do firewall {{ $labels.instance }} perde mais de 10% dos pacotes há mais de 5 minutos."
 
-      # O cron do coletor roda a cada 60 s. Arquivo com mais de 5 min E node_exporter
-      # respondendo = o coletor parou e as regras WAN acima ficaram cegas, sem erro.
-      # Com o exporter fora, quem avisa é AlvoFora.
+      # O cron do coletor roda a cada 60 s. Duas causas deixam as regras WAN cegas sem
+      # erro, sempre com o node_exporter respondendo (com ele fora, quem avisa é AlvoFora):
+      # arquivo com mais de 5 min (coletor parou) OU arquivo fresco sem
+      # `opnsense_gateway_down` (pluginctl/jq falhando). O `or on (instance)` evita disparo
+      # duplo quando as duas coexistem (arquivo antigo logo depois do deploy): vale o
+      # ramo do arquivo. O ramo novo não tem rótulo `file`, por isso a description não o usa.
       - alert: WanTextfileParado
         expr: |
-          (time() - node_textfile_mtime_seconds{job="opnsense", file=~".*/gateway\\.prom"} > 300)
-            and on (instance) (up{job="opnsense"} == 1)
+          (
+            (time() - node_textfile_mtime_seconds{job="opnsense", file=~".*/gateway\\.prom"} > 300)
+              and on (instance) (up{job="opnsense"} == 1)
+          )
+            or on (instance)
+          (
+            (up{job="opnsense"} == 1)
+              unless on (instance) count by (instance) (opnsense_gateway_down)
+          )
         for: 2m
         labels:
           severity: aviso
         annotations:
           summary: "Métricas de gateway paradas em {{ $labels.instance }}"
-          description: "O arquivo {{ $labels.file }} de {{ $labels.instance }} não é atualizado há mais de 5 minutos, mas o node_exporter responde: o coletor de gateway parou e os alertas WAN estão cegos."
+          description: "O coletor de gateway de {{ $labels.instance }} parou ou não publica o status dos gateways (gateway.prom sem atualização há mais de 5 minutos, ou sem opnsense_gateway_down), mas o node_exporter responde: os alertas WAN estão cegos."
 
       - alert: DiscoEnchendo
         expr: |
