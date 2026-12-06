@@ -147,14 +147,15 @@ groups:
       # `opnsense_gateway_tier` (1 = principal) e o join casa por `instance, gateway`:
       # `group` fica de fora porque só a série de tier o carrega, e o `max by` garante
       # uma série por lado (sem duplicar o alerta). Tier 2 em diante é a regra de aviso.
-      # `for: 1m` = a queda precisa sobreviver a dois scrapes de 60 s: uma amostra solta
-      # em 1 não acorda ninguém.
+      # `for: 90s`: o job `opnsense` raspa a cada 15 s e o coletor reescreve o arquivo a
+      # cada 60 s, então UM ciclo de cron com `down=1` vira 4 amostras (5 com jitter do
+      # cron, 60 s ativo). Um ciclo isolado não acorda ninguém; dois seguidos disparam.
       - alert: WanCaiuPrincipal
         expr: |
           max by (instance, gateway) (opnsense_gateway_down == 1)
             and on (instance, gateway)
           max by (instance, gateway) (opnsense_gateway_tier == 1)
-        for: 1m
+        for: 90s
         labels:
           severity: critico
         annotations:
@@ -234,12 +235,14 @@ groups:
           summary: "dpinger do gateway {{ $labels.gateway }} sem resposta em {{ $labels.instance }}"
           description: "O dpinger do gateway {{ $labels.gateway }} do firewall {{ $labels.instance }} não respondeu no socket há mais de 1 minuto: o coletor não consegue ler o estado do gateway. Não prova que a WAN caiu."
 
+      # Mesmo `for: 90s` do WanCaiuPrincipal, mas este grupo avalia a cada 1 min: o
+      # alerta só sai na 3ª avaliação seguida em 1, o que pede ~3 ciclos de cron. É aviso.
       - alert: WanCaiuBackup
         expr: |
           max by (instance, gateway) (opnsense_gateway_down == 1)
             and on (instance, gateway)
           max by (instance, gateway) (opnsense_gateway_tier > 1)
-        for: 1m
+        for: 90s
         labels:
           severity: aviso
         annotations:
@@ -266,12 +269,15 @@ groups:
           summary: "Perda alta no gateway {{ $labels.gateway }} de {{ $labels.instance }}"
           description: "O gateway {{ $labels.gateway }} do firewall {{ $labels.instance }} perde mais de 10% dos pacotes há mais de 5 minutos."
 
-      # O cron do coletor roda a cada 60 s. Duas causas deixam as regras WAN cegas sem
+      # O cron do coletor roda a cada 60 s. Três causas deixam as regras WAN cegas sem
       # erro, sempre com o node_exporter respondendo (com ele fora, quem avisa é AlvoFora):
       # arquivo com mais de 5 min (coletor parou) OU arquivo fresco sem
-      # `opnsense_gateway_down` (pluginctl/jq falhando). O `or on (instance)` evita disparo
-      # duplo quando as duas coexistem (arquivo antigo logo depois do deploy): vale o
-      # ramo do arquivo. O ramo novo não tem rótulo `file`, por isso a description não o usa.
+      # `opnsense_gateway_down` (pluginctl/jq falhando) OU gateway com tier publicado sem
+      # a sua série de down (sumiu do JSON do pluginctl: o WanCaiu* dele nunca casa).
+      # O `or on (instance)` evita disparo duplo quando as causas coexistem (arquivo
+      # antigo logo depois do deploy): vale o primeiro ramo, o do arquivo. Os outros não
+      # têm rótulo `file` nem `gateway`, por isso a description não os usa; o terceiro
+      # sai pelo `up` (um alerta por instância, não por gateway).
       - alert: WanTextfileParado
         expr: |
           (
@@ -283,12 +289,21 @@ groups:
             (up{job="opnsense"} == 1)
               unless on (instance) count by (instance) (opnsense_gateway_down)
           )
+            or on (instance)
+          (
+            (up{job="opnsense"} == 1)
+              and on (instance)
+            count by (instance) (
+              max by (instance, gateway) (opnsense_gateway_tier)
+                unless on (instance, gateway) opnsense_gateway_down
+            )
+          )
         for: 2m
         labels:
           severity: aviso
         annotations:
           summary: "Métricas de gateway paradas em {{ $labels.instance }}"
-          description: "O coletor de gateway de {{ $labels.instance }} parou ou não publica o status dos gateways (gateway.prom sem atualização há mais de 5 minutos, ou sem opnsense_gateway_down), mas o node_exporter responde: os alertas WAN estão cegos."
+          description: "O coletor de gateway de {{ $labels.instance }} parou ou não publica o status dos gateways (gateway.prom sem atualização há mais de 5 minutos, sem opnsense_gateway_down, ou sem o status de algum gateway com tier publicado), mas o node_exporter responde: os alertas WAN estão cegos."
 
       - alert: DiscoEnchendo
         expr: |

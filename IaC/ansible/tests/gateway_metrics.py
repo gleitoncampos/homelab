@@ -42,6 +42,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -120,6 +121,23 @@ def camada_1_desacoplado(config_xml):
     for marca in ("gatewaymetrics", "gateway-metrics", "gateway_metrics"):
         checar(marca not in texto,
                f"o config.xml renderizado NÃO menciona {marca!r}")
+
+    # Sem jq no firewall o coletor sai de pé e deixa `opnsense_gateway_down` de
+    # fora em silêncio: o apply tem de parar ANTES de instalar o script, na mesma
+    # tag `metricas` (rodar só `--tags metricas` também confere).
+    tarefas = _tasks(PLAYBOOK)
+    i_script = next((i for i, t in enumerate(tarefas)
+                     if t.get("name") == TAREFA_SCRIPT), None)
+    i_assert = next((i for i, t in enumerate(tarefas)
+                     if "jq" in str((t.get("ansible.builtin.assert") or {}).get("that", ""))),
+                    None)
+    checar(i_assert is not None, "há assert de jq presente no OPNsense")
+    if i_assert is not None:
+        tags = tarefas[i_assert].get("tags") or []
+        tags = [tags] if isinstance(tags, str) else tags
+        checar("metricas" in tags, f"o assert de jq tem a tag metricas (tags: {tags})")
+        checar(i_script is not None and i_assert < i_script,
+               "o assert de jq vem antes de instalar o coletor")
 
 
 # ---------------------------------------------------------------------------
@@ -239,7 +257,7 @@ def camada_4_execucao(variaveis):
         '"WAN-GW.2": {"status": "delay", "name": "WAN-GW.2"}}}'
     )
 
-    def executar(corpo_pluginctl):
+    def executar(corpo_pluginctl, env_extra=None):
         """Roda o script renderizado com um pluginctl falso; devolve o .prom."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -253,7 +271,7 @@ def camada_4_execucao(variaveis):
             falso = tmp / "pluginctl"
             falso.write_text(f"#!/bin/sh\n{corpo_pluginctl}\n", encoding="utf-8")
             falso.chmod(0o755)
-            env = {**os.environ, "PLUGINCTL": str(falso), "JQ": jq}
+            env = {**os.environ, "PLUGINCTL": str(falso), "JQ": jq, **(env_extra or {})}
             proc = subprocess.run(["sh", str(script)], env=env,
                                   capture_output=True, text=True, check=False)
             alvo = saida / "gateway.prom"
@@ -289,6 +307,23 @@ def camada_4_execucao(variaveis):
                    f"{rotulo}: mantém opnsense_gateway_metrics_generated_seconds")
             checar(not amostras(texto),
                    f"{rotulo}: não publica nenhuma amostra de opnsense_gateway_down")
+
+    # pluginctl pendurado não pode segurar o cron (que dispara de novo em 60 s e
+    # empilharia execuções). Com o teto baixado para 1 s, um falso que dorme 3 s
+    # antes de responder é cortado: sem `down`, com o resto do arquivo, e rápido.
+    inicio = time.monotonic()
+    proc, texto = executar(f"sleep 3\ncat <<'EOF'\n{json_ok}\nEOF",
+                           {"PLUGINCTL_TIMEOUT": "1"})
+    decorrido = time.monotonic() - inicio
+    checar(decorrido < 2.5,
+           f"pluginctl pendurado: o script não espera o pluginctl além do teto ({decorrido:.1f} s)")
+    checar(texto is not None and proc.returncode == 0,
+           "pluginctl pendurado: o arquivo continua sendo escrito")
+    if texto is not None:
+        checar("opnsense_gateway_metrics_generated_seconds " in texto,
+               "pluginctl pendurado: mantém opnsense_gateway_metrics_generated_seconds")
+        checar(not amostras(texto),
+               f"pluginctl pendurado: não publica opnsense_gateway_down (veio {amostras(texto)})")
 
 
 def main():

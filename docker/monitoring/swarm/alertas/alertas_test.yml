@@ -201,11 +201,14 @@ tests:
 
   # Gateway que o OPNsense tira do failover. O tier vem de `opnsense_gateway_tier`
   # (1 = principal). `group` NÃO entra no join: a série de tier o carrega, a de `down` não.
-  - name: WanCaiuBackup dispara com o gateway de tier 2 fora por 3 min, e WanCaiuPrincipal não
+  # Passo de 15 s = o scrape real do job `opnsense`; o coletor reescreve o arquivo a cada
+  # 60 s, então um ciclo de cron vira 4 amostras (5 com jitter). Dois ciclos seguidos
+  # (8 amostras em 1, de 75 s a 180 s) cruzam o `for: 90s` aos 165 s; aos 195 s já é 0.
+  - name: WanCaiuBackup dispara com o gateway de tier 2 fora por 2 ciclos de cron, e WanCaiuPrincipal não
     interval: 15s
     input_series:
       - series: 'opnsense_gateway_down{job="opnsense",instance="FW",gateway="WAN_GW"}'
-        values: "0x4 1x12 0x20"
+        values: "0x4 1x7 0x20"
       - series: 'opnsense_gateway_tier{job="opnsense",instance="FW",group="WAN_IPV4",gateway="WAN_GW"}'
         values: "2x40"
       - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW",file="/var/tmp/node_exporter/gateway.prom"}'
@@ -227,11 +230,11 @@ tests:
         alertname: WanCaiuPrincipal
         exp_alerts: []
 
-  - name: WanCaiuPrincipal dispara com o gateway de tier 1 fora por 3 min, e WanCaiuBackup não
+  - name: WanCaiuPrincipal dispara com o gateway de tier 1 fora por 2 ciclos de cron, e WanCaiuBackup não
     interval: 15s
     input_series:
       - series: 'opnsense_gateway_down{job="opnsense",instance="FW",gateway="CLARO_DHCP"}'
-        values: "0x4 1x12 0x20"
+        values: "0x4 1x7 0x20"
       - series: 'opnsense_gateway_tier{job="opnsense",instance="FW",group="WAN_IPV4",gateway="CLARO_DHCP"}'
         values: "1x40"
       - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW",file="/var/tmp/node_exporter/gateway.prom"}'
@@ -253,32 +256,46 @@ tests:
         alertname: WanCaiuBackup
         exp_alerts: []
 
-  # A menor queda visível: UM scrape de 60 s com valor 1. `for: 1m` precisa de duas
-  # avaliações seguidas com a condição verdadeira, e o scrape seguinte já volta a 0.
-  - name: WanCaiuPrincipal e WanCaiuBackup NÃO disparam com uma única amostra em 1 (scrape de 60 s)
-    interval: 1m
+  # Um ciclo de cron isolado em 1: 4 amostras de 15 s (75 s a 120 s; aos 135 s já é 0).
+  # Ativo há no máximo 45 s, longe do `for: 90s`.
+  - name: WanCaiuPrincipal e WanCaiuBackup NÃO disparam com um ciclo de cron isolado (4 amostras)
+    interval: 15s
     input_series:
       - series: 'opnsense_gateway_down{job="opnsense",instance="FW",gateway="CLARO_DHCP"}'
-        values: "0 0 1 0 0 0 0 0 0 0"
+        values: "0x4 1x3 0x20"
       - series: 'opnsense_gateway_tier{job="opnsense",instance="FW",group="WAN_IPV4",gateway="CLARO_DHCP"}'
-        values: "1x9"
+        values: "1x30"
       - series: 'opnsense_gateway_down{job="opnsense",instance="FW",gateway="WAN_GW"}'
-        values: "0 0 1 0 0 0 0 0 0 0"
+        values: "0x4 1x3 0x20"
       - series: 'opnsense_gateway_tier{job="opnsense",instance="FW",group="WAN_IPV4",gateway="WAN_GW"}'
-        values: "2x9"
+        values: "2x30"
     alert_rule_test:
-      # 2m é a avaliação em que a amostra em 1 está visível: com `for: 0m` o alerta
-      # já estaria firing aqui; com `for: 1m` só pendente (não aparece em exp_alerts).
-      - eval_time: 2m
+      - eval_time: 120s
         alertname: WanCaiuPrincipal
         exp_alerts: []
-      - eval_time: 3m
-        alertname: WanCaiuPrincipal
-        exp_alerts: []
-      - eval_time: 2m
+      - eval_time: 120s
         alertname: WanCaiuBackup
         exp_alerts: []
-      - eval_time: 3m
+
+  # Ciclo isolado com jitter: o cron atrasou e o mesmo `down=1` foi raspado 5 vezes
+  # (75 s a 135 s). Aos 135 s está ativo há 60 s: com `for: 1m` dispararia NESTA
+  # avaliação e só nela (aos 150 s já é 0) — por isso o eval_time é exatamente 135 s.
+  - name: WanCaiuPrincipal e WanCaiuBackup NÃO disparam com um ciclo de cron com jitter (5 amostras)
+    interval: 15s
+    input_series:
+      - series: 'opnsense_gateway_down{job="opnsense",instance="FW",gateway="CLARO_DHCP"}'
+        values: "0x4 1x4 0x20"
+      - series: 'opnsense_gateway_tier{job="opnsense",instance="FW",group="WAN_IPV4",gateway="CLARO_DHCP"}'
+        values: "1x30"
+      - series: 'opnsense_gateway_down{job="opnsense",instance="FW",gateway="WAN_GW"}'
+        values: "0x4 1x4 0x20"
+      - series: 'opnsense_gateway_tier{job="opnsense",instance="FW",group="WAN_IPV4",gateway="WAN_GW"}'
+        values: "2x30"
+    alert_rule_test:
+      - eval_time: 135s
+        alertname: WanCaiuPrincipal
+        exp_alerts: []
+      - eval_time: 135s
         alertname: WanCaiuBackup
         exp_alerts: []
 
@@ -325,7 +342,7 @@ tests:
               instance: FW
             exp_annotations:
               summary: "Métricas de gateway paradas em FW"
-              description: "O coletor de gateway de FW parou ou não publica o status dos gateways (gateway.prom sem atualização há mais de 5 minutos, ou sem opnsense_gateway_down), mas o node_exporter responde: os alertas WAN estão cegos."
+              description: "O coletor de gateway de FW parou ou não publica o status dos gateways (gateway.prom sem atualização há mais de 5 minutos, sem opnsense_gateway_down, ou sem o status de algum gateway com tier publicado), mas o node_exporter responde: os alertas WAN estão cegos."
 
   # Estado logo depois do deploy com arquivo antigo: as duas causas ao mesmo tempo.
   # `or on (instance)` mantém UM alerta (o do ramo do arquivo, com `file`).
@@ -347,7 +364,7 @@ tests:
               file: /var/tmp/node_exporter/gateway.prom
             exp_annotations:
               summary: "Métricas de gateway paradas em FW"
-              description: "O coletor de gateway de FW parou ou não publica o status dos gateways (gateway.prom sem atualização há mais de 5 minutos, ou sem opnsense_gateway_down), mas o node_exporter responde: os alertas WAN estão cegos."
+              description: "O coletor de gateway de FW parou ou não publica o status dos gateways (gateway.prom sem atualização há mais de 5 minutos, sem opnsense_gateway_down, ou sem o status de algum gateway com tier publicado), mas o node_exporter responde: os alertas WAN estão cegos."
 
   - name: WanTextfileParado dispara quando o arquivo envelhece e o node_exporter segue de pé
     interval: 15s
@@ -391,7 +408,59 @@ tests:
               file: /var/tmp/node_exporter/gateway.prom
             exp_annotations:
               summary: "Métricas de gateway paradas em FW"
-              description: "O coletor de gateway de FW parou ou não publica o status dos gateways (gateway.prom sem atualização há mais de 5 minutos, ou sem opnsense_gateway_down), mas o node_exporter responde: os alertas WAN estão cegos."
+              description: "O coletor de gateway de FW parou ou não publica o status dos gateways (gateway.prom sem atualização há mais de 5 minutos, sem opnsense_gateway_down, ou sem o status de algum gateway com tier publicado), mas o node_exporter responde: os alertas WAN estão cegos."
+
+  # Cegueira POR GATEWAY: arquivo fresco, `opnsense_gateway_down` presente, mas um gateway
+  # com tier publicado (WAN_GW) sumiu do JSON do pluginctl. O WanCaiu* desse gateway
+  # nunca casaria. Dispara UMA vez por instância, com os rótulos do `up` (job, instance).
+  - name: WanTextfileParado dispara uma vez quando um gateway com tier não tem opnsense_gateway_down
+    interval: 15s
+    input_series:
+      - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW",file="/var/tmp/node_exporter/gateway.prom"}'
+        values: "590x60"
+      - series: 'up{job="opnsense",instance="FW"}'
+        values: "1x60"
+      - series: 'opnsense_gateway_tier{job="opnsense",instance="FW",group="WAN_IPV4",gateway="CLARO_DHCP"}'
+        values: "1x60"
+      - series: 'opnsense_gateway_tier{job="opnsense",instance="FW",group="WAN_IPV4",gateway="WAN_GW"}'
+        values: "2x60"
+      # O mesmo gateway em dois grupos (IPv4 e IPv6) não pode duplicar o alerta.
+      - series: 'opnsense_gateway_tier{job="opnsense",instance="FW",group="WAN_IPV6",gateway="WAN_GW"}'
+        values: "2x60"
+      - series: 'opnsense_gateway_down{job="opnsense",instance="FW",gateway="CLARO_DHCP"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WanTextfileParado
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: opnsense
+              instance: FW
+            exp_annotations:
+              summary: "Métricas de gateway paradas em FW"
+              description: "O coletor de gateway de FW parou ou não publica o status dos gateways (gateway.prom sem atualização há mais de 5 minutos, sem opnsense_gateway_down, ou sem o status de algum gateway com tier publicado), mas o node_exporter responde: os alertas WAN estão cegos."
+
+  # Controle negativo do caso acima: todo gateway com tier tem a sua série de down.
+  - name: WanTextfileParado NÃO dispara com opnsense_gateway_down para todo gateway com tier
+    interval: 15s
+    input_series:
+      - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW",file="/var/tmp/node_exporter/gateway.prom"}'
+        values: "590x60"
+      - series: 'up{job="opnsense",instance="FW"}'
+        values: "1x60"
+      - series: 'opnsense_gateway_tier{job="opnsense",instance="FW",group="WAN_IPV4",gateway="CLARO_DHCP"}'
+        values: "1x60"
+      - series: 'opnsense_gateway_tier{job="opnsense",instance="FW",group="WAN_IPV4",gateway="WAN_GW"}'
+        values: "2x60"
+      - series: 'opnsense_gateway_down{job="opnsense",instance="FW",gateway="CLARO_DHCP"}'
+        values: "0x60"
+      - series: 'opnsense_gateway_down{job="opnsense",instance="FW",gateway="WAN_GW"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WanTextfileParado
+        exp_alerts: []
 
   # ---------------------------------------------------------------- Disco
   - name: DiscoQuaseCheio dispara acima de 90%, uma vez por dispositivo
