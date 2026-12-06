@@ -45,6 +45,24 @@ groups:
           summary: "{{ $labels.instance }} com bateria no fim (LB)"
           description: "O nobreak {{ $labels.instance }} sinalizou LB (low battery): o desligamento dos hosts está em curso ou prestes a começar."
 
+      # Carga abaixo de 30% (a faixa vermelha do painel) SÓ com o nobreak na bateria.
+      # Na tomada fica de fora de propósito: na recarga depois de uma queda a carga
+      # passa horas abaixo de 30% (o antigo NobreakBateriaBaixa tocou ~8 h assim).
+      # `unless` LB: com o sinal LB quem avisa é o NobreakLB, sem notificação dupla.
+      - alert: NobreakCargaBaixa
+        expr: |
+          (network_ups_tools_battery_charge < 30)
+            and on (instance, job)
+          (max by (instance, job) (network_ups_tools_ups_status{flag="OB"}) == 1)
+            unless on (instance, job)
+          (max by (instance, job) (network_ups_tools_ups_status{flag="LB"}) == 1)
+        for: 1m
+        labels:
+          severity: critico
+        annotations:
+          summary: "Bateria do {{ $labels.instance }} abaixo de 30%"
+          description: "O nobreak {{ $labels.instance }} está na bateria com {{ $value | printf \"%.0f\" }}% de carga, abaixo de 30%, há mais de 1 minuto."
+
       # Faixa CRÍTICA do PRODIST Módulo 8 para 127 V: abaixo de 110 V ou acima de 135 V.
       # Fonte secundária (cartilha da Energisa), validar contra o Anexo 8.A.
       # `> 20`: queda total de energia (leitura de poucos volts) é do NobreakNaBateria.

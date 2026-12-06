@@ -582,6 +582,69 @@ tests:
         alertname: NobreakLB
         exp_alerts: []
 
+  - name: NobreakCargaBaixa dispara na bateria com 20% por mais de 1 min
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_battery_charge{job="nut",instance="NOBREAK",ups="nobreak"}'
+        values: "20x20"
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="OB"}'
+        values: "1x20"
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="LB"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: NobreakCargaBaixa
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: NobreakCargaBaixa
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: nut
+              instance: NOBREAK
+              ups: nobreak
+            exp_annotations:
+              summary: "Bateria do NOBREAK abaixo de 30%"
+              description: "O nobreak NOBREAK está na bateria com 20% de carga, abaixo de 30%, há mais de 1 minuto."
+  - name: NobreakCargaBaixa NÃO dispara na tomada (recarga depois de queda)
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_battery_charge{job="nut",instance="NOBREAK",ups="nobreak"}'
+        values: "20x20"
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="OB"}'
+        values: "0x20"
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="LB"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NobreakCargaBaixa
+        exp_alerts: []
+  - name: NobreakCargaBaixa NÃO dispara com LB (quem avisa é o NobreakLB)
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_battery_charge{job="nut",instance="NOBREAK",ups="nobreak"}'
+        values: "20x20"
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="OB"}'
+        values: "1x20"
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="LB"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NobreakCargaBaixa
+        exp_alerts: []
+  - name: NobreakCargaBaixa NÃO dispara na bateria com 50%
+    interval: 15s
+    input_series:
+      - series: 'network_ups_tools_battery_charge{job="nut",instance="NOBREAK",ups="nobreak"}'
+        values: "50x20"
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="OB"}'
+        values: "1x20"
+      - series: 'network_ups_tools_ups_status{job="nut",instance="NOBREAK",flag="LB"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NobreakCargaBaixa
+        exp_alerts: []
   - name: NobreakTensaoEntradaCritica dispara com 90 V por mais de 1 min
     interval: 15s
     input_series:
