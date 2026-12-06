@@ -1663,6 +1663,14 @@ opnsense_tailscale:
     - uuid: 0741c1f9-49f8-4a0c-bb35-dc17f5340ec2
       subnet: "{{ (vlans | selectattr('tag', 'equalto', 20) | first).ip | regex_replace('\\.[0-9]+$', '.0') }}/{{ (vlans | selectattr('tag', 'equalto', 20) | first).subnet }}"
       description: HOMELAB
+    # MAIN (VLAN 30), onde ficam as estações e o Orca em modo remoto. Pelo mesmo
+    # motivo da HOMELAB: sem a rota o exit node não entrega pacote à VLAN. A rota
+    # só vale depois de aprovada no console da Tailscale. Origem do pacote: o IP do
+    # firewall (SNAT pelo tailscaled), a medir na estação. ⚠️ Só /24 (o preflight do
+    # 01-opnsense-setup.yml aborta se a VLAN 30 não for /24).
+    - uuid: a0fdfacb-284a-40f8-8a40-bde559636221
+      subnet: "{{ (vlans | selectattr('tag', 'equalto', 30) | first).ip | regex_replace('\\.[0-9]+$', '.0') }}/{{ (vlans | selectattr('tag', 'equalto', 30) | first).subnet }}"
+      description: MAIN
 
 opnsense_groups:
   - uuid: 38d3ed68-080e-4ef6-b07a-4139d184979d

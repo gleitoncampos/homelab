@@ -45,7 +45,7 @@ CAMADA 5-B — o ruído da WAN atrás de NAT é SILENCIADO, nunca LIBERADO.
   que trata o ruído tem de ser `block` com `log: 0`, e tem de vir ANTES da
   blocklist, porque com `quick` a primeira que casa decide.
 
-CAMADA 7 — a VLAN 20 (HOMELAB) é anunciada como subnet route.
+CAMADA 7 — as VLANs 20 (HOMELAB) e 30 (MAIN) são anunciadas como subnet route.
   O exit node só entrega pacote a faixa privada ANUNCIADA: sem a rota, o peer
   resolve o nome do Traefik e o HTTP morre em timeout (06/11/2026). O CIDR é
   renderizado com o Jinja do próprio inventário e comparado com o que o
@@ -278,25 +278,28 @@ import jinja2
 
 VLANS = ANSIBLE / "inventories" / "prod" / "group_vars" / "network" / "10-defaults.yml"
 vlans = yaml.safe_load(VLANS.read_text(encoding="utf-8"))["vlans"]
-vlan20 = next((v for v in vlans if v.get("tag") == 20), None)
 rotas = (dados.get("opnsense_tailscale") or {}).get("subnets") or []
-homelab = [r for r in rotas if r.get("description") == "HOMELAB"]
-if vlan20 is None:
-    falhas.append("a VLAN de tag 20 não existe em vlans: a rota HOMELAB não tem de onde derivar")
-elif len(homelab) != 1:
-    falhas.append(f"opnsense_tailscale.subnets tem {len(homelab)} entrada(s) HOMELAB, esperada 1: "
-                  "sem a rota o exit node não entrega pacote ao Traefik (VLAN 20)")
-else:
-    # `regex_replace` é filtro do Ansible, não do Jinja puro.
-    ambiente = jinja2.Environment(undefined=jinja2.StrictUndefined)
-    ambiente.filters["regex_replace"] = lambda v, padrao, novo: re.sub(padrao, novo, str(v))
-    obtido = ambiente.from_string(homelab[0]["subnet"]).render(vlans=vlans)
-    esperado = str(ipaddress.ip_network(f"{vlan20['ip']}/{vlan20['subnet']}", strict=False))
-    if obtido != esperado:
-        falhas.append(f"a rota HOMELAB renderiza `{obtido}`, e a VLAN 20 é `{esperado}`: "
-                      "o Tailscale anunciaria a rede errada")
+# `regex_replace` é filtro do Ansible, não do Jinja puro.
+ambiente = jinja2.Environment(undefined=jinja2.StrictUndefined)
+ambiente.filters["regex_replace"] = lambda v, padrao, novo: re.sub(padrao, novo, str(v))
+for tag, nome, sem_rota in (
+    (20, "HOMELAB", "sem a rota o exit node não entrega pacote ao Traefik (VLAN 20)"),
+    (30, "MAIN", "sem a rota o exit node não entrega pacote às estações (VLAN 30)"),
+):
+    vlan = next((v for v in vlans if v.get("tag") == tag), None)
+    achadas = [r for r in rotas if r.get("description") == nome]
+    if vlan is None:
+        falhas.append(f"a VLAN de tag {tag} não existe em vlans: a rota {nome} não tem de onde derivar")
+    elif len(achadas) != 1:
+        falhas.append(f"opnsense_tailscale.subnets tem {len(achadas)} entrada(s) {nome}, esperada 1: {sem_rota}")
     else:
-        print(f"  OK a rota HOMELAB renderiza `{obtido}` = rede da VLAN 20")
+        obtido = ambiente.from_string(achadas[0]["subnet"]).render(vlans=vlans)
+        esperado = str(ipaddress.ip_network(f"{vlan['ip']}/{vlan['subnet']}", strict=False))
+        if obtido != esperado:
+            falhas.append(f"a rota {nome} renderiza `{obtido}`, e a VLAN {tag} é `{esperado}`: "
+                          "o Tailscale anunciaria a rede errada")
+        else:
+            print(f"  OK a rota {nome} renderiza `{obtido}` = rede da VLAN {tag}")
 
 print("\n== CAMADA 8: restart e conferência no fim do play ==")
 # Assertiva sobre o YAML PARSEADO, não sobre texto: `find("- name: ...")` casa

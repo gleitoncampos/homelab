@@ -74,6 +74,17 @@
           e só serve para /24.
         success_msg: "VLAN 20 é /24"
 
+    # Mesma razão para a rota MAIN (VLAN 30).
+    - name: Abortar se a VLAN 30 (MAIN) não é /24
+      ansible.builtin.assert:
+        that:
+          - (vlans | selectattr('tag', 'equalto', 30) | first).subnet | int == 24
+        fail_msg: >-
+          A VLAN 30 não é /24: a rota MAIN do Tailscale
+          (`opnsense_tailscale.subnets`) troca o último octeto do gateway por 0
+          e só serve para /24.
+        success_msg: "VLAN 30 é /24"
+
     - name: Validar que todo objeto do OPNsense tem UUID
       ansible.builtin.assert:
         that:
