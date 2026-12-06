@@ -20,6 +20,11 @@
 
 set -u
 
+# Caminho absoluto: o cron do FreeBSD nao tem /usr/local/bin no PATH. As
+# variaveis existem so para o teste trocar o binario por um falso.
+PLUGINCTL="${PLUGINCTL:-/usr/local/sbin/pluginctl}"
+JQ="${JQ:-/usr/local/bin/jq}"
+
 DIR="{{ opnsense_gateway_metrics_dir | default('/var/tmp/node_exporter') }}"
 ALVO="$DIR/gateway.prom"
 TMP="$ALVO.$$"
@@ -72,6 +77,20 @@ emitir() {
 			printf "opnsense_gateway_loss_ratio{gateway=\"%s\"} %.4f\n", g, p/100
 		}'
 	done
+
+	# Gateway fora do failover. O socket do dpinger so diz se o PROCESSO
+	# responde; quem decide se o gateway saiu de rota e o OPNsense, e o veredito
+	# dele sai do `pluginctl`. So `down` e queda: `loss` e `delay` sao degradacao
+	# com o gateway ainda no failover, e viram 0.
+	# `pluginctl` ou `jq` falhando, ou JSON sem `.dpinger`, deixa as linhas de
+	# FORA — o resto do arquivo sai, e a ausencia da serie e o sinal. O nome vem
+	# da chave do JSON e entra no rotulo por `@json`, que escapa aspas e barra.
+	echo "# HELP opnsense_gateway_down O OPNsense marcou o gateway como down (1) e o tirou do failover."
+	echo "# TYPE opnsense_gateway_down gauge"
+	json="$("$PLUGINCTL" -r return_gateways_status 2>/dev/null)" || json=""
+	if [ -n "$json" ] && printf '%s' "$json" | "$JQ" -e '.dpinger | type == "object"' >/dev/null 2>&1; then
+		printf '%s' "$json" | "$JQ" -r '.dpinger | to_entries[] | "opnsense_gateway_down{gateway=\(.key | @json)} \(if .value.status == "down" then 1 else 0 end)"' 2>/dev/null
+	fi
 
 	# Rotulo estatico de grupo e tier. O dpinger nao sabe o que e grupo: a
 	# associacao vive em `opnsense_gateway_groups` e chega aqui pelo render.

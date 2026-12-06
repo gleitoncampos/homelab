@@ -25,9 +25,20 @@ CAMADA 3 — os grupos rendem IGUAIS nos dois consumidores.
   Cada par (grupo, gateway, tier) tem de aparecer como `<item>GW|TIER</item>`
   no config E como uma linha `opnsense_gateway_group_info` no script.
 
-Sai 0 só quando as três passam.
+CAMADA 4 — o script EXECUTA e publica `opnsense_gateway_down`.
+  O status do gateway vem do `pluginctl -r return_gateways_status` (JSON). Só
+  `down` é queda: `loss` e `delay` são degradação com o gateway ainda no
+  failover, e viram 0. Falha do `pluginctl` ou JSON sem `.dpinger` não derruba
+  o arquivo: as linhas de status ficam de fora e o resto sai, para que
+  `WanTextfileParado` e a ausência da série denunciem o problema. O nome do
+  gateway entra no rótulo sem quebrar o formato do textfile. Pula localmente,
+  com aviso, se faltar `jq`; no CI falha.
+
+Sai 0 só quando as quatro passam.
 """
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -210,6 +221,76 @@ def camada_3_grupos_concordam(variaveis, config_xml):
            "o script descobre os gateways por glob, sem lista fixa")
 
 
+def camada_4_execucao(variaveis):
+    print("\n== CAMADA 4: o script executa e publica opnsense_gateway_down ==")
+
+    jq = shutil.which("jq")
+    if jq is None:
+        if os.environ.get("CI"):
+            sys.exit("✗ jq ausente no CI — a camada de execução não pode ser pulada")
+        print("  ! jq ausente — camada 4 pulada (localmente; no CI falha)")
+        return
+
+    json_ok = (
+        '{"dpinger": {'
+        '"CLARO_DHCP": {"status": "none", "name": "CLARO_DHCP"},'
+        '"WAN_GW": {"status": "down", "name": "WAN_GW"},'
+        '"WAN_PPPOEV6": {"status": "loss", "name": "WAN_PPPOEV6"},'
+        '"WAN-GW.2": {"status": "delay", "name": "WAN-GW.2"}}}'
+    )
+
+    def executar(corpo_pluginctl):
+        """Roda o script renderizado com um pluginctl falso; devolve o .prom."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            saida = tmp / "textfile"
+            saida.mkdir()
+            script = tmp / "gateway-metrics"
+            script.write_text(
+                render("gateway_metrics.sh.j2",
+                       {**variaveis, "opnsense_gateway_metrics_dir": str(saida)}),
+                encoding="utf-8")
+            falso = tmp / "pluginctl"
+            falso.write_text(f"#!/bin/sh\n{corpo_pluginctl}\n", encoding="utf-8")
+            falso.chmod(0o755)
+            env = {**os.environ, "PLUGINCTL": str(falso), "JQ": jq}
+            proc = subprocess.run(["sh", str(script)], env=env,
+                                  capture_output=True, text=True, check=False)
+            alvo = saida / "gateway.prom"
+            texto = alvo.read_text(encoding="utf-8") if alvo.exists() else None
+            return proc, texto
+
+    def amostras(texto):
+        return {m.group(1): m.group(2) for m in re.finditer(
+            r'^opnsense_gateway_down\{gateway="([^"]*)"\} (\S+)$', texto, re.M)}
+
+    proc, texto = executar(f"cat <<'EOF'\n{json_ok}\nEOF")
+    checar(proc.returncode == 0 and texto is not None,
+           f"com JSON válido o script termina 0 e escreve o arquivo {proc.stderr.strip()[:120]}")
+    if texto is not None:
+        esperado = {"CLARO_DHCP": "0", "WAN_GW": "1",
+                    "WAN_PPPOEV6": "0", "WAN-GW.2": "0"}
+        checar(amostras(texto) == esperado,
+               f"só `down` vira 1; none, loss e delay viram 0 (veio {amostras(texto)})")
+        checar("# TYPE opnsense_gateway_down gauge" in texto,
+               "opnsense_gateway_down declara `# TYPE gauge`")
+        checar("# HELP opnsense_gateway_down " in texto,
+               "opnsense_gateway_down declara `# HELP`")
+
+    for rotulo, corpo in (
+            ("pluginctl com saída não zero", "echo '{\"dpinger\": {}}'; exit 3"),
+            ("JSON sem .dpinger", "echo '{\"outro\": {}}'"),
+            ("saída que não é JSON", "echo 'nao e json'")):
+        proc, texto = executar(corpo)
+        checar(texto is not None and proc.returncode == 0,
+               f"{rotulo}: o arquivo continua sendo escrito")
+        if texto is not None:
+            checar("opnsense_gateway_metrics_generated_seconds " in texto,
+                   f"{rotulo}: mantém opnsense_gateway_metrics_generated_seconds")
+            checar(not amostras(texto),
+                   f"{rotulo}: não publica nenhuma amostra de opnsense_gateway_down")
+
+
 def main():
     variaveis = carregar_vars()
 
@@ -229,13 +310,15 @@ def main():
     camada_1_desacoplado(config_xml)
     camada_2_cron(variaveis)
     camada_3_grupos_concordam(variaveis, config_xml)
+    camada_4_execucao(variaveis)
 
     print()
     if falhas:
         print(f"  {len(falhas)} FALHA(S)")
         return 1
     print("  MÉTRICAS DE GATEWAY OK (agendamento desacoplado do config; "
-          "cron chama o script; config e script concordam sobre os grupos)")
+          "cron chama o script; config e script concordam sobre os grupos; "
+          "execução publica opnsense_gateway_down)")
     return 0
 
 
