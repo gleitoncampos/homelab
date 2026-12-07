@@ -9,7 +9,8 @@ o gate tem duas camadas, como os outros deste repositório:
 1. FORMA do alvo real, lida por parse (não por cópia da lógica): o bloco `ruler:` do template
    renderizado, o volume das regras no compose, a cópia e o recriar no playbook 03, o job
    `loki` do Prometheus e, em cada regra, `severity` (decide o tópico do ntfy), `summary`,
-   `description` e ao menos um caso positivo e um negativo neste gate.
+   `description` e ao menos um caso positivo e um negativo neste gate (o `WatchdogLog`, que
+   sempre dispara, só tem o positivo).
 2. SEMÂNTICA, na imagem do Loki que o compose fixa (uma fonte, dois consumidores): sobe o
    Loki com a configuração renderizada de verdade (só `evaluation_interval` e
    `alertmanager_url` trocados para o ambiente do gate), empurra linhas de log, e afirma
@@ -17,9 +18,11 @@ o gate tem duas camadas, como os outros deste repositório:
    Alertmanager da imagem fixada. Só roda com a forma certa. Pula, avisando, sem docker
    (localmente); no CI falha.
 
-Cada sonda tem controle negativo dentro do gate: LogQL inválido tem de ser detectado, e o
+Cada sonda tem controle negativo dentro do gate: LogQL inválido tem de ser detectado; o
 `alertmanager_url` do defeito de produção (`localhost`) tem de mover a métrica que o
-`RegraDeLogFalhando` vigia.
+`RegraDeLogFalhando` vigia COM SÓ AS REGRAS REAIS (o `WatchdogLog` é o alerta em voo: sem ele o
+erro não sobe, e a regra sabotada sem o watchdog reprova); e a rota do `WatchdogLog` para o
+receptor `nulo` é provada com o amtool da imagem fixada, com a rota removida detectada.
 
 `rodar_loki` e `empurrar` são a interface que os casos de cada regra reusam.
 """
@@ -45,6 +48,7 @@ SWARM = REPO / "docker/monitoring/swarm"
 REGRAS_DIR = SWARM / "alertas-log"
 LOKI_TEMPLATE = SWARM / "loki-config.yml.j2"
 PROM_TEMPLATE = SWARM / "prometheus.yml.j2"
+AM_TEMPLATE = SWARM / "alertmanager.yml.j2"
 ALERTAS = SWARM / "alertas/alertas.yml"
 COMPOSE = (SWARM / "compose.yml").read_text(encoding="utf-8")
 PLAYBOOK = REPO / "IaC/ansible/playbooks/03-stack-monitoring.yml"
@@ -73,6 +77,7 @@ def filterlog_v6(iface, acao, proto, dport, sentido="in"):
 
 STREAM_FILTERLOG = {"job": "syslog", "service": "filterlog", "host": "fw-sintetico", "level": "info"}
 VLAN_ALERTA = "VlanInternaPortaDeRisco"
+WATCHDOG = "WatchdogLog"
 
 
 # Linhas sintéticas de autenticação (usuários e endereços fictícios, faixa RFC 5737).
@@ -81,7 +86,14 @@ def stream_login(host, servico="sshd"):
 
 
 FALHA = "Failed password for invalid user teste from 192.0.2.10 port 40000 ssh2"
+FALHA_KBD = "Failed keyboard-interactive/pam for invalid user teste from 192.0.2.10 port 40000 ssh2"
 ACEITO = "Accepted publickey for usuario from 192.0.2.10 port 40000 ssh2: ED25519 SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+# O bloco que o sshd com PAM escreve por CONEXÃO com senha errada (3 tentativas): 5 linhas, 3 delas
+# `Failed password`. É o caso que o filtro por `authentication failure` contava errado.
+PAM_UNIX = "pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=192.0.2.10  user=teste"
+PAM_FALHA = "Failed password for teste from 192.0.2.10 port 40000 ssh2"
+PAM_MAIS = "PAM 2 more authentication failures; logname= uid=0 euid=0 tty=ssh ruser= rhost=192.0.2.10  user=teste"
+BLOCO_PAM = [PAM_UNIX, PAM_FALHA, PAM_FALHA, PAM_FALHA, PAM_MAIS]
 LOGIN_AVISO = "LoginFalhou"
 LOGIN_CRITICO = "LoginRajada"
 
@@ -92,7 +104,8 @@ LOGIN_CRITICO = "LoginRajada"
 CASOS = [
     {"nome": "v4 vtnet0_vlan20 tcp 6667 bloqueado", "stream": STREAM_FILTERLOG,
      "linhas": [filterlog_v4("vtnet0_vlan20", "block", "tcp", 6667)],
-     "esperas": [(VLAN_ALERTA, {"iface": "vtnet0_vlan20", "dport": "6667"}, True)]},
+     "esperas": [(VLAN_ALERTA, {"iface": "vtnet0_vlan20", "dport": "6667"}, True),
+                 (WATCHDOG, {}, True)]},
     {"nome": "v6 vtnet0_vlan30 tcp 445 bloqueado (campo de porta do IPv6)", "stream": STREAM_FILTERLOG,
      "linhas": [filterlog_v6("vtnet0_vlan30", "block", "tcp", 445)],
      "esperas": [(VLAN_ALERTA, {"iface": "vtnet0_vlan30", "dport": "445"}, True)]},
@@ -120,6 +133,18 @@ CASOS = [
     {"nome": "Invalid user em sshd-session: aviso", "stream": stream_login("host-sessao", "sshd-session"),
      "linhas": ["Invalid user teste from 192.0.2.10 port 40000"],
      "esperas": [(LOGIN_AVISO, {"host": "host-sessao"}, True), (LOGIN_CRITICO, {"host": "host-sessao"}, False)]},
+    {"nome": "2 conexões com o bloco PAM completo (10 linhas, 6 tentativas): só aviso, NÃO crítico",
+     "stream": stream_login("host-pam"),
+     "linhas": BLOCO_PAM * 2,
+     "esperas": [(LOGIN_AVISO, {"host": "host-pam"}, True), (LOGIN_CRITICO, {"host": "host-pam"}, False)]},
+    {"nome": "12 linhas `pam_unix authentication failure` sem tentativa de senha: nenhum (frase fora do filtro)",
+     "stream": stream_login("host-pamunix"),
+     "linhas": [PAM_UNIX] * 12,
+     "esperas": [(LOGIN_AVISO, {"host": "host-pamunix"}, False), (LOGIN_CRITICO, {"host": "host-pamunix"}, False)]},
+    {"nome": "Failed keyboard-interactive/pam (host com PAM e senha por teclado): aviso",
+     "stream": stream_login("host-kbd"),
+     "linhas": [FALHA_KBD],
+     "esperas": [(LOGIN_AVISO, {"host": "host-kbd"}, True), (LOGIN_CRITICO, {"host": "host-kbd"}, False)]},
 ]
 
 falhas = []
@@ -141,7 +166,7 @@ def imagem(padrao, nome):
 # ---------------------------------------------------------------------------
 # Forma do alvo real
 # ---------------------------------------------------------------------------
-for arq in (LOKI_TEMPLATE, PROM_TEMPLATE, ALERTAS, PLAYBOOK, ALL_YML):
+for arq in (LOKI_TEMPLATE, PROM_TEMPLATE, AM_TEMPLATE, ALERTAS, PLAYBOOK, ALL_YML):
     if not arq.is_file():
         sys.exit(f"✗ {arq.name}: arquivo ausente ({arq.relative_to(REPO)})")
 
@@ -235,7 +260,13 @@ for nome, [r] in ((n, v) for n, v in regras_log.items() if len(v) == 1):
 _esperas = [e for c in CASOS for e in c["esperas"]]
 for nome in regras_log:
     _tem = {d for (b, _, d) in _esperas if b == nome}
-    checar(_tem == {True, False}, f"{nome}: tem caso que dispara e caso que não dispara neste gate")
+    if nome == WATCHDOG:
+        # Sempre dispara: não existe entrada que o apague, então só há caso positivo.
+        checar(_tem == {True}, f"{nome}: tem caso que dispara (e nenhum que não dispare: é `vector(1)`)")
+    else:
+        checar(_tem == {True, False}, f"{nome}: tem caso que dispara e caso que não dispara neste gate")
+checar(WATCHDOG in regras_log and regras_log[WATCHDOG][0]["expr"].strip() == "vector(1)",
+       f"{WATCHDOG} existe e é `vector(1)` (alerta sempre em voo, para o erro de entrega aparecer)")
 _orfaos = {b for (b, _, _) in _esperas} - set(regras_log)
 checar(not _orfaos, f"todo caso aponta para regra que existe (órfãos: {sorted(_orfaos)})")
 
@@ -451,21 +482,28 @@ checar({"seguranca-log", "gate-entrega"} <= _carregados,
 
 empurrar(URL_A, ENTREGA, ["gate entrega"])
 _entregue = False
+_watchdog_chegou = False
 for _ in range(ESPERA // 2):
-    if any(a["labels"].get("alertname") == "GateEntrega" for a in json.loads(get(f"{am_pub}/api/v2/alerts"))):
-        _entregue = True
+    _no_am = {a["labels"].get("alertname") for a in json.loads(get(f"{am_pub}/api/v2/alerts"))}
+    _entregue = "GateEntrega" in _no_am
+    _watchdog_chegou = WATCHDOG in _no_am
+    if _entregue and _watchdog_chegou:
         break
     time.sleep(2)
 checar(_entregue, "o ruler entrega o alerta ao Alertmanager (ruler -> Alertmanager de ponta a ponta)")
+checar(_watchdog_chegou, f"{WATCHDOG} (`vector(1)` em LogQL, no Loki real) chega ao Alertmanager sem nenhum log empurrado")
 _m_a = metricas(URL_A)
 
 # --- B. controle negativo: o defeito de produção (alertmanager_url = localhost) --
+# SÓ as regras reais: nenhum alerta sintético e nenhuma linha empurrada. O único alerta em voo
+# é o `WatchdogLog`, e é ele que faz o Alertmanager inalcançável virar erro de entrega. Sem o
+# watchdog (regra removida) o contador fica em 0 e este caso reprova.
 _pasta_b = raiz()
-regra_sintetica(_pasta_b)
+for _arq in REGRAS_DIR.glob("*.yml"):
+    shutil.copy(_arq, _pasta_b / _arq.name)
 legivel(_pasta_b)
 URL_B = rodar_loki(_pasta_b, alertmanager="http://localhost:9093")
-esperar_grupos(URL_B, {"gate-entrega"})
-empurrar(URL_B, ENTREGA, ["gate entrega"])
+esperar_grupos(URL_B, {"seguranca-log"})
 _erros = 0.0
 _m_b = {}
 for _ in range(ESPERA // 2):
@@ -474,7 +512,8 @@ for _ in range(ESPERA // 2):
     if _erros > 0:
         break
     time.sleep(2)
-checar(_erros > 0, f"controle negativo: alertmanager_url=localhost faz loki_prometheus_notifications_errors_total subir ({_erros:g})")
+checar(_erros > 0, "controle negativo: alertmanager_url=localhost, SÓ com as regras reais (sem alerta de segurança em voo), "
+                   f"faz loki_prometheus_notifications_errors_total subir ({_erros:g})")
 _erros_a = sum(v for _, v in _m_a.get("loki_prometheus_notifications_errors_total", []))
 checar(_erros_a == 0, f"com o Alertmanager saudável o contador de erros de entrega fica em 0 ({_erros_a:g})")
 
@@ -502,6 +541,33 @@ for _ in range(20):
     time.sleep(2)
 checar(_c_codigo == 400 or "seguranca-log" not in _c_carregados,
        f"controle negativo: LogQL inválido é recusado (HTTP {_c_codigo}; grupos carregados {sorted(_c_carregados)})")
+
+# --- D. rota do WatchdogLog no Alertmanager real (amtool da imagem fixada) -----
+# O watchdog tem `severity: aviso`: sem a rota por `alertname` ANTES das de severity ele
+# chegaria ao celular. A rota removida tem de ser detectada.
+_AM_CONFIG = yaml.safe_load(renderizar(AM_TEMPLATE, {}))
+
+
+def receptor(config, **rotulos):
+    pasta = raiz()
+    (pasta / "alertmanager.yml").write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    (pasta / "ntfy-senha").write_text("senha-sintetica-do-gate", encoding="utf-8")
+    legivel(pasta)
+    r = docker("run", "--rm", "-v", f"{pasta}:/etc/alertmanager:ro", "--entrypoint", "amtool", IMG_AM,
+               "config", "routes", "test", "--config.file=/etc/alertmanager/alertmanager.yml",
+               *[f"{k}={v}" for k, v in rotulos.items()])
+    return r.stdout.strip() if r.returncode == 0 else f"ERRO: {(r.stdout + r.stderr).strip()[-300:]}"
+
+
+_sem_rota = copy.deepcopy(_AM_CONFIG)
+_sem_rota["route"]["routes"] = [r for r in _sem_rota["route"]["routes"]
+                                if 'alertname="WatchdogLog"' not in (r.get("matchers") or [])]
+_r_real = receptor(_AM_CONFIG, alertname=WATCHDOG, severity="aviso")
+_r_sab = receptor(_sem_rota, alertname=WATCHDOG, severity="aviso")
+checar(_r_real == "nulo", f"amtool: {WATCHDOG} (severity aviso) vai para o receptor nulo (veio {_r_real})")
+checar(_r_sab == "ntfy-aviso", f"controle negativo: sem a rota do {WATCHDOG} ele cairia no celular (veio {_r_sab})")
+_r_log = receptor(_AM_CONFIG, alertname=LOGIN_CRITICO, severity="critico")
+checar(_r_log == "ntfy-critico", f"amtool: o alerta de log crítico segue para ntfy-critico (veio {_r_log})")
 
 # --- Métricas que o RegraDeLogFalhando vigia: nomes lidos da imagem real ---
 _vistas = set(_m_a) | set(_m_b)

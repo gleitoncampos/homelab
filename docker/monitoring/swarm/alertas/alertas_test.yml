@@ -1243,6 +1243,34 @@ tests:
               summary: "Ruler do Loki com falha"
               description: "O ruler do Loki falha ao avaliar uma regra de log, ao entregar ao Alertmanager ou está sem o grupo seguranca-log carregado: os alertas de log (VLAN interna em porta de risco, falha de login) estão cegos."
 
+  # A entrega PARADA: o `sent_total` existe mas não cresce em 10 min (ruler travado, ou o
+  # `WatchdogLog` removido e nenhum outro alerta em voo). Série presente e constante.
+  - name: RegraDeLogFalhando dispara com a entrega ao Alertmanager parada (sent_total sem crescer)
+    interval: 1m
+    input_series:
+      - series: 'loki_prometheus_notifications_sent_total{job="loki",instance="LOKI",user="fake",alertmanager="http://tasks.monitoring_alertmanager:9093/api/v2/alerts"}'
+        values: "5x30"
+      - series: 'loki_prometheus_rule_group_rules{job="loki",instance="LOKI",user="fake",rule_group="/etc/loki/rules/fake/seguranca.yml;seguranca-log"}'
+        values: "3x30"
+      - series: 'up{job="loki",instance="LOKI"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: RegraDeLogFalhando
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: RegraDeLogFalhando
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: loki
+              instance: LOKI
+              user: fake
+              alertmanager: "http://tasks.monitoring_alertmanager:9093/api/v2/alerts"
+            exp_annotations:
+              summary: "Ruler do Loki com falha"
+              description: "O ruler do Loki falha ao avaliar uma regra de log, ao entregar ao Alertmanager ou está sem o grupo seguranca-log carregado: os alertas de log (VLAN interna em porta de risco, falha de login) estão cegos."
+
   - name: RegraDeLogFalhando dispara com nenhum Alertmanager descoberto
     interval: 1m
     input_series:
@@ -1287,13 +1315,15 @@ tests:
               summary: "Ruler do Loki com falha"
               description: "O ruler do Loki falha ao avaliar uma regra de log, ao entregar ao Alertmanager ou está sem o grupo seguranca-log carregado: os alertas de log (VLAN interna em porta de risco, falha de login) estão cegos."
 
-  - name: RegraDeLogFalhando NÃO dispara com o ruler saudável (grupo carregado, sem falha, Alertmanager descoberto)
+  - name: RegraDeLogFalhando NÃO dispara com o ruler saudável (grupo carregado, sem falha, entrega crescendo, Alertmanager descoberto)
     interval: 1m
     input_series:
       - series: 'loki_prometheus_rule_evaluation_failures_total{job="loki",instance="LOKI",user="fake",rule_group="/etc/loki/rules/fake/seguranca.yml;seguranca-log"}'
         values: "0x30"
       - series: 'loki_prometheus_notifications_errors_total{job="loki",instance="LOKI",user="fake",alertmanager="http://tasks.monitoring_alertmanager:9093/api/v2/alerts"}'
         values: "0x30"
+      - series: 'loki_prometheus_notifications_sent_total{job="loki",instance="LOKI",user="fake",alertmanager="http://tasks.monitoring_alertmanager:9093/api/v2/alerts"}'
+        values: "0+1x30"
       - series: 'loki_prometheus_notifications_alertmanagers_discovered{job="loki",instance="LOKI",user="fake"}'
         values: "1x30"
       - series: 'loki_prometheus_rule_group_rules{job="loki",instance="LOKI",user="fake",rule_group="/etc/loki/rules/fake/seguranca.yml;seguranca-log"}'
@@ -1316,12 +1346,16 @@ tests:
         exp_alerts: []
 
   # ---------------------------------------------------------------- CrowdSec
-  # `for: 0m` e passo de 15 s (grupo crítico): o alerta sai no primeiro ciclo com valor > 0.
+  # `for: 0m` e passo de 15 s (grupo crítico): o alerta sai no primeiro ciclo com valor > 0,
+  # desde que o arquivo do coletor seja recente (`opnsense_crowdsec_metrics_generated_seconds`,
+  # fixo em 0 aqui: aos 30 s o arquivo tem 30 s).
   - name: CrowdSecDetectou dispara no primeiro ciclo com alerta local
     interval: 15s
     input_series:
       - series: 'opnsense_crowdsec_alertas_locais{job="opnsense",instance="FW",janela="10m"}'
         values: "0 0 2 2 2 2"
+      - series: 'opnsense_crowdsec_metrics_generated_seconds{job="opnsense",instance="FW"}'
+        values: "0x6"
     alert_rule_test:
       - eval_time: 15s
         alertname: CrowdSecDetectou
@@ -1343,8 +1377,37 @@ tests:
     input_series:
       - series: 'opnsense_crowdsec_alertas_locais{job="opnsense",instance="FW",janela="10m"}'
         values: "0x40"
+      - series: 'opnsense_crowdsec_metrics_generated_seconds{job="opnsense",instance="FW"}'
+        values: "0x40"
     alert_rule_test:
       - eval_time: 5m
+        alertname: CrowdSecDetectou
+        exp_alerts: []
+
+  # O `cscli` parou depois de uma detecção: o coletor não escreve, o textfile segue servindo
+  # `2` e o arquivo envelhece (generated fixo em 0). Aos 2 min o arquivo ainda é recente e o
+  # alerta está lá; aos 10 min (600 s > 300 s) o crítico SOLTA (quem avisa é o
+  # CrowdSecTextfileParado). Mesmos dados nos dois instantes: só a idade do arquivo muda.
+  - name: CrowdSecDetectou NÃO fica preso com o arquivo velho (cscli parado depois de uma detecção)
+    interval: 15s
+    input_series:
+      - series: 'opnsense_crowdsec_alertas_locais{job="opnsense",instance="FW",janela="10m"}'
+        values: "2x60"
+      - series: 'opnsense_crowdsec_metrics_generated_seconds{job="opnsense",instance="FW"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: CrowdSecDetectou
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: opnsense
+              instance: FW
+              janela: 10m
+            exp_annotations:
+              summary: "CrowdSec detectou ataque em FW"
+              description: "O CrowdSec de FW registrou 2 alerta(s) local(is) nos últimos 10 minutos, fora a lista da comunidade. Veja com `cscli alerts list` no firewall."
+      - eval_time: 10m
         alertname: CrowdSecDetectou
         exp_alerts: []
 

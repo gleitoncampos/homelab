@@ -20,6 +20,12 @@ route:
     - matchers:
         - alertname="Watchdog"
       receiver: nulo
+    # Mesma razão, para o `WatchdogLog` do ruler do Loki (alertas-log/seguranca.yml): sempre
+    # dispara, existe para o RegraDeLogFalhando ver o Alertmanager inalcançável, e nunca
+    # deve tocar o celular. Provada por `make gates-alertas-log` (amtool routes test).
+    - matchers:
+        - alertname="WatchdogLog"
+      receiver: nulo
     - matchers:
         - severity="critico"
       receiver: ntfy-critico
@@ -47,8 +53,9 @@ inhibit_rules:
     equal: [instance]
 
 receivers:
-  # Destino do Watchdog: recebe e descarta. O Watchdog existe para provar que a
-  # cadeia Prometheus -> Alertmanager está viva, não para tocar o celular.
+  # Destino do Watchdog e do WatchdogLog: recebe e descarta. Eles existem para provar que a
+  # cadeia Prometheus -> Alertmanager (e ruler do Loki -> Alertmanager) está viva, não para
+  # tocar o celular.
   - name: nulo
   - name: ntfy-critico
     webhook_configs:

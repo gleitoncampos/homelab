@@ -43,15 +43,22 @@ groups:
 
       # Falha de autenticação por host, em janela de 5 minutos: `sshd`/`sshd-session` (SSH) e
       # `audit` (login na GUI do OPNsense). "Accepted publickey" não casa o filtro: um host que
-      # recebe login por chave de rotina tem centenas por dia, e isso não é falha. A frase da
-      # falha na GUI ("Web GUI authentication error") veio de um log real, mas o gate só prova
-      # as frases do SSH.
+      # recebe login por chave de rotina tem centenas por dia, e isso não é falha.
+      # ⚠️ UMA linha por tentativa. No padrão PAM do Debian, uma conexão com senha errada
+      # escreve ~5 linhas (`pam_unix ... authentication failure`, 3x `Failed password` e
+      # `PAM 2 more authentication failures`), então contar `authentication failure` fazia 2
+      # conexões somarem 10 linhas e dispararem o crítico. O filtro pega só a linha que o
+      # sshd escreve por tentativa: `Failed password` (senha), `Failed keyboard-interactive/pam`
+      # (host com `kbdinteractiveauthentication yes`/PAM, onde a senha não sai como
+      # `Failed password`) e `Invalid user` (usuário inexistente). Para o `audit` fica a frase da
+      # GUI ("Web GUI authentication error"), uma por tentativa; ela veio de um log real, mas o
+      # gate só prova as frases do SSH.
       # `LoginFalhou` (aviso) cobre de 1 a 9 falhas; a partir de 10 vira `LoginRajada` (crítico)
       # e o `unless` tira o aviso, para o mesmo host não gerar dois alertas.
       - alert: LoginRajada
         expr: |
           sum by (host) (count_over_time({job="syslog", service=~"sshd|sshd-session|audit"}
-            |~ "Failed password|Invalid user|authentication failure|Web GUI authentication error" [5m])) >= 10
+            |~ "Failed (password|keyboard-interactive/pam)|Invalid user|Web GUI authentication error" [5m])) >= 10
         for: 0m
         labels:
           severity: critico
@@ -62,13 +69,29 @@ groups:
       - alert: LoginFalhou
         expr: |
           sum by (host) (count_over_time({job="syslog", service=~"sshd|sshd-session|audit"}
-            |~ "Failed password|Invalid user|authentication failure|Web GUI authentication error" [5m])) > 0
+            |~ "Failed (password|keyboard-interactive/pam)|Invalid user|Web GUI authentication error" [5m])) > 0
           unless
           sum by (host) (count_over_time({job="syslog", service=~"sshd|sshd-session|audit"}
-            |~ "Failed password|Invalid user|authentication failure|Web GUI authentication error" [5m])) >= 10
+            |~ "Failed (password|keyboard-interactive/pam)|Invalid user|Web GUI authentication error" [5m])) >= 10
         for: 0m
         labels:
           severity: aviso
         annotations:
           summary: "Falha de login em {{ $labels.host }}"
           description: "O host {{ $labels.host }} registrou falha de login (senha errada, usuário inexistente ou erro de autenticação) nos últimos 5 minutos."
+
+      # Sempre dispara (`vector(1)`): mantém um alerta em voo no ruler. Sem ele, o Alertmanager
+      # inalcançável só vira erro de entrega quando há um alerta de segurança para entregar, e
+      # `loki_prometheus_notifications_alertmanagers_discovered` fica em 1 com a URL estática. Com
+      # ele, `loki_prometheus_notifications_errors_total` sobe a cada ciclo e o RegraDeLogFalhando
+      # acusa. O Alertmanager o roteia ao receptor `nulo` (nada toca o celular), no molde do
+      # `Watchdog` do Prometheus. `severity: aviso` só porque o gate exige severidade válida em
+      # toda regra; é a rota por `alertname` (antes das de severity) que o segura.
+      - alert: WatchdogLog
+        expr: vector(1)
+        for: 0m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "WatchdogLog: a cadeia ruler do Loki -> Alertmanager está viva"
+          description: "Alerta que dispara sempre. Se a entrega dele ao Alertmanager falha, o RegraDeLogFalhando acusa: os alertas de log não chegam."

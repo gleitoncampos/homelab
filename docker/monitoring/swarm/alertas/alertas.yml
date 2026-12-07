@@ -165,8 +165,15 @@ groups:
       # Detecção LOCAL do CrowdSec (crowdsec_metrics.sh.j2 conta os alertas dos últimos 10 min
       # que não são só da lista da comunidade). `for: 0m`: detecção é evento, não espera. O
       # valor sobe no primeiro ciclo do cron e cai 10 min depois do último alerta do CrowdSec.
+      # ⚠️ O `and on (instance)` com a idade do arquivo (< 300 s): o coletor NÃO escreve quando
+      # o `cscli` falha, e o textfile serve o último valor para sempre. Sem esse corte, uma
+      # detecção seguida de `cscli` parado deixaria este crítico preso em > 0. Com o arquivo
+      # velho quem avisa é o CrowdSecTextfileParado (aviso).
       - alert: CrowdSecDetectou
-        expr: opnsense_crowdsec_alertas_locais > 0
+        expr: |
+          (opnsense_crowdsec_alertas_locais > 0)
+            and on (instance)
+          (time() - opnsense_crowdsec_metrics_generated_seconds < 300)
         for: 0m
         labels:
           severity: critico
@@ -416,18 +423,25 @@ groups:
 
       # O ruler do Loki quebrado é silencioso: regra inválida, Alertmanager inalcançável e
       # diretório de regras vazio não dão erro visível, e os alertas de log simplesmente
-      # deixam de chegar. Três causas, na ordem do `or`: falha ao AVALIAR uma regra; falha ao
+      # deixam de chegar. Causas, na ordem do `or`: falha ao AVALIAR uma regra; falha ao
       # ENTREGAR ao Alertmanager (o defeito de produção era `alertmanager_url` em localhost) ou
-      # Alertmanager não descoberto; e grupo `seguranca-log` AUSENTE com o Loki de pé (o `up`
-      # evita duplicar o AlvoFora). Os nomes das métricas são conferidos pelo gates-alertas-log
-      # contra o /metrics da imagem do Loki do compose, a cada rodada. A entrega só aparece em
-      # `notifications_errors_total` quando há alerta para entregar: a prova de ponta a ponta
-      # é o gate (e, em produção, o alerta sintético depois do apply).
+      # Alertmanager não descoberto; entrega PARADA (`sent_total` sem crescer em 10 min); e grupo
+      # `seguranca-log` AUSENTE com o Loki de pé (o `up` evita duplicar o AlvoFora). Os nomes das
+      # métricas são conferidos pelo gates-alertas-log contra o /metrics da imagem do Loki do
+      # compose, a cada rodada.
+      # ⚠️ A entrega só aparece em `notifications_errors_total` quando há alerta para entregar.
+      # Por isso o grupo `seguranca-log` tem o `WatchdogLog` (`vector(1)`, sempre disparando, roteado
+      # ao receptor `nulo`): ele mantém sempre um alerta em voo, e o Alertmanager inalcançável vira
+      # erro de notificação mesmo sem nenhum alerta de segurança. A prova é o gate (só as regras
+      # reais, Alertmanager em localhost, erro sobe) e, em produção, o alerta sintético depois do
+      # apply.
       - alert: RegraDeLogFalhando
         expr: |
           (increase(loki_prometheus_rule_evaluation_failures_total[10m]) > 0)
             or
           (increase(loki_prometheus_notifications_errors_total[10m]) > 0)
+            or
+          (increase(loki_prometheus_notifications_sent_total[10m]) == 0)
             or
           (loki_prometheus_notifications_alertmanagers_discovered == 0)
             or
