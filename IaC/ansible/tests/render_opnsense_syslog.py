@@ -71,6 +71,13 @@ if len(remotos) == 1:
             ("lista antiga", ANTIGOS)):
         checar(avaliar(lista) != [], f"controle negativo: lista {sab} reprova")
 
+# O `rc.reload_all` não regenera o syslog-ng a partir do config.xml: sem a task que
+# recarrega o template `OPNsense/Syslog`, a lista acima nunca chega ao firewall
+# (07/12/2026: config.xml com sshd, syslog-ng com o arquivo antigo).
+PLAYBOOK = (RAIZ / "playbooks/network/01-opnsense-setup.yml").read_text(encoding="utf-8")
+checar("configctl template reload OPNsense/Syslog && configctl syslog restart" in PLAYBOOK,
+       "o 01 regenera o template do syslog e reinicia o syslog-ng")
+
 print()
 if falhas:
     sys.exit(f"✗ render-opnsense-syslog: {len(falhas)} falha(s)")
