@@ -127,6 +127,27 @@
         mode: '0644'
       register: regras_alertas
 
+    # As regras de LOG moram no ruler do Loki, não no Prometheus, no molde acima:
+    # diretório inteiro e ANTES do deploy (o compose monta `/srv/containers/loki/rules`).
+    # O destino leva `fake/` porque o Loki com `auth_enabled: false` usa o tenant `fake`:
+    # regra em outro diretório é ignorada sem erro. Troca de regra entra no recriar abaixo.
+    - name: Criar o diretório das regras de log do Loki (ruler)
+      ansible.builtin.file:
+        path: /srv/containers/loki/rules/fake
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Entregar as regras de log do Loki (ruler)  # noqa: no-relative-paths
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../../docker/monitoring/swarm/alertas-log/"
+        dest: /srv/containers/loki/rules/fake/
+        owner: root
+        group: root
+        mode: '0644'
+      register: regras_alertas_log
+
     # O Alertmanager roda como `nobody` (65534:65534 na imagem fixada no compose,
     # MEDIDO com `docker run --entrypoint id`; o gates-alertas confere o número
     # contra a imagem a cada rodada). Dono errado aqui não dá erro de deploy: o
@@ -258,10 +279,12 @@
       # `regras_alertas` é a cópia de um DIRETÓRIO: devolve um dicionário só
       # (`changed` agregado), sem `results` nem `item`. Entra como um resultado
       # sintético com a forma dos outros, mapeado para o `prometheus`. O mesmo vale
-      # para `senha_alertmanager` e `ntfy_servidor` (arquivos fora de `monitoring_sidecar_files`).
+      # para `regras_alertas_log` (mapeado para o `loki`), `senha_alertmanager` e
+      # `ntfy_servidor` (arquivos fora de `monitoring_sidecar_files`).
       loop: >-
         {{ (sidecar_render.results | default([]) + sidecar_copia.results | default([])
             + [{'changed': regras_alertas.changed | default(false), 'item': {'servico': 'prometheus'}},
+               {'changed': regras_alertas_log.changed | default(false), 'item': {'servico': 'loki'}},
                {'changed': senha_alertmanager.changed | default(false), 'item': {'servico': 'alertmanager'}},
                {'changed': ntfy_servidor.changed | default(false), 'item': {'servico': 'ntfy'}}])
            | selectattr('changed')

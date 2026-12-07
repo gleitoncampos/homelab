@@ -1185,3 +1185,132 @@ tests:
       - eval_time: 15m
         alertname: NobreakTrocarBateria
         exp_alerts: []
+
+  # ---------------------------------------------------------------- Ruler do Loki
+  # Passo de 1 min = o scrape do job `loki`. Os rótulos `user` e `rule_group` são os que o
+  # ruler põe nas métricas. Em toda condição o grupo `seguranca-log` está carregado e o Loki
+  # de pé, para que cada caso prove UMA causa (a ausência do grupo é caso à parte). A
+  # condição verdadeira desde o minuto 0 e `for: 5m` fazem o alerta sair a partir do 5.
+  - name: RegraDeLogFalhando dispara com falha de avaliação de regra
+    interval: 1m
+    input_series:
+      - series: 'loki_prometheus_rule_evaluation_failures_total{job="loki",instance="LOKI",user="fake",rule_group="/etc/loki/rules/fake/seguranca.yml;seguranca-log"}'
+        values: "0+1x30"
+      - series: 'loki_prometheus_rule_group_rules{job="loki",instance="LOKI",user="fake",rule_group="/etc/loki/rules/fake/seguranca.yml;seguranca-log"}'
+        values: "3x30"
+      - series: 'up{job="loki",instance="LOKI"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: RegraDeLogFalhando
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: RegraDeLogFalhando
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: loki
+              instance: LOKI
+              user: fake
+              rule_group: "/etc/loki/rules/fake/seguranca.yml;seguranca-log"
+            exp_annotations:
+              summary: "Ruler do Loki com falha"
+              description: "O ruler do Loki falha ao avaliar uma regra de log, ao entregar ao Alertmanager ou está sem o grupo seguranca-log carregado: os alertas de log (VLAN interna em porta de risco, falha de login) estão cegos."
+
+  - name: RegraDeLogFalhando dispara com falha de entrega ao Alertmanager
+    interval: 1m
+    input_series:
+      - series: 'loki_prometheus_notifications_errors_total{job="loki",instance="LOKI",user="fake",alertmanager="http://tasks.monitoring_alertmanager:9093/api/v2/alerts"}'
+        values: "0+1x30"
+      - series: 'loki_prometheus_rule_group_rules{job="loki",instance="LOKI",user="fake",rule_group="/etc/loki/rules/fake/seguranca.yml;seguranca-log"}'
+        values: "3x30"
+      - series: 'up{job="loki",instance="LOKI"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: RegraDeLogFalhando
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: RegraDeLogFalhando
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: loki
+              instance: LOKI
+              user: fake
+              alertmanager: "http://tasks.monitoring_alertmanager:9093/api/v2/alerts"
+            exp_annotations:
+              summary: "Ruler do Loki com falha"
+              description: "O ruler do Loki falha ao avaliar uma regra de log, ao entregar ao Alertmanager ou está sem o grupo seguranca-log carregado: os alertas de log (VLAN interna em porta de risco, falha de login) estão cegos."
+
+  - name: RegraDeLogFalhando dispara com nenhum Alertmanager descoberto
+    interval: 1m
+    input_series:
+      - series: 'loki_prometheus_notifications_alertmanagers_discovered{job="loki",instance="LOKI",user="fake"}'
+        values: "0x30"
+      - series: 'loki_prometheus_rule_group_rules{job="loki",instance="LOKI",user="fake",rule_group="/etc/loki/rules/fake/seguranca.yml;seguranca-log"}'
+        values: "3x30"
+      - series: 'up{job="loki",instance="LOKI"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: RegraDeLogFalhando
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: RegraDeLogFalhando
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: loki
+              instance: LOKI
+              user: fake
+            exp_annotations:
+              summary: "Ruler do Loki com falha"
+              description: "O ruler do Loki falha ao avaliar uma regra de log, ao entregar ao Alertmanager ou está sem o grupo seguranca-log carregado: os alertas de log (VLAN interna em porta de risco, falha de login) estão cegos."
+
+  - name: RegraDeLogFalhando dispara com o Loki de pé e sem o grupo seguranca-log carregado
+    interval: 1m
+    input_series:
+      # Só o `up`: nenhuma série de `loki_prometheus_rule_group_rules` (arquivo ausente, tenant errado).
+      - series: 'up{job="loki",instance="LOKI"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: RegraDeLogFalhando
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: RegraDeLogFalhando
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+            exp_annotations:
+              summary: "Ruler do Loki com falha"
+              description: "O ruler do Loki falha ao avaliar uma regra de log, ao entregar ao Alertmanager ou está sem o grupo seguranca-log carregado: os alertas de log (VLAN interna em porta de risco, falha de login) estão cegos."
+
+  - name: RegraDeLogFalhando NÃO dispara com o ruler saudável (grupo carregado, sem falha, Alertmanager descoberto)
+    interval: 1m
+    input_series:
+      - series: 'loki_prometheus_rule_evaluation_failures_total{job="loki",instance="LOKI",user="fake",rule_group="/etc/loki/rules/fake/seguranca.yml;seguranca-log"}'
+        values: "0x30"
+      - series: 'loki_prometheus_notifications_errors_total{job="loki",instance="LOKI",user="fake",alertmanager="http://tasks.monitoring_alertmanager:9093/api/v2/alerts"}'
+        values: "0x30"
+      - series: 'loki_prometheus_notifications_alertmanagers_discovered{job="loki",instance="LOKI",user="fake"}'
+        values: "1x30"
+      - series: 'loki_prometheus_rule_group_rules{job="loki",instance="LOKI",user="fake",rule_group="/etc/loki/rules/fake/seguranca.yml;seguranca-log"}'
+        values: "3x30"
+      - series: 'up{job="loki",instance="LOKI"}'
+        values: "1x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: RegraDeLogFalhando
+        exp_alerts: []
+
+  - name: RegraDeLogFalhando NÃO dispara com o Loki fora do ar (quem avisa é o AlvoFora)
+    interval: 1m
+    input_series:
+      - series: 'up{job="loki",instance="LOKI"}'
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: RegraDeLogFalhando
+        exp_alerts: []

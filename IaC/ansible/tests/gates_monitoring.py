@@ -325,11 +325,12 @@ if None not in (_i_dir, _i_copia, _i_deploy, _i_recria):
     _loop = _tarefas[_i_recria]["loop"]
     checar(bool(_reg) and _reg in _loop, "o loop do recriar consome o registro da cópia das regras")
 
-    def _recria(regras_changed, render_changed=False, senha_changed=False, ntfy_changed=False):
+    def _recria(regras_changed, render_changed=False, senha_changed=False, ntfy_changed=False, log_changed=False):
         ctx = {"sidecar_render": {"results": [{"changed": render_changed, "item": {"servico": "prometheus"}}]},
                "sidecar_copia": {"results": [{"changed": False, "item": {"servico": "loki"}}]},
                "senha_alertmanager": {"changed": senha_changed},
                "ntfy_servidor": {"changed": ntfy_changed},
+               "regras_alertas_log": {"changed": log_changed},
                _reg: {"changed": regras_changed}}
         expr = _loop.strip().removeprefix("{{").removesuffix("}}")
         return Environment().compile_expression(expr)(**ctx)
@@ -340,6 +341,7 @@ if None not in (_i_dir, _i_copia, _i_deploy, _i_recria):
         checar(_recria(True, True) == ["prometheus"], "regra e prometheus.yml mudaram juntos: recria prometheus UMA vez")
         checar(_recria(False, False, True) == ["alertmanager"], f"senha do ntfy mudou: recria alertmanager (veio {_recria(False, False, True)!r})")
         checar(_recria(False, False, False, True) == ["ntfy"], f"server.yml do ntfy mudou: recria ntfy (veio {_recria(False, False, False, True)!r})")
+        checar(_recria(False, log_changed=True) == ["loki"], f"regra de log mudou: recria loki (veio {_recria(False, log_changed=True)!r})")
 
 # Executa os includes reais em --check com rede bloqueada. No modo normal,
 # substitui só os arquivos incluídos por marcadores locais, sem API nem Docker.

@@ -1,0 +1,15 @@
+# Regras de alerta de LOG do ruler do Loki (grupo `seguranca-log`).
+#
+# O ruler avalia LogQL sobre o syslog e entrega ao Alertmanager da stack `monitoring`, que
+# roteia pelo rótulo `severity` (`critico` acorda, `aviso` lê quando puder), como as regras
+# de métrica de `../alertas/alertas.yml`. Testadas por `make gates-alertas-log`, que sobe a
+# imagem do Loki do compose, empurra linhas de log e confere "dispara" e "não dispara".
+#
+# ⚠️ Entregues em /srv/containers/loki/rules/fake/ pelo playbook 03: `fake` é o tenant do Loki
+# com `auth_enabled: false`. O `interval` abaixo (1m) vale por grupo e vence o do ruler.
+# Nenhum IP, usuário ou e-mail no texto dos alertas: o rótulo que identifica o evento
+# (interface, porta, host) já basta, e o log de produção carrega dado pessoal.
+groups:
+  - name: seguranca-log
+    interval: 1m
+    rules: []
