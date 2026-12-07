@@ -1,13 +1,14 @@
 # Gerado pelo Ansible (07-nut-ups.yml). Acorda por Wake-on-LAN os nós que não
 # respondem ao ping. Disparado no boot (WantedBy) e no ONLINE (pelo
-# iac-nut-convidados, via fila).
+# iac-nut-convidados, via fila). Type=exec: o script acompanha o alvo por minutos
+# e um oneshot seguraria o multi-user.target durante o boot.
 [Unit]
 Description=Wake-on-LAN dos nós que este nó religa depois da queda de energia
 Wants=network-online.target
 After=network-online.target
 
 [Service]
-Type=oneshot
+Type=exec
 ExecStart=/usr/local/sbin/iac-nut-wol
 
 [Install]

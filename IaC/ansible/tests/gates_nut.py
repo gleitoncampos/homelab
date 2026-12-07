@@ -284,10 +284,11 @@ if shutil.which("sh"):
 
 # ---------------------------------------------------------------------------
 # Vigia de carga: roda o script REAL (renderizado) com upsc, logger, systemctl,
-# shutdown e sleep falsos na frente do PATH — nada aqui toca o NUT nem desliga
-# a máquina. A decisão (`decidir`) é função pura, testada sem laço.
+# timeout, shutdown e sleep falsos na frente do PATH — nada aqui toca o NUT nem
+# desliga a máquina. A decisão (`decidir`) é função pura, testada sem laço.
+# Limites sintéticos (25 e 55), nunca os do nó real.
 print("vigia de carga do nobreak:")
-VIGIA = {"inventory_hostname": "no-sintetico", "nut_parar_carga_pct": {"no-sintetico": 30},
+VIGIA = {"inventory_hostname": "no-sintetico", "nut_parar_carga_pct": {"no-sintetico": 25},
          "nut_vigia_dry_run": False, "nut_ups_name": "nobreak", "nut_is_primary": True,
          "nut_primary_address": "192.0.2.10", "nut_prefix": "/usr/local",
          "nut_iac_estado": "/run/nut-iac-sintetico/convidados-parados"}
@@ -307,9 +308,12 @@ def decidir(status, carga, limite):
     return r.stdout.strip()
 
 
+# O `timeout` falso só registra a chamada (com os argumentos) e devolve RC_TIMEOUT:
+# o gate confere que o vigia espera a parada (sem --no-block) e por no máximo 180 s.
 FAKES = {"logger": 'echo "$*" >> "$LOG"\n',
          "systemctl": 'echo "systemctl $*" >> "$CHAMADAS"\n',
-         "shutdown": 'echo "shutdown $*" >> "$CHAMADAS"\n',
+         "timeout": 'echo "timeout $*" >> "$CHAMADAS"\nexit "${RC_TIMEOUT:-0}"\n',
+         "shutdown": 'echo "shutdown $*" >> "$CHAMADAS"\nexit "${RC_SHUTDOWN:-0}"\n',
          "sleep": "exit 0\n"}
 # Uma leitura por chamada, na ordem do arquivo $SEQ ("STATUS|CARGA" ou FALHA); a última se repete.
 UPSC_FALSO = ('n=$(cat "$SEQ.n" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$SEQ.n"\n'
@@ -318,7 +322,7 @@ UPSC_FALSO = ('n=$(cat "$SEQ.n" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > 
               'printf "battery.charge.low: 10\\nups.status: %s\\nbattery.charge: %s\\n" "${linha%%|*}" "${linha#*|}"\n')
 
 
-def rodar_vigia(leituras, ciclos, **extra):
+def rodar_vigia(leituras, ciclos, rc_timeout=0, rc_shutdown=0, **extra):
     """Roda o vigia por `ciclos` voltas; devolve (rc, log, chamadas, fila, trava)."""
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
@@ -333,7 +337,8 @@ def rodar_vigia(leituras, ciclos, **extra):
         script = d / "vigia.sh"
         script.write_text(vigia_texto(nut_prefix=str(d / "prefix"), nut_iac_run_dir=str(d / "run"), **extra), encoding="utf-8")
         env = dict(os.environ, PATH=f"{d / 'bin'}:/usr/bin:/bin", LOG=str(d / "log"), CHAMADAS=str(d / "chamadas"),
-                   SEQ=str(d / "seq"), IAC_NUT_VIGIA_CICLOS=str(ciclos))
+                   SEQ=str(d / "seq"), IAC_NUT_VIGIA_CICLOS=str(ciclos),
+                   RC_TIMEOUT=str(rc_timeout), RC_SHUTDOWN=str(rc_shutdown))
         rc = subprocess.run(["/bin/sh", str(script)], capture_output=True, text=True, env=env, timeout=20).returncode
         lido = lambda n: (d / n).read_text(encoding="utf-8").splitlines() if (d / n).exists() else []
         return rc, lido("log"), lido("chamadas"), {p.name for p in (d / "run/fila").iterdir()}, (d / "run/vigia-disparou").exists()
@@ -343,34 +348,66 @@ def desligamentos(chamadas):
     return sum(1 for c in chamadas if c.startswith("shutdown"))
 
 
+STOPALL = "timeout 180 systemctl start iac-nut-convidados.service"
+
 if shutil.which("sh"):
-    TABELA = [("OL", 20, 30, "ficar"), ("OL CHRG", 10, 30, "ficar"), ("OB DISCHRG", 31, 30, "ficar"),
-              ("OB DISCHRG", 30, 30, "parar"), ("OB DISCHRG", 49, 50, "parar"), ("OB DISCHRG", 51, 50, "ficar"),
-              ("OB DISCHRG LB", 5, 30, "parar"), ("", 30, 30, "invalido"), ("FSD", 10, 30, "invalido"),
-              ("OB", "", 30, "invalido"), ("OB", "abc", 30, "invalido"), ("OB", 20, "", "invalido")]
+    TABELA = [("OL", 20, 25, "ficar"), ("OL CHRG", 10, 25, "ficar"), ("OB DISCHRG", 26, 25, "ficar"),
+              ("OB DISCHRG", 25, 25, "parar"), ("OB DISCHRG", 54, 55, "parar"), ("OB DISCHRG", 56, 55, "ficar"),
+              ("OB DISCHRG LB", 5, 25, "parar"), ("", 25, 25, "invalido"), ("FSD", 10, 25, "invalido"),
+              ("OB", "", 25, "invalido"), ("OB", "abc", 25, "invalido"), ("OB", 20, "", "invalido")]
     for st, ch, lim, esperado in TABELA:
         obtido = decidir(st, ch, lim)
         checar(obtido == esperado, f"decidir('{st}', {ch!r}, {lim!r}) = {esperado} (obtido {obtido})")
 
     rc, log, ch, fila, trava = rodar_vigia(["OL CHRG|20"], 3)
     checar(rc == 0 and desligamentos(ch) == 0 and not fila and not trava, "OL com 20% não para nada")
-    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|31"], 3)
-    checar(rc == 0 and desligamentos(ch) == 0 and not fila and not trava, "OB com 31% e limite 30 não para nada")
-    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|30"], 2)
+    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|26"], 3)
+    checar(rc == 0 and desligamentos(ch) == 0 and not fila and not trava, "OB com 26% e limite 25 não para nada")
+    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|25"], 2)
     checar(desligamentos(ch) == 1 and fila == {"parar"} and trava,
-           f"OB com 30% e limite 30 para: pede stopall na fila, grava a trava, desliga ({ch})")
+           f"OB com 25% e limite 25 para: pede stopall na fila, grava a trava, desliga ({ch})")
     _ord = [i for i, c in enumerate(ch) if "iac-nut-convidados.service" in c or c.startswith("shutdown")]
     checar(len(_ord) == 2 and "iac-nut-convidados.service" in ch[_ord[0]] and ch[_ord[1]].startswith("shutdown"),
            "o stopall (iac-nut-convidados.service) vem antes do shutdown")
-    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|49"], 2, nut_parar_carga_pct={"no-sintetico": 50})
-    checar(desligamentos(ch) == 1, "OB com 49% e limite 50 (o nó de limite maior) para")
-    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|49"], 2, nut_parar_carga_pct={"no-sintetico": 30})
-    checar(desligamentos(ch) == 0, "OB com 49% e limite 30 (o nó de limite menor) não para: o limite é o do nó")
-    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|45", "OB DISCHRG|30", "OB DISCHRG|25", "OB DISCHRG|20"], 6)
+    checar(ch[_ord[0]] == STOPALL and not any("--no-block" in c for c in ch),
+           f"o vigia ESPERA o stopall terminar (systemctl start sem --no-block) e por no máximo 180 s ({ch[_ord[0]]})")
+    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|54"], 2, nut_parar_carga_pct={"no-sintetico": 55})
+    checar(desligamentos(ch) == 1, "OB com 54% e limite 55 (o nó de limite maior) para")
+    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|54"], 2, nut_parar_carga_pct={"no-sintetico": 25})
+    checar(desligamentos(ch) == 0, "OB com 54% e limite 25 (o nó de limite menor) não para: o limite é o do nó")
+    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|40", "OB DISCHRG|25", "OB DISCHRG|22", "OB DISCHRG|20"], 6)
     checar(desligamentos(ch) == 1 and sum("iac-nut-convidados" in c for c in ch) == 1,
            f"dispara uma vez só mesmo com a carga continuando abaixo do limite ({desligamentos(ch)} desligamentos)")
-    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|31.0", "OB DISCHRG|29.9"], 3)
-    checar(desligamentos(ch) == 1, "carga decimal do upsc (31.0 / 29.9) é lida pela parte inteira")
+    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|26.0", "OB DISCHRG|24.9"], 3)
+    checar(desligamentos(ch) == 1, "carga decimal do upsc (26.0 / 24.9) é lida pela parte inteira")
+
+    # A energia volta DURANTE o stopall: a segunda leitura (depois do stopall) já é OL.
+    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|20", "OL CHRG|50"], 2)
+    checar(desligamentos(ch) == 0 and not trava and any("energia voltou" in l for l in log),
+           f"energia volta durante o stopall: NÃO desliga, apaga a trava e loga ({desligamentos(ch)} desligamentos, trava={trava})")
+    checar(STOPALL in ch and fila == {"parar"},
+           "energia volta durante o stopall: o pedido de parada já tinha sido feito (o religar-convidados religa)")
+    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|20", "OB DISCHRG|19"], 2)
+    checar(desligamentos(ch) == 1 and trava and not any("energia voltou" in l for l in log),
+           "ainda em bateria depois do stopall: desliga")
+    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|20", "FALHA"], 2)
+    checar(desligamentos(ch) == 1, "upsc falhando depois do stopall (bateria no limite): desliga, não presume que a energia voltou")
+    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|20", "OL CHRG|50", "OB DISCHRG|20", "OB DISCHRG|18"], 4)
+    checar(desligamentos(ch) == 1 and sum(STOPALL == c for c in ch) == 2,
+           "trava apagada com a volta da energia: uma queda nova no mesmo boot dispara de novo")
+
+    # Timeout do stopall: o shutdown sai mesmo assim.
+    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|20"], 2, rc_timeout=124)
+    checar(desligamentos(ch) == 1 and any("não terminou em 180 s" in l and "rc=124" in l for l in log),
+           "stopall estourou os 180 s (rc 124): loga e desliga mesmo assim")
+
+    # Shutdown: o rc é logado; se falhou, a trava é apagada e o laço tenta de novo.
+    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|20"], 3, rc_shutdown=1)
+    checar(desligamentos(ch) == 3 and not trava and any("rc=1" in l and "shutdown" in l for l in log),
+           f"shutdown falhou (rc 1): loga o rc, apaga a trava e tenta de novo a cada ciclo ({desligamentos(ch)} tentativas)")
+    rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|20"], 3)
+    checar(desligamentos(ch) == 1 and trava and any("shutdown -h +0 saiu com rc=0" in l for l in log),
+           "shutdown ok: loga rc=0 e a trava continua (dispara uma vez só)")
 
     rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|20", "OB DISCHRG|20", "OL CHRG|50", "OB DISCHRG|20"], 5,
                                            nut_vigia_dry_run=True)
@@ -385,6 +422,10 @@ if shutil.which("sh"):
            f"o erro de leitura é logado só quando muda ({len(log)} linhas)")
     rc, log, ch, fila, trava = rodar_vigia(["FALHA", "OB DISCHRG|20"], 3)
     checar(desligamentos(ch) == 1, "depois de uma leitura que falhou, o vigia volta a decidir")
+    # A prova do passo 6 no journal: "leitura ok" na primeira leitura e na volta de um erro.
+    rc, log, ch, fila, trava = rodar_vigia(["FALHA", "OL CHRG|50", "OL CHRG|50", "FALHA", "OL CHRG|50"], 5)
+    checar(sum("leitura ok" in l for l in log) == 2 and sum("falhou" in l for l in log) == 2,
+           f"journal: 'leitura ok' na primeira leitura boa e na volta de cada erro, erro logado ao mudar ({log})")
 
     for _ruim in ("", 0, 100, "abc"):
         rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|1"], 2, nut_parar_carga_pct={"no-sintetico": _ruim})
@@ -466,14 +507,14 @@ def exigir_ansible(o_que):
 if _t_lim is not None and exigir_ansible("o assert do limite"):
     # `inventory_hostname` de `-i localhost,` é "localhost".
     for rotulo, variaveis, deve_passar in (
-            ("limite do nó presente", {"nut_parar_carga_pct": {"localhost": 30}, "nut_vigia_dry_run": False}, True),
+            ("limite do nó presente", {"nut_parar_carga_pct": {"localhost": 25}, "nut_vigia_dry_run": False}, True),
             ("limite no limite inferior (1)", {"nut_parar_carga_pct": {"localhost": 1}, "nut_vigia_dry_run": True}, True),
             ("dicionário vazio (default do all.yml)", {"nut_parar_carga_pct": {}, "nut_vigia_dry_run": False}, False),
-            ("limite só de outro nó", {"nut_parar_carga_pct": {"outro": 30}, "nut_vigia_dry_run": False}, False),
+            ("limite só de outro nó", {"nut_parar_carga_pct": {"outro": 25}, "nut_vigia_dry_run": False}, False),
             ("limite 0", {"nut_parar_carga_pct": {"localhost": 0}, "nut_vigia_dry_run": False}, False),
             ("limite 100", {"nut_parar_carga_pct": {"localhost": 100}, "nut_vigia_dry_run": False}, False),
-            ("limite texto", {"nut_parar_carga_pct": {"localhost": "30"}, "nut_vigia_dry_run": False}, False),
-            ("dry-run texto", {"nut_parar_carga_pct": {"localhost": 30}, "nut_vigia_dry_run": "false"}, False)):
+            ("limite texto", {"nut_parar_carga_pct": {"localhost": "25"}, "nut_vigia_dry_run": False}, False),
+            ("dry-run texto", {"nut_parar_carga_pct": {"localhost": 25}, "nut_vigia_dry_run": "false"}, False)):
         with tempfile.TemporaryDirectory() as _d:
             _rc, _saida = rodar_task(_t_lim, variaveis, Path(_d))
         if deve_passar:
@@ -513,11 +554,11 @@ def simular(modulo, respostas, alvo=ALVO):
 
 with tempfile.TemporaryDirectory() as _d:
     wol, _wol_arquivo = carregar_wol(_d)
-    _esperado = b"\xff" * 6 + bytes.fromhex("00005e005301") * 16
+    _esperado = b"\xff" * 6 + bytes.fromhex(ALVO["mac"].replace(":", "")) * 16
     checar(wol.pacote_magico(ALVO["mac"]) == _esperado and len(_esperado) == 102,
            "pacote mágico: 6 x 0xFF + MAC x 16 (102 bytes)")
     try:
-        wol.pacote_magico("zz:00:5e:00:53:01")
+        wol.pacote_magico("zz" + ALVO["mac"][2:])
         _mac_ruim = False
     except ValueError:
         _mac_ruim = True
@@ -561,19 +602,29 @@ with tempfile.TemporaryDirectory() as _d:
         wol.enviar(ALVO["mac"], "127.0.0.1", _rx.getsockname()[1])
         checar(_rx.recv(512) == _esperado, "envio real por loopback: o pacote chega íntegro")
 
+    _T, _I = ALVO["tentativas"], ALVO["intervalo_s"]
+    # Alvo de pé o tempo todo: acompanha a janela inteira (1 ping por rodada + a checagem final) e não manda nada.
     rc, pings, envios, sonos = simular(wol, [True])
-    checar(rc == 0 and len(pings) == 1 and not envios, "alvo que já responde: sai com 0, sem enviar pacote")
+    checar(rc == 0 and not envios and sonos == [_I] * _T and len(pings) == _T + 1,
+           f"alvo que já responde: acompanha a janela, sai com 0, sem enviar pacote ({len(pings)} pings, {len(sonos)} esperas)")
     rc, pings, envios, sonos = simular(wol, [False, True])
-    checar(rc == 0 and len(pings) == 2 and not envios, "o ping inicial para ao primeiro que responde")
+    checar(rc == 0 and not envios and len(pings) == 2 + _T,
+           f"o ping de cada rodada para ao primeiro que responde ({len(pings)} pings)")
+    # Alvo mudo: 3 pings e um pacote por rodada, mais a checagem final de 3 pings.
     rc, pings, envios, sonos = simular(wol, [False])
-    checar(rc == 3 and len(envios) == ALVO["tentativas"] and sonos == [ALVO["intervalo_s"]] * ALVO["tentativas"]
-           and len(pings) == 3 + ALVO["tentativas"],
-           f"alvo mudo: 3 pings, {ALVO['tentativas']} pacotes com intervalo de {ALVO['intervalo_s']} s, sai com 3 "
-           f"({len(pings)} pings, {len(envios)} pacotes)")
+    checar(rc == 3 and len(envios) == _T and sonos == [_I] * _T and len(pings) == 3 * _T + 3,
+           f"alvo mudo: {_T} pacotes com intervalo de {_I} s, sai com 3 ({len(pings)} pings, {len(envios)} pacotes)")
     checar(all(e == (ALVO["mac"], ALVO["broadcast"]) for e in envios), "cada pacote leva o MAC e o broadcast do alvo")
-    rc, pings, envios, sonos = simular(wol, [False, False, False, False, True])
-    checar(rc == 0 and len(envios) == 2 and len(pings) == 5,
-           f"o alvo responde depois do 2º pacote: para ali, sem mandar o 3º ({len(envios)} pacotes)")
+    rc, pings, envios, sonos = simular(wol, [False] * 7 + [True])
+    checar(rc == 0 and len(envios) == 2 and len(pings) == 8,
+           f"o alvo responde depois do 2º pacote: para ali, sem mandar o 3º ({len(envios)} pacotes, {len(pings)} pings)")
+    # O alvo que ainda está desligando: responde nas primeiras rodadas e depois cai.
+    rc, pings, envios, sonos = simular(wol, [True, True, False])
+    checar(rc == 3 and len(envios) == 2 and len(pings) == 2 + 3 * 2 + 3,
+           f"responde nas 2 primeiras rodadas e depois para: o pacote sai quando deixa de responder ({len(envios)} pacotes, {len(pings)} pings)")
+    rc, pings, envios, sonos = simular(wol, [True, True, False, False, False, True])
+    checar(rc == 0 and len(envios) == 1 and len(pings) == 6,
+           f"alvo ainda desligando: o pacote sai quando para de responder e o script para quando ele acorda ({len(envios)} pacote, {len(pings)} pings)")
     checar(wol.valido(ALVO) and not wol.valido({k: v for k, v in ALVO.items() if k != "mac"})
            and not wol.valido({**ALVO, "tentativas": 0}) and not wol.valido({**ALVO, "intervalo_s": True})
            and not wol.valido({**ALVO, "mac": "zz"}) and not wol.valido({**ALVO, "ip": ""}),
@@ -583,33 +634,39 @@ with tempfile.TemporaryDirectory() as _d:
     checar(wol_vazio.principal() == 2, "sem alvo (ou mal formado) o script sai com 2 sem enviar nada")
 
 
-def rodar_wol(tentativas, ping_ok_na_chamada):
-    """Roda o script inteiro (processo) com `ping` falso: responde da chamada N em diante (0 = nunca)."""
+def rodar_wol(tentativas, ping_ok_a_partir, ping_ok_ate=0):
+    """Roda o script inteiro (processo) com `ping` falso: responde da chamada N em diante (0 = nunca),
+    e só até a chamada `ping_ok_ate` se ela for > 0."""
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         (d / "bin").mkdir()
         (d / "bin" / "ping").write_text(
             '#!/bin/sh\nn=$(cat "$CONT" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$CONT"\n'
-            '[ "$OK" -gt 0 ] && [ "$n" -ge "$OK" ] && exit 0\nexit 1\n', encoding="utf-8")
+            '[ "$OK" -gt 0 ] && [ "$n" -ge "$OK" ] && { [ "$ATE" -eq 0 ] || [ "$n" -le "$ATE" ]; } && exit 0\nexit 1\n',
+            encoding="utf-8")
         (d / "bin" / "ping").chmod(0o755)
         alvo = {**ALVO, "ip": "127.0.0.1", "broadcast": "127.0.0.1", "tentativas": tentativas, "intervalo_s": 1}
         _, script = carregar_wol(d, alvos=[alvo])
-        env = dict(os.environ, PATH=f"{d / 'bin'}:/usr/bin:/bin", CONT=str(d / "cont"), OK=str(ping_ok_na_chamada))
-        r = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, env=env, timeout=30)
+        env = dict(os.environ, PATH=f"{d / 'bin'}:/usr/bin:/bin", CONT=str(d / "cont"),
+                   OK=str(ping_ok_a_partir), ATE=str(ping_ok_ate))
+        r = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, env=env, timeout=60)
         chamadas = int((d / "cont").read_text()) if (d / "cont").exists() else 0
         return r.returncode, r.stdout.count("pacote mágico"), chamadas
 
 
 if shutil.which("sh"):
-    _rc, _env, _ch = rodar_wol(3, 5)
-    checar((_rc, _env, _ch) == (0, 2, 5), f"script inteiro: ping falso responde na 5ª chamada -> sai com 0 após 2 pacotes ({_rc}, {_env}, {_ch})")
+    _rc, _env, _ch = rodar_wol(3, 8)
+    checar((_rc, _env, _ch) == (0, 2, 8), f"script inteiro: ping falso responde na 8ª chamada -> sai com 0 após 2 pacotes ({_rc}, {_env}, {_ch})")
     _rc, _env, _ch = rodar_wol(2, 0)
-    checar((_rc, _env, _ch) == (3, 2, 5), f"script inteiro: ping falso mudo -> sai com 3 após 2 pacotes e 5 pings ({_rc}, {_env}, {_ch})")
+    checar((_rc, _env, _ch) == (3, 2, 9), f"script inteiro: ping falso mudo -> sai com 3 após 2 pacotes e 9 pings ({_rc}, {_env}, {_ch})")
+    _rc, _env, _ch = rodar_wol(3, 1, 2)
+    checar((_rc, _env, _ch) == (3, 1, 8),
+           f"script inteiro: responde 2 rodadas e depois cai -> 1 pacote, sai com 3 ({_rc}, {_env}, {_ch})")
 
 _unit_wol = render("iac-nut-wol.service.j2")
-checar("Type=oneshot" in _unit_wol and "ExecStart=/usr/local/sbin/iac-nut-wol" in _unit_wol
+checar("Type=exec" in _unit_wol and "Type=oneshot" not in _unit_wol and "ExecStart=/usr/local/sbin/iac-nut-wol" in _unit_wol
        and "WantedBy=multi-user.target" in _unit_wol and "After=network-online.target" in _unit_wol,
-       "unit do WoL: oneshot, depois da rede, sobe no boot do nó")
+       "unit do WoL: Type=exec (não segura o multi-user.target), depois da rede, sobe no boot do nó")
 
 # O gatilho do ONLINE: o upssched só pede o WoL nos nós com alvo, e o executor root o atende.
 _sched_com = render("upssched.conf.j2", nut_wol_alvos_no=[ALVO])
@@ -650,6 +707,12 @@ if shutil.which("sh"):
     _ch, _fila = rodar_executor(["religar"], com_estado=True)
     checar(_ch == ["pvesh create /nodes/no-sintetico/startall"] and not _fila,
            f"executor: o pedido religar faz o startall quando o estado existe ({_ch})")
+    _ch, _fila = rodar_executor(["religar"])
+    checar(_ch == [] and not _fila,
+           f"executor: religar sem estado (a parada não foi dele) não faz nada ({_ch})")
+    _ch, _fila = rodar_executor(["parar", "religar"])
+    checar(_ch == ["pvesh create /nodes/no-sintetico/stopall", "pvesh create /nodes/no-sintetico/startall"] and not _fila,
+           f"executor: parar grava o estado, então o religar seguinte faz o startall ({_ch})")
 
 _t_wol = _tarefa("Instalar o Wake-on-LAN")
 _t_wol_en = _tarefa("Habilitar o Wake-on-LAN")
@@ -683,7 +746,7 @@ if _t_alvo is not None and exigir_ansible("o assert dos alvos de WoL"):
             ("um alvo completo", [ALVO], True),
             ("lista vazia (default do all.yml)", [], True),
             ("sem mac", [{k: v for k, v in ALVO.items() if k != "mac"}], False),
-            ("mac malformado", [{**ALVO, "mac": "00:00:5e:00:53"}], False),
+            ("mac malformado", [{**ALVO, "mac": ALVO["mac"][:-3]}], False),
             ("sem broadcast", [{k: v for k, v in ALVO.items() if k != "broadcast"}], False),
             ("tentativas 0", [{**ALVO, "tentativas": 0}], False),
             ("tentativas texto", [{**ALVO, "tentativas": "4"}], False),

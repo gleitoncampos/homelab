@@ -10,10 +10,17 @@
 # script sai com 2 sem tocar em nada.
 #
 # Parar os convidados reaproveita o iac-nut-convidados (mesmo estado,
-# {{ nut_iac_estado }}): grava o pedido na fila e espera a unit root terminar.
-# Dispara UMA vez (trava em arquivo, some no boot). Em dry-run só loga
-# "pararia", uma vez por episódio de bateria, e não grava trava.
+# {{ nut_iac_estado }}): grava o pedido na fila e espera a unit root terminar,
+# por no máximo `espera_stopall` segundos. Estourou ou falhou: loga e desliga
+# mesmo assim (o PVE para o que sobrou no shutdown). Terminada a parada, lê o
+# nobreak de novo: se a energia voltou (OL), NÃO desliga, apaga a trava e deixa
+# o religar-convidados (ONLINE do upssched) religar o que foi parado.
+# Dispara UMA vez por episódio (trava em arquivo, some no boot, e é apagada se
+# a energia volta ou se o shutdown falha, para o laço tentar de novo). Em
+# dry-run só loga "pararia", uma vez por episódio de bateria, e não grava trava.
 # Leitura inválida (upsc falhou, status ou carga ilegíveis) nunca dispara.
+# O journal mostra "leitura ok" na primeira leitura bem-sucedida e quando ela
+# volta depois de um erro: é a prova de que o vigia enxerga o nobreak.
 limite="{{ nut_parar_carga_pct[inventory_hostname] }}"
 dry_run="{{ 'sim' if nut_vigia_dry_run else 'nao' }}"
 ups="{{ nut_ups_name }}@{{ 'localhost' if nut_is_primary else nut_primary_address }}"
@@ -21,6 +28,9 @@ upsc="{{ (nut_prefix ~ '/bin/upsc') if nut_is_primary else '/usr/bin/upsc' }}"
 fila="{{ nut_iac_run_dir }}/fila"
 trava="{{ nut_iac_run_dir }}/vigia-disparou"
 intervalo=5
+# Os down_delay do main.tf somam ~75 s e ~90 s de parada nos dois nós (conta
+# feita no código, não medida); 180 s dá o dobro de margem.
+espera_stopall=180
 
 log() { logger -t iac-nut-vigia "$*"; }
 
@@ -48,8 +58,25 @@ disparar() {
   : > "$trava"
   log "bateria em ${carga}%, limite ${limite}%: parando os convidados e desligando o host"
   : > "$fila/parar"
-  systemctl start iac-nut-convidados.service || log "iac-nut-convidados falhou (rc=$?)"
+  timeout "$espera_stopall" systemctl start iac-nut-convidados.service
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    log "iac-nut-convidados não terminou em ${espera_stopall} s ou falhou (rc=$rc): desliga mesmo assim"
+  fi
+  # A energia pode ter voltado durante a parada. Só um OL lido com sucesso
+  # cancela; upsc falhando ou status ilegível, com a bateria no limite, desliga.
+  if ler && case " $status " in *" OB "*) false ;; *" OL "*) true ;; *) false ;; esac; then
+    rm -f "$trava"
+    log "energia voltou durante a parada dos convidados (carga ${carga}%): não desliga o host; o religar-convidados religa o que foi parado"
+    return
+  fi
   shutdown -h +0 "iac-nut-vigia: nobreak em ${carga}% (limite ${limite}%)"
+  rc=$?
+  log "shutdown -h +0 saiu com rc=$rc"
+  if [ "$rc" -ne 0 ]; then
+    rm -f "$trava"
+    log "shutdown falhou: trava apagada, o vigia tenta de novo no próximo ciclo"
+  fi
 }
 
 principal() {
@@ -62,7 +89,7 @@ principal() {
   fi
   log "vigia ativo: limite ${limite}%, dry-run=${dry_run}"
   avisou=nao
-  ultimo_erro=""
+  ultimo_estado=""
   ciclos=0
   while :; do
     erro=""
@@ -85,10 +112,16 @@ principal() {
     else
       erro="upsc $ups falhou: nada feito"
     fi
-    if [ -n "$erro" ] && [ "$erro" != "$ultimo_erro" ]; then
-      log "$erro"
+    # Loga só quando o estado muda (leitura ok <-> cada erro): sem enxurrada.
+    if [ -n "$erro" ]; then estado="$erro"; else estado=ok; fi
+    if [ "$estado" != "$ultimo_estado" ]; then
+      if [ "$estado" = ok ]; then
+        log "leitura ok (status='$status' carga=${carga}%)"
+      else
+        log "$erro"
+      fi
     fi
-    ultimo_erro="$erro"
+    ultimo_estado="$estado"
     ciclos=$((ciclos + 1))
     if [ "${IAC_NUT_VIGIA_CICLOS:-0}" -gt 0 ] && [ "$ciclos" -ge "$IAC_NUT_VIGIA_CICLOS" ]; then
       break

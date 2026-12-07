@@ -5,10 +5,13 @@
 # (nut_wol_alvos, menos ele mesmo). Roda como root, disparado no ONLINE (pelo
 # iac-nut-convidados, via fila) e no boot (iac-nut-wol.service).
 #
-# Para cada alvo: ping 3 vezes; se responde, não faz nada. Se não, envia o
-# pacote mágico (UDP broadcast, sem fixar interface) e espera `intervalo_s`;
-# repete até `tentativas` pacotes e PARA ao responder ao ping.
-# Saída: 0 = todos respondem; 2 = alvo mal formado; 3 = algum não acordou.
+# Acompanha a janela inteira (`tentativas` rodadas de `intervalo_s`). Em cada
+# rodada, ping até 3 vezes: se o alvo responde e nenhum pacote foi enviado, só
+# observa (pode estar ainda desligando: ONLINE chega com o outro nó no meio da
+# parada); se NÃO responde, envia o pacote mágico (UDP broadcast, sem fixar
+# interface), a cada rodada em que continuar mudo. Responde depois de um pacote
+# enviado: acordou, PARA. Ao fim da janela, uma última checagem decide a saída.
+# Saída: 0 = alvo responde; 2 = alvo mal formado; 3 = não respondeu.
 # Python puro (socket UDP): sem dependência extra no nó (o `wakeonlan` é Perl e
 # reclama de locale).
 import json
@@ -47,19 +50,27 @@ def responde(ip):
 
 
 def acordar(alvo, responde=responde, enviar=enviar, dormir=time.sleep):
-    """Devolve 0 se o alvo responde (já de pé ou acordou) e 3 se não acordou."""
+    """Devolve 0 se o alvo responde (de pé ou acordou) e 3 se não acordou."""
     nome = alvo["nome"]
-    if any(responde(alvo["ip"]) for _ in range(PINGS_INICIAIS)):
-        log(f"{nome} já responde ao ping: nada a fazer")
-        return 0
-    for n in range(1, alvo["tentativas"] + 1):
-        enviar(alvo["mac"], alvo["broadcast"])
-        log(f"{nome}: pacote mágico {n} de {alvo['tentativas']} enviado")
+    enviados = 0
+
+    def de_pe():
+        return any(responde(alvo["ip"]) for _ in range(PINGS_INICIAIS))
+
+    for _ in range(alvo["tentativas"]):
+        if de_pe():
+            if enviados:
+                log(f"{nome} respondeu ao ping depois de {enviados} pacote(s): parando")
+                return 0
+        else:
+            enviar(alvo["mac"], alvo["broadcast"])
+            enviados += 1
+            log(f"{nome}: pacote mágico {enviados} de {alvo['tentativas']} enviado")
         dormir(alvo["intervalo_s"])
-        if responde(alvo["ip"]):
-            log(f"{nome} respondeu ao ping: parando")
-            return 0
-    log(f"{nome} não respondeu depois de {alvo['tentativas']} pacotes")
+    if de_pe():
+        log(f"{nome} responde ao ping no fim da janela")
+        return 0
+    log(f"{nome} não respondeu depois de {enviados} pacote(s)")
     return 3
 
 
