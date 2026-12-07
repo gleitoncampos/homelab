@@ -51,8 +51,19 @@ schema_config:
 ingester:
   chunk_encoding: {{ loki_chunk_encoding }}
 
+# ⚠️ `alertmanager_url` era `http://localhost:9093`: dentro do container do Loki não
+# há Alertmanager, e sem arquivo de regra nada acusava o defeito. O Alertmanager é
+# serviço da mesma stack, alcançado pela overlay `monitoring`. As regras ficam em
+# `rules/fake/` (`fake` é o tenant com `auth_enabled: false`), entregues pelo 03.
 ruler:
-  alertmanager_url: http://localhost:9093
+  alertmanager_url: http://tasks.monitoring_alertmanager:9093
+  enable_api: true
+  evaluation_interval: 1m
+  rule_path: /tmp/loki/rules-temp
+  storage:
+    type: local
+    local:
+      directory: /etc/loki/rules
 
 analytics:
   reporting_enabled: false

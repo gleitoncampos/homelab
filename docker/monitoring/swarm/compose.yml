@@ -349,6 +349,10 @@ services:
     volumes:
       - /srv/containers/loki/loki-config.yml:/mnt/config/loki-config.yml
       - /srv/containers/loki/data:/tmp/loki
+      # Regras de alerta de log (ruler do Loki), entregues pelo playbook 03 em
+      # `rules/fake/`: `fake` é o tenant do Loki com `auth_enabled: false`. Diretório,
+      # e não arquivo, para a regra nova chegar sem trocar o inode do bind mount.
+      - /srv/containers/loki/rules:/etc/loki/rules:ro
     command:
       - "-config.file=/mnt/config/loki-config.yml"
     # Sem roteamento publico: Loki nao tem autenticacao propria e o Alloy faz

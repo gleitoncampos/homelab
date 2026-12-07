@@ -1,0 +1,16 @@
+{# /usr/local/etc/cron.d/crowdsec-metrics
+   Gerado pelo Ansible (01-opnsense-setup.yml). NAO editar a mao.
+
+   Mesmo desenho do gateway-metrics.cron.j2 (leia o cabecalho dele): drop-in em
+   `/usr/local/etc/cron.d/`, independente do config.xml, que o cron do OPNsense ja le.
+   O preco e o mesmo: este job NAO aparece na pagina de cron da GUI.
+
+   Roda como root: o `cscli` le a credencial da API local do CrowdSec, que so o root tem.
+
+   Formato identico ao /etc/crontab do FreeBSD — tem a coluna `who`, que o crontab de
+   usuario nao tem.
+#}
+#minute	hour	mday	month	wday	who	command
+{# A cada minuto e a granularidade mais fina do cron. A idade do arquivo e publicada em
+   `opnsense_crowdsec_metrics_generated_seconds`, entao dado velho e detectavel. #}
+*	*	*	*	*	root	/usr/local/bin/crowdsec-metrics

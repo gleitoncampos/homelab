@@ -194,6 +194,25 @@ groups:
           summary: "WAN principal {{ $labels.gateway }} fora em {{ $labels.instance }}"
           description: "O gateway principal {{ $labels.gateway }} do firewall {{ $labels.instance }} saiu do failover há mais de 1 minuto: o tráfego foi para o backup ou a internet caiu."
 
+      # Detecção LOCAL do CrowdSec (crowdsec_metrics.sh.j2 conta os alertas dos últimos 10 min
+      # que não são só da lista da comunidade). `for: 0m`: detecção é evento, não espera. O
+      # valor sobe no primeiro ciclo do cron e cai 10 min depois do último alerta do CrowdSec.
+      # ⚠️ O `and on (instance)` com a idade do arquivo (< 300 s): o coletor NÃO escreve quando
+      # o `cscli` falha, e o textfile serve o último valor para sempre. Sem esse corte, uma
+      # detecção seguida de `cscli` parado deixaria este crítico preso em > 0. Com o arquivo
+      # velho quem avisa é o CrowdSecTextfileParado (aviso).
+      - alert: CrowdSecDetectou
+        expr: |
+          (opnsense_crowdsec_alertas_locais > 0)
+            and on (instance)
+          (time() - opnsense_crowdsec_metrics_generated_seconds < 300)
+        for: 0m
+        labels:
+          severity: critico
+        annotations:
+          summary: "CrowdSec detectou ataque em {{ $labels.instance }}"
+          description: "O CrowdSec de {{ $labels.instance }} registrou {{ $value | printf \"%.0f\" }} alerta(s) local(is) nos últimos 10 minutos, fora a lista da comunidade. Veja com `cscli alerts list` no firewall."
+
   - name: alertas-avisos
     interval: 1m
     rules:
@@ -337,6 +356,29 @@ groups:
           summary: "Métricas de gateway paradas em {{ $labels.instance }}"
           description: "O coletor de gateway de {{ $labels.instance }} parou ou não publica o status dos gateways (gateway.prom sem atualização há mais de 5 minutos, sem opnsense_gateway_down, ou sem o status de algum gateway com tier publicado), mas o node_exporter responde: os alertas WAN estão cegos."
 
+      # Mesmo molde do WanTextfileParado, para o `crowdsec.prom`: sem este alerta o
+      # CrowdSecDetectou fica cego em silêncio quando o `cscli` falha (o coletor NÃO escreve
+      # no erro, e a idade do arquivo é o sinal) ou o coletor nunca rodou (série ausente).
+      # Dois ramos com `or on (instance)`: arquivo com mais de 5 min, ou arquivo sem a métrica.
+      # Com o node_exporter fora, quem avisa é o AlvoFora.
+      - alert: CrowdSecTextfileParado
+        expr: |
+          (
+            (time() - node_textfile_mtime_seconds{job="opnsense", file=~".*/crowdsec\\.prom"} > 300)
+              and on (instance) (up{job="opnsense"} == 1)
+          )
+            or on (instance)
+          (
+            (up{job="opnsense"} == 1)
+              unless on (instance) count by (instance) (opnsense_crowdsec_alertas_locais)
+          )
+        for: 2m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Métricas do CrowdSec paradas em {{ $labels.instance }}"
+          description: "O coletor do CrowdSec de {{ $labels.instance }} parou ou nunca publicou (crowdsec.prom sem atualização há mais de 5 minutos, ou sem opnsense_crowdsec_alertas_locais), mas o node_exporter responde: o alerta CrowdSecDetectou está cego."
+
       - alert: DiscoEnchendo
         expr: |
           (
@@ -437,3 +479,35 @@ groups:
         annotations:
           summary: "Beat do Securo parado"
           description: "O container securo_celery-beat sumiu do cAdvisor há mais de 15 minutos com o backend do Securo de pé: as tarefas agendadas (como a sincronização automática) não rodam."
+
+      # O ruler do Loki quebrado é silencioso: regra inválida, Alertmanager inalcançável e
+      # diretório de regras vazio não dão erro visível, e os alertas de log simplesmente
+      # deixam de chegar. Causas, na ordem do `or`: falha ao AVALIAR uma regra; falha ao
+      # ENTREGAR ao Alertmanager (o defeito de produção era `alertmanager_url` em localhost) ou
+      # Alertmanager não descoberto; entrega PARADA (`sent_total` sem crescer em 10 min); e grupo
+      # `seguranca-log` AUSENTE com o Loki de pé (o `up` evita duplicar o AlvoFora). Os nomes das
+      # métricas são conferidos pelo gates-alertas-log contra o /metrics da imagem do Loki do
+      # compose, a cada rodada.
+      # ⚠️ A entrega só aparece em `notifications_errors_total` quando há alerta para entregar.
+      # Por isso o grupo `seguranca-log` tem o `WatchdogLog` (`vector(1)`, sempre disparando, roteado
+      # ao receptor `nulo`): ele mantém sempre um alerta em voo, e o Alertmanager inalcançável vira
+      # erro de notificação mesmo sem nenhum alerta de segurança. A prova é o gate (só as regras
+      # reais, Alertmanager em localhost, erro sobe) e, em produção, o alerta sintético depois do
+      # apply.
+      - alert: RegraDeLogFalhando
+        expr: |
+          (increase(loki_prometheus_rule_evaluation_failures_total[10m]) > 0)
+            or
+          (increase(loki_prometheus_notifications_errors_total[3m]) > 0)
+            or
+          (increase(loki_prometheus_notifications_sent_total[10m]) == 0)
+            or
+          (loki_prometheus_notifications_alertmanagers_discovered == 0)
+            or
+          (absent(loki_prometheus_rule_group_rules{rule_group=~".*seguranca-log"}) and on () (up{job="loki"} == 1))
+        for: 5m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Ruler do Loki com falha"
+          description: "O ruler do Loki falha ao avaliar uma regra de log, ao entregar ao Alertmanager ou está sem o grupo seguranca-log carregado: os alertas de log (VLAN interna em porta de risco, falha de login) estão cegos."

@@ -53,7 +53,8 @@ OBRIGATORIOS = {"Watchdog", "AlvoFora", "NobreakNaBateria", "WanDpingerSemRespos
                 "PveStorageQuaseCheio", "PveStorageEnchendo",
                 "NoDoSwarmSumiu", "NobreakLB", "NobreakTensaoEntradaCritica", "NobreakTensaoEntradaPrecaria",
                 "NobreakPotenciaAlta", "NobreakPotenciaCritica", "NobreakTemperaturaAlta", "NobreakTemperaturaCritica",
-                "NobreakTrocarBateria", "NobreakCargaBaixa"}
+                "NobreakTrocarBateria", "NobreakCargaBaixa", "RegraDeLogFalhando",
+                "CrowdSecDetectou", "CrowdSecTextfileParado"}
 
 falhas = []
 

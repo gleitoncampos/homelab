@@ -573,6 +573,28 @@
         group: wheel
         mode: '0644'
 
+    # O CrowdSec só grava em arquivo; este coletor o transforma em métrica pelo mesmo
+    # caminho do gateway: textfile do node_exporter, cron em drop-in, fora do config.xml.
+    # Usa o `jq` conferido acima (mesma tag) e roda como root, porque o `cscli` lê a
+    # credencial da API local. Contagem e tratamento de falha estão no cabeçalho do script.
+    - name: Instalar o coletor de métricas do CrowdSec  # noqa: no-relative-paths
+      tags: metricas
+      ansible.builtin.template:
+        src: "../../templates/network/opnsense/crowdsec_metrics.sh.j2"
+        dest: /usr/local/bin/crowdsec-metrics
+        owner: root
+        group: wheel
+        mode: '0755'
+
+    - name: Agendar a coleta de métricas do CrowdSec  # noqa: no-relative-paths
+      tags: metricas
+      ansible.builtin.template:
+        src: "../../templates/network/opnsense/crowdsec_metrics.cron.j2"
+        dest: /usr/local/etc/cron.d/crowdsec-metrics
+        owner: root
+        group: wheel
+        mode: '0644'
+
     # O diretório é do node_exporter e nasce com ele; garantir aqui evita que a
     # primeira coleta caia num diretório inexistente e saia em silêncio (o
     # script tem `[ -d "$DIR" ] || exit 0` justamente para não escrever fora).

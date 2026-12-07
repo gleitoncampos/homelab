@@ -38,6 +38,15 @@ scrape_configs:
       - targets:
           - tasks.monitoring_prometheus:9090
 
+  # O Loki, para vigiar o ruler das regras de alerta de log: um ruler quebrado
+  # (regra inválida, Alertmanager inalcançável, sem regra carregada) não avisa
+  # ninguém por conta própria. O `RegraDeLogFalhando` lê estas métricas.
+  - job_name: loki
+    scrape_interval: 60s
+    static_configs:
+      - targets:
+          - tasks.monitoring_loki:3100
+
   # node_exporter: o do Swarm (serviço global, um por nó) e o do NAS, que roda
   # fora do cluster.
   #
