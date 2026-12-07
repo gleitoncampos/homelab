@@ -52,7 +52,8 @@ OBRIGATORIOS = {"Watchdog", "AlvoFora", "NobreakNaBateria", "WanDpingerSemRespos
                 "WanPerdaAlta", "WanTextfileParado", "WanCaiuPrincipal", "WanCaiuBackup", "WanInstavel", "DiscoQuaseCheio", "DiscoEnchendo", "MemoriaAlta",
                 "NoDoSwarmSumiu", "NobreakLB", "NobreakTensaoEntradaCritica", "NobreakTensaoEntradaPrecaria",
                 "NobreakPotenciaAlta", "NobreakPotenciaCritica", "NobreakTemperaturaAlta", "NobreakTemperaturaCritica",
-                "NobreakTrocarBateria", "NobreakCargaBaixa", "RegraDeLogFalhando"}
+                "NobreakTrocarBateria", "NobreakCargaBaixa", "RegraDeLogFalhando",
+                "CrowdSecDetectou", "CrowdSecTextfileParado"}
 
 falhas = []
 

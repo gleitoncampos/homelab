@@ -1314,3 +1314,133 @@ tests:
       - eval_time: 15m
         alertname: RegraDeLogFalhando
         exp_alerts: []
+
+  # ---------------------------------------------------------------- CrowdSec
+  # `for: 0m` e passo de 15 s (grupo crítico): o alerta sai no primeiro ciclo com valor > 0.
+  - name: CrowdSecDetectou dispara no primeiro ciclo com alerta local
+    interval: 15s
+    input_series:
+      - series: 'opnsense_crowdsec_alertas_locais{job="opnsense",instance="FW",janela="10m"}'
+        values: "0 0 2 2 2 2"
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: CrowdSecDetectou
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: CrowdSecDetectou
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: opnsense
+              instance: FW
+              janela: 10m
+            exp_annotations:
+              summary: "CrowdSec detectou ataque em FW"
+              description: "O CrowdSec de FW registrou 2 alerta(s) local(is) nos últimos 10 minutos, fora a lista da comunidade. Veja com `cscli alerts list` no firewall."
+
+  - name: CrowdSecDetectou NÃO dispara com zero alerta local
+    interval: 15s
+    input_series:
+      - series: 'opnsense_crowdsec_alertas_locais{job="opnsense",instance="FW",janela="10m"}'
+        values: "0x40"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CrowdSecDetectou
+        exp_alerts: []
+
+  - name: CrowdSecTextfileParado dispara quando o arquivo envelhece e o node_exporter segue de pé
+    interval: 15s
+    input_series:
+      # mtime fixo em 0: aos 10 min o arquivo tem 600 s. A métrica está presente (só o arquivo é velho).
+      - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW",file="/var/tmp/node_exporter/crowdsec.prom"}'
+        values: "0x60"
+      - series: 'opnsense_crowdsec_alertas_locais{job="opnsense",instance="FW",janela="10m"}'
+        values: "0x60"
+      - series: 'up{job="opnsense",instance="FW"}'
+        values: "1x60"
+      # Arquivo fresco e com a métrica: não dispara.
+      - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW_FRESCO",file="/var/tmp/node_exporter/crowdsec.prom"}'
+        values: "590x60"
+      - series: 'opnsense_crowdsec_alertas_locais{job="opnsense",instance="FW_FRESCO",janela="10m"}'
+        values: "0x60"
+      - series: 'up{job="opnsense",instance="FW_FRESCO"}'
+        values: "1x60"
+      # Exporter caído: quem avisa é o AlvoFora; este alerta não duplica.
+      - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW_FORA",file="/var/tmp/node_exporter/crowdsec.prom"}'
+        values: "0x60"
+      - series: 'opnsense_crowdsec_alertas_locais{job="opnsense",instance="FW_FORA",janela="10m"}'
+        values: "0x60"
+      - series: 'up{job="opnsense",instance="FW_FORA"}'
+        values: "0x60"
+      # Arquivo de OUTRO coletor (gateway) velho não é problema desta regra.
+      - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW_GW",file="/var/tmp/node_exporter/gateway.prom"}'
+        values: "0x60"
+      - series: 'opnsense_crowdsec_alertas_locais{job="opnsense",instance="FW_GW",janela="10m"}'
+        values: "0x60"
+      - series: 'up{job="opnsense",instance="FW_GW"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CrowdSecTextfileParado
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: opnsense
+              instance: FW
+              file: /var/tmp/node_exporter/crowdsec.prom
+            exp_annotations:
+              summary: "Métricas do CrowdSec paradas em FW"
+              description: "O coletor do CrowdSec de FW parou ou nunca publicou (crowdsec.prom sem atualização há mais de 5 minutos, ou sem opnsense_crowdsec_alertas_locais), mas o node_exporter responde: o alerta CrowdSecDetectou está cego."
+
+  # O coletor nunca rodou (ou o `cscli` nunca funcionou): não há `crowdsec.prom` nem a métrica.
+  - name: CrowdSecTextfileParado dispara uma única vez quando a métrica nunca apareceu
+    interval: 15s
+    input_series:
+      - series: 'up{job="opnsense",instance="FW"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CrowdSecTextfileParado
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: opnsense
+              instance: FW
+            exp_annotations:
+              summary: "Métricas do CrowdSec paradas em FW"
+              description: "O coletor do CrowdSec de FW parou ou nunca publicou (crowdsec.prom sem atualização há mais de 5 minutos, ou sem opnsense_crowdsec_alertas_locais), mas o node_exporter responde: o alerta CrowdSecDetectou está cego."
+
+  # As duas causas juntas (arquivo velho e sem a métrica): `or on (instance)` mantém UM alerta.
+  - name: CrowdSecTextfileParado NÃO duplica com arquivo velho e sem a métrica ao mesmo tempo
+    interval: 15s
+    input_series:
+      - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW",file="/var/tmp/node_exporter/crowdsec.prom"}'
+        values: "0x60"
+      - series: 'up{job="opnsense",instance="FW"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CrowdSecTextfileParado
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: opnsense
+              instance: FW
+              file: /var/tmp/node_exporter/crowdsec.prom
+            exp_annotations:
+              summary: "Métricas do CrowdSec paradas em FW"
+              description: "O coletor do CrowdSec de FW parou ou nunca publicou (crowdsec.prom sem atualização há mais de 5 minutos, ou sem opnsense_crowdsec_alertas_locais), mas o node_exporter responde: o alerta CrowdSecDetectou está cego."
+
+  - name: CrowdSecTextfileParado NÃO dispara com arquivo fresco e a métrica presente
+    interval: 15s
+    input_series:
+      - series: 'node_textfile_mtime_seconds{job="opnsense",instance="FW",file="/var/tmp/node_exporter/crowdsec.prom"}'
+        values: "590x60"
+      - series: 'opnsense_crowdsec_alertas_locais{job="opnsense",instance="FW",janela="10m"}'
+        values: "0x60"
+      - series: 'up{job="opnsense",instance="FW"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CrowdSecTextfileParado
+        exp_alerts: []

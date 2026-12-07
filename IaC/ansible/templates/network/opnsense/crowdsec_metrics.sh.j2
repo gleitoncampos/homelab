@@ -1,0 +1,56 @@
+#!/bin/sh
+# /usr/local/bin/crowdsec-metrics — gerado pelo Ansible (01-opnsense-setup.yml).
+# NAO editar a mao: reescrito inteiro na proxima execucao do playbook.
+#
+# Publica a deteccao LOCAL do CrowdSec como metrica do Prometheus, pelo coletor
+# `textfile` do node_exporter que JA esta ligado nesta caixa (o mesmo caminho do
+# gateway-metrics). O CrowdSec so grava em arquivo e na propria base: sem este
+# script nada da deteccao chega ao Prometheus nem ao celular.
+#
+# O que conta: alerta de `cscli alerts list --since 10m` que NAO seja so da lista
+# da comunidade. Um alerta e local se ALGUMA decisao dele tem origem fora de
+# {CAPI, lists}, ou se ele nao tem decisao (modo simulacao). As ~9,7 mil decisoes
+# vindas da CAPI/listas sao reputacao, nao deteccao aqui: contar essas faria o
+# alerta disparar sempre.
+#
+# Se o `cscli` falhar (ou devolver algo que nao e JSON), o script NAO escreve: o
+# arquivo anterior fica como esta e a IDADE dele denuncia o problema
+# (`CrowdSecTextfileParado`). Escrever 0 num erro seria dizer "sem deteccao" quando
+# o que houve foi "nao consegui olhar".
+
+set -u
+
+# Caminho absoluto: o cron do FreeBSD nao tem /usr/local/bin no PATH. As variaveis
+# existem so para o teste trocar os binarios por falsos.
+CSCLI="${CSCLI:-/usr/local/bin/cscli}"
+JQ="${JQ:-/usr/local/bin/jq}"
+# Teto do cscli, em segundos: pendurado, ele seguraria o cron (que dispara de novo em
+# 60 s e empilharia execucoes).
+CSCLI_TIMEOUT="${CSCLI_TIMEOUT:-20}"
+
+DIR="{{ opnsense_gateway_metrics_dir | default('/var/tmp/node_exporter') }}"
+ALVO="$DIR/crowdsec.prom"
+TMP="$ALVO.$$"
+
+[ -d "$DIR" ] || exit 0
+
+# O `cscli ... -o json` imprime `null` quando nao ha alerta (e `[]` em outras versoes):
+# `(. // [])` trata os dois como lista vazia.
+json="$(/usr/bin/timeout "$CSCLI_TIMEOUT" "$CSCLI" alerts list --since 10m -o json 2>/dev/null)" || exit 1
+locais="$(printf '%s' "$json" | "$JQ" -e '(. // []) | map(select(((.decisions // []) | length == 0) or ((.decisions // []) | any(.origin != "CAPI" and .origin != "lists")))) | length' 2>/dev/null)" || exit 1
+
+emitir() {
+	echo "# HELP opnsense_crowdsec_alertas_locais Alertas do CrowdSec detectados localmente (fora CAPI e listas) na janela."
+	echo "# TYPE opnsense_crowdsec_alertas_locais gauge"
+	printf 'opnsense_crowdsec_alertas_locais{janela="10m"} %s\n' "$locais"
+	# Quando este arquivo foi gerado: torna dado VELHO detectavel (o coletor textfile
+	# serve o que estiver no disco sem saber a idade).
+	echo "# HELP opnsense_crowdsec_metrics_generated_seconds Unixtime da ultima geracao."
+	echo "# TYPE opnsense_crowdsec_metrics_generated_seconds gauge"
+	printf 'opnsense_crowdsec_metrics_generated_seconds %s\n' "$(date +%s)"
+}
+
+# Escrita ATOMICA: um arquivo pego pela metade derruba a coleta inteira do textfile.
+umask 022
+emitir > "$TMP" && mv -f "$TMP" "$ALVO"
+rm -f "$TMP"

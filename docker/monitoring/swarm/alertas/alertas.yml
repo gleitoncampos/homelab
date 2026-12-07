@@ -162,6 +162,18 @@ groups:
           summary: "WAN principal {{ $labels.gateway }} fora em {{ $labels.instance }}"
           description: "O gateway principal {{ $labels.gateway }} do firewall {{ $labels.instance }} saiu do failover há mais de 1 minuto: o tráfego foi para o backup ou a internet caiu."
 
+      # Detecção LOCAL do CrowdSec (crowdsec_metrics.sh.j2 conta os alertas dos últimos 10 min
+      # que não são só da lista da comunidade). `for: 0m`: detecção é evento, não espera. O
+      # valor sobe no primeiro ciclo do cron e cai 10 min depois do último alerta do CrowdSec.
+      - alert: CrowdSecDetectou
+        expr: opnsense_crowdsec_alertas_locais > 0
+        for: 0m
+        labels:
+          severity: critico
+        annotations:
+          summary: "CrowdSec detectou ataque em {{ $labels.instance }}"
+          description: "O CrowdSec de {{ $labels.instance }} registrou {{ $value | printf \"%.0f\" }} alerta(s) local(is) nos últimos 10 minutos, fora a lista da comunidade. Veja com `cscli alerts list` no firewall."
+
   - name: alertas-avisos
     interval: 1m
     rules:
@@ -304,6 +316,29 @@ groups:
         annotations:
           summary: "Métricas de gateway paradas em {{ $labels.instance }}"
           description: "O coletor de gateway de {{ $labels.instance }} parou ou não publica o status dos gateways (gateway.prom sem atualização há mais de 5 minutos, sem opnsense_gateway_down, ou sem o status de algum gateway com tier publicado), mas o node_exporter responde: os alertas WAN estão cegos."
+
+      # Mesmo molde do WanTextfileParado, para o `crowdsec.prom`: sem este alerta o
+      # CrowdSecDetectou fica cego em silêncio quando o `cscli` falha (o coletor NÃO escreve
+      # no erro, e a idade do arquivo é o sinal) ou o coletor nunca rodou (série ausente).
+      # Dois ramos com `or on (instance)`: arquivo com mais de 5 min, ou arquivo sem a métrica.
+      # Com o node_exporter fora, quem avisa é o AlvoFora.
+      - alert: CrowdSecTextfileParado
+        expr: |
+          (
+            (time() - node_textfile_mtime_seconds{job="opnsense", file=~".*/crowdsec\\.prom"} > 300)
+              and on (instance) (up{job="opnsense"} == 1)
+          )
+            or on (instance)
+          (
+            (up{job="opnsense"} == 1)
+              unless on (instance) count by (instance) (opnsense_crowdsec_alertas_locais)
+          )
+        for: 2m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Métricas do CrowdSec paradas em {{ $labels.instance }}"
+          description: "O coletor do CrowdSec de {{ $labels.instance }} parou ou nunca publicou (crowdsec.prom sem atualização há mais de 5 minutos, ou sem opnsense_crowdsec_alertas_locais), mas o node_exporter responde: o alerta CrowdSecDetectou está cego."
 
       - alert: DiscoEnchendo
         expr: |
