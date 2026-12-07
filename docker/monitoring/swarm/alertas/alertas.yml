@@ -142,6 +142,38 @@ groups:
           summary: "Disco quase cheio em {{ or $labels.nodename $labels.instance }}"
           description: "O dispositivo {{ $labels.device }} de {{ or $labels.nodename $labels.instance }} está com {{ $value | humanizePercentage }} de uso."
 
+      # Storages do PVE (job `pve`, `pve_disk_*`): só `local-lvm` (lvmthin, um por nó) e
+      # `nas-backup` (CIFS COMPARTILHADO: os dois nós reportam o mesmo valor, então o
+      # `max by (storage)` sem `instance` dá UM alerta só). A série de uso não tem
+      # rótulo `storage`: o nome sai do `id` (`storage/<nó>/<storage>`) pelo
+      # `label_replace`. O `id` com `qemu/...` e `node/...` também carrega `pve_disk_*`,
+      # por isso o filtro é pelo `id`. O storage `local` (dir) é do DiscoQuaseCheio.
+      # Faixa acima de 90%; a de 80% a 90% é PveStorageEnchendo (faixas disjuntas).
+      # Sem `instance` no do NAS: a inibição por AlvoFora não o alcança.
+      - alert: PveStorageQuaseCheio
+        expr: |
+          (
+            max by (storage, instance) (
+              label_replace(
+                pve_disk_usage_bytes{id=~"storage/[^/]+/local-lvm"} / (pve_disk_size_bytes{id=~"storage/[^/]+/local-lvm"} > 0),
+                "storage", "$1", "id", "storage/[^/]+/(.*)")
+            )
+              or
+            max by (storage) (
+              label_replace(
+                pve_disk_usage_bytes{id=~"storage/[^/]+/nas-backup"} / (pve_disk_size_bytes{id=~"storage/[^/]+/nas-backup"} > 0),
+                "storage", "$1", "id", "storage/[^/]+/(.*)")
+            )
+          ) > 0.9
+        for: 5m
+        # Um scrape falho (stale) não resolve o alerta que já dispara.
+        keep_firing_for: 2m
+        labels:
+          severity: critico
+        annotations:
+          summary: "Storage {{ $labels.storage }} quase cheio{{ if $labels.instance }} em {{ $labels.instance }}{{ end }}"
+          description: "O storage {{ $labels.storage }}{{ if $labels.instance }} de {{ $labels.instance }}{{ end }} do PVE está com {{ $value | humanizePercentage }} de uso."
+
       # Gateway que o OPNsense tirou do failover (`opnsense_gateway_down`, status do
       # pluginctl; `loss`/`delay` não contam, o gateway segue no failover). O tier vem de
       # `opnsense_gateway_tier` (1 = principal) e o join casa por `instance, gateway`:
@@ -327,6 +359,33 @@ groups:
         annotations:
           summary: "Disco enchendo em {{ or $labels.nodename $labels.instance }}"
           description: "O dispositivo {{ $labels.device }} de {{ or $labels.nodename $labels.instance }} está com {{ $value | humanizePercentage }} de uso."
+
+      # Mesma expressão do PveStorageQuaseCheio, na faixa de 80% a 90% (ver o crítico
+      # para o porquê do `label_replace`, do filtro pelo `id` e do NAS sem `instance`).
+      - alert: PveStorageEnchendo
+        expr: |
+          (
+            (
+              max by (storage, instance) (
+                label_replace(
+                  pve_disk_usage_bytes{id=~"storage/[^/]+/local-lvm"} / (pve_disk_size_bytes{id=~"storage/[^/]+/local-lvm"} > 0),
+                  "storage", "$1", "id", "storage/[^/]+/(.*)")
+              )
+                or
+              max by (storage) (
+                label_replace(
+                  pve_disk_usage_bytes{id=~"storage/[^/]+/nas-backup"} / (pve_disk_size_bytes{id=~"storage/[^/]+/nas-backup"} > 0),
+                  "storage", "$1", "id", "storage/[^/]+/(.*)")
+              )
+            ) > 0.8
+          ) <= 0.9
+        for: 30m
+        keep_firing_for: 2m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Storage {{ $labels.storage }} enchendo{{ if $labels.instance }} em {{ $labels.instance }}{{ end }}"
+          description: "O storage {{ $labels.storage }}{{ if $labels.instance }} de {{ $labels.instance }}{{ end }} do PVE está com {{ $value | humanizePercentage }} de uso."
 
       - alert: MemoriaAlta
         expr: |

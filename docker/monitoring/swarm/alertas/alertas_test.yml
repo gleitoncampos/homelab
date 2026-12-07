@@ -577,6 +577,204 @@ tests:
         alertname: DiscoQuaseCheio
         exp_alerts: []
 
+  # ---------------------------------------------------------------- Storage do PVE
+  # `pve_disk_*` também traz convidado (`qemu/..`) e nó (`node/..`): só `storage/<nó>/<storage>`
+  # conta, e só `local-lvm` e `nas-backup`. O `nas-backup` é compartilhado: os dois nós
+  # reportam o mesmo valor e sai UM alerta, sem `instance`.
+  - name: PveStorageQuaseCheio dispara acima de 90%, local-lvm por nó e nas-backup uma vez só
+    interval: 15s
+    input_series:
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "95x200"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "100x200"
+      # Outro nó com folga: não dispara.
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV2",id="storage/hv2/local-lvm"}'
+        values: "50x200"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV2",id="storage/hv2/local-lvm"}'
+        values: "100x200"
+      # Compartilhado: os dois nós veem o mesmo NAS a 95% e o alerta é um só.
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="storage/hv1/nas-backup"}'
+        values: "95x200"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="storage/hv1/nas-backup"}'
+        values: "100x200"
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV2",id="storage/hv2/nas-backup"}'
+        values: "95x200"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV2",id="storage/hv2/nas-backup"}'
+        values: "100x200"
+      # Fora do escopo: `local` (dir) é do DiscoQuaseCheio; convidado e nó não são storage.
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="storage/hv1/local"}'
+        values: "95x200"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="storage/hv1/local"}'
+        values: "100x200"
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="qemu/100"}'
+        values: "95x200"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="qemu/100"}'
+        values: "100x200"
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="node/hv1"}'
+        values: "95x200"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="node/hv1"}'
+        values: "100x200"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: PveStorageQuaseCheio
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: PveStorageQuaseCheio
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              storage: local-lvm
+              instance: HV1
+            exp_annotations:
+              summary: "Storage local-lvm quase cheio em HV1"
+              description: "O storage local-lvm de HV1 do PVE está com 95% de uso."
+          - exp_labels:
+              severity: critico
+              storage: nas-backup
+            exp_annotations:
+              summary: "Storage nas-backup quase cheio"
+              description: "O storage nas-backup do PVE está com 95% de uso."
+      # Acima de 90% o aviso sai da faixa: só o crítico notifica (40 min > for: 30m).
+      - eval_time: 40m
+        alertname: PveStorageEnchendo
+        exp_alerts: []
+
+  - name: PveStorageEnchendo dispara entre 80% e 90% (faixa do aviso) e não duplica o crítico
+    interval: 1m
+    input_series:
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "85x100"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "100x100"
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV2",id="storage/hv2/local-lvm"}'
+        values: "50x100"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV2",id="storage/hv2/local-lvm"}'
+        values: "100x100"
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="storage/hv1/nas-backup"}'
+        values: "85x100"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="storage/hv1/nas-backup"}'
+        values: "100x100"
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV2",id="storage/hv2/nas-backup"}'
+        values: "85x100"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV2",id="storage/hv2/nas-backup"}'
+        values: "100x100"
+      # Fora do escopo.
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="storage/hv1/local"}'
+        values: "85x100"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="storage/hv1/local"}'
+        values: "100x100"
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="qemu/100"}'
+        values: "85x100"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="qemu/100"}'
+        values: "100x100"
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: PveStorageEnchendo
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: PveStorageEnchendo
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              storage: local-lvm
+              instance: HV1
+            exp_annotations:
+              summary: "Storage local-lvm enchendo em HV1"
+              description: "O storage local-lvm de HV1 do PVE está com 85% de uso."
+          - exp_labels:
+              severity: aviso
+              storage: nas-backup
+            exp_annotations:
+              summary: "Storage nas-backup enchendo"
+              description: "O storage nas-backup do PVE está com 85% de uso."
+      - eval_time: 40m
+        alertname: PveStorageQuaseCheio
+        exp_alerts: []
+
+  - name: Storage do PVE em 80% ou menos não alerta
+    interval: 1m
+    input_series:
+      # Exatamente 80%: `> 0.8` é falso, o limiar é aberto.
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "80x100"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "100x100"
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="storage/hv1/nas-backup"}'
+        values: "50x100"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="storage/hv1/nas-backup"}'
+        values: "100x100"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: PveStorageEnchendo
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: PveStorageQuaseCheio
+        exp_alerts: []
+
+  - name: PveStorage em exatamente 90% é só aviso, nunca crítico
+    interval: 1m
+    input_series:
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "90x100"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "100x100"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: PveStorageQuaseCheio
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: PveStorageEnchendo
+        exp_alerts:
+          - exp_labels: {severity: aviso, storage: local-lvm, instance: HV1}
+            exp_annotations:
+              summary: "Storage local-lvm enchendo em HV1"
+              description: "O storage local-lvm de HV1 do PVE está com 90% de uso."
+
+  - name: PveStorageQuaseCheio sobrevive a um scrape falho e storage de tamanho 0 não alerta
+    interval: 15s
+    input_series:
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "95x39 stale 95x60"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "100x39 stale 100x60"
+      # Tamanho 0 com uso > 0 daria +Inf e um crítico falso.
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV2",id="storage/hv2/local-lvm"}'
+        values: "5x99"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV2",id="storage/hv2/local-lvm"}'
+        values: "0x99"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PveStorageQuaseCheio
+        exp_alerts:
+          - exp_labels: {severity: critico, storage: local-lvm, instance: HV1}
+            exp_annotations:
+              summary: "Storage local-lvm quase cheio em HV1"
+              description: "O storage local-lvm de HV1 do PVE está com 95% de uso."
+      - eval_time: 11m
+        alertname: PveStorageQuaseCheio
+        exp_alerts:
+          - exp_labels: {severity: critico, storage: local-lvm, instance: HV1}
+            exp_annotations:
+              summary: "Storage local-lvm quase cheio em HV1"
+              description: "O storage local-lvm de HV1 do PVE está com 95% de uso."
+
+  - name: PveStorageEnchendo sobrevive a um scrape falho
+    interval: 1m
+    input_series:
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "85x40 stale 85x60"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "100x40 stale 100x60"
+    alert_rule_test:
+      - eval_time: 41m
+        alertname: PveStorageEnchendo
+        exp_alerts:
+          - exp_labels: {severity: aviso, storage: local-lvm, instance: HV1}
+            exp_annotations:
+              summary: "Storage local-lvm enchendo em HV1"
+              description: "O storage local-lvm de HV1 do PVE está com 85% de uso."
+
   # ---------------------------------------------------------------- Memória
   - name: MemoriaAlta dispara com mais de 90% em uso por 10 min
     interval: 1m
