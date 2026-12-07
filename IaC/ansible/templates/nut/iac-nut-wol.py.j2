@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+# /usr/local/sbin/iac-nut-wol — gerado pelo Ansible (07-nut-ups.yml).
+#
+# Acorda, por Wake-on-LAN, os nós que este nó religa depois da queda de energia
+# (nut_wol_alvos, menos ele mesmo). Roda como root, disparado no ONLINE (pelo
+# iac-nut-convidados, via fila) e no boot (iac-nut-wol.service).
+#
+# Acompanha a janela inteira (`tentativas` rodadas de `intervalo_s`). Em cada
+# rodada, ping até 3 vezes: se o alvo responde e nenhum pacote foi enviado, só
+# observa (pode estar ainda desligando: ONLINE chega com o outro nó no meio da
+# parada); se NÃO responde, envia o pacote mágico (UDP broadcast, sem fixar
+# interface), a cada rodada em que continuar mudo. Responde depois de um pacote
+# enviado: acordou, PARA. Ao fim da janela, uma última checagem decide a saída.
+# Saída: 0 = alvo responde; 2 = alvo mal formado; 3 = não respondeu.
+# Python puro (socket UDP): sem dependência extra no nó (o `wakeonlan` é Perl e
+# reclama de locale).
+import json
+import re
+import socket
+import subprocess
+import sys
+import time
+
+ALVOS = json.loads(r'''{{ nut_wol_alvos_no | tojson }}''')
+PORTA = 9
+PINGS_INICIAIS = 3
+MAC_VALIDO = re.compile(r"[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}")
+
+
+def log(msg):
+    print(f"iac-nut-wol: {msg}", flush=True)
+
+
+def pacote_magico(mac):
+    """6 bytes 0xFF seguidos do MAC repetido 16 vezes (102 bytes)."""
+    if not MAC_VALIDO.fullmatch(mac):
+        raise ValueError("MAC inválido")
+    return b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+
+
+def enviar(mac, broadcast, porta=PORTA):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        s.sendto(pacote_magico(mac), (broadcast, porta))
+
+
+def responde(ip):
+    return subprocess.run(["ping", "-c", "1", "-W", "2", ip],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def acordar(alvo, responde=responde, enviar=enviar, dormir=time.sleep):
+    """Devolve 0 se o alvo responde (de pé ou acordou) e 3 se não acordou."""
+    nome = alvo["nome"]
+    enviados = 0
+
+    def de_pe():
+        return any(responde(alvo["ip"]) for _ in range(PINGS_INICIAIS))
+
+    for _ in range(alvo["tentativas"]):
+        if de_pe():
+            if enviados:
+                log(f"{nome} respondeu ao ping depois de {enviados} pacote(s): parando")
+                return 0
+        else:
+            enviar(alvo["mac"], alvo["broadcast"])
+            enviados += 1
+            log(f"{nome}: pacote mágico {enviados} de {alvo['tentativas']} enviado")
+        dormir(alvo["intervalo_s"])
+    if de_pe():
+        log(f"{nome} responde ao ping no fim da janela")
+        return 0
+    log(f"{nome} não respondeu depois de {enviados} pacote(s)")
+    return 3
+
+
+def valido(alvo):
+    try:
+        pacote_magico(alvo["mac"])
+        return (all(isinstance(alvo[c], str) and alvo[c] for c in ("nome", "ip", "broadcast"))
+                and all(isinstance(alvo[c], int) and not isinstance(alvo[c], bool) and alvo[c] >= 1
+                        for c in ("tentativas", "intervalo_s")))
+    except (KeyError, ValueError):
+        return False
+
+
+def principal():
+    if not ALVOS or not all(valido(a) for a in ALVOS):
+        log("alvos de Wake-on-LAN ausentes ou mal formados: nada feito")
+        return 2
+    return max(acordar(a) for a in ALVOS)
+
+
+if __name__ == "__main__":
+    sys.exit(principal())

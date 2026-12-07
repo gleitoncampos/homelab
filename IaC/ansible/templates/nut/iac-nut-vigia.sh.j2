@@ -1,0 +1,137 @@
+#!/bin/sh
+# /usr/local/sbin/iac-nut-vigia — gerado pelo Ansible (07-nut-ups.yml).
+#
+# Vigia de carga do nobreak (substitui o timer de 60 s do upssched). Roda como
+# root, em laço de 5 s: com o nobreak em bateria (OB) e `battery.charge` igual
+# ou abaixo do limite DESTE nó, para os convidados e desliga o host.
+#
+# Limite: o do nó em nut_parar_carga_pct. Sem limite válido o vigia NÃO assume
+# valor: o template não renderiza e, se mesmo assim o valor chegar vazio, o
+# script sai com 2 sem tocar em nada.
+#
+# Parar os convidados reaproveita o iac-nut-convidados (mesmo estado,
+# {{ nut_iac_estado }}): grava o pedido na fila e espera a unit root terminar,
+# por no máximo `espera_stopall` segundos. Estourou ou falhou: loga e desliga
+# mesmo assim (o PVE para o que sobrou no shutdown). Terminada a parada, lê o
+# nobreak de novo: se a energia voltou (OL), NÃO desliga, apaga a trava e PEDE o
+# religar-convidados na fila (o upsmon amostra a cada 5 s e pode não ter visto
+# o OB de uma piscada curta: sem ONLINE, ninguém religaria o que foi parado; o
+# executor só religa o que ele mesmo parou, então o pedido é idempotente).
+# Dispara UMA vez por episódio (trava em arquivo, some no boot, e é apagada se
+# a energia volta ou se o shutdown falha, para o laço tentar de novo). Em
+# dry-run só loga "pararia", uma vez por episódio de bateria, e não grava trava.
+# Leitura inválida (upsc falhou, status ou carga ilegíveis) nunca dispara.
+# O journal mostra "leitura ok" na primeira leitura bem-sucedida e quando ela
+# volta depois de um erro: é a prova de que o vigia enxerga o nobreak.
+limite="{{ nut_parar_carga_pct[inventory_hostname] }}"
+dry_run="{{ 'sim' if nut_vigia_dry_run else 'nao' }}"
+ups="{{ nut_ups_name }}@{{ 'localhost' if nut_is_primary else nut_primary_address }}"
+upsc="{{ (nut_prefix ~ '/bin/upsc') if nut_is_primary else '/usr/bin/upsc' }}"
+fila="{{ nut_iac_run_dir }}/fila"
+trava="{{ nut_iac_run_dir }}/vigia-disparou"
+intervalo=5
+# Os down_delay do main.tf somam ~75 s e ~90 s de parada nos dois nós (conta
+# feita no código, não medida); 180 s dá o dobro de margem.
+espera_stopall=180
+
+log() { logger -t iac-nut-vigia "$*"; }
+
+# decidir STATUS CARGA LIMITE -> parar | ficar | invalido  (função pura: sem NUT)
+decidir() {
+  case "$2" in ''|*[!0-9]*) echo invalido; return ;; esac
+  case "$3" in ''|*[!0-9]*) echo invalido; return ;; esac
+  case " $1 " in
+    *" OB "*)
+      if [ "$2" -le "$3" ]; then echo parar; else echo ficar; fi ;;
+    *" OL "*) echo ficar ;;
+    *) echo invalido ;;
+  esac
+}
+
+# Lê o nobreak numa chamada só (status e carga do mesmo instante).
+ler() {
+  saida="$("$upsc" "$ups" 2>/dev/null)" || return 1
+  status="$(printf '%s\n' "$saida" | sed -n 's/^ups\.status: *//p')"
+  carga="$(printf '%s\n' "$saida" | sed -n 's/^battery\.charge: *//p')"
+  carga="${carga%%.*}"
+}
+
+disparar() {
+  : > "$trava"
+  log "bateria em ${carga}%, limite ${limite}%: parando os convidados e desligando o host"
+  : > "$fila/parar"
+  timeout "$espera_stopall" systemctl start iac-nut-convidados.service
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    log "iac-nut-convidados não terminou em ${espera_stopall} s ou falhou (rc=$rc): desliga mesmo assim"
+  fi
+  # A energia pode ter voltado durante a parada. Só um OL lido com sucesso
+  # cancela; upsc falhando ou status ilegível, com a bateria no limite, desliga.
+  if ler && case " $status " in *" OB "*) false ;; *" OL "*) true ;; *) false ;; esac; then
+    rm -f "$trava"
+    : > "$fila/religar"
+    log "energia voltou durante a parada dos convidados (carga ${carga}%): não desliga o host e pede o religar dos convidados"
+    return
+  fi
+  shutdown -h +0 "iac-nut-vigia: nobreak em ${carga}% (limite ${limite}%)"
+  rc=$?
+  log "shutdown -h +0 saiu com rc=$rc"
+  if [ "$rc" -ne 0 ]; then
+    rm -f "$trava"
+    log "shutdown falhou: trava apagada, o vigia tenta de novo no próximo ciclo"
+  fi
+}
+
+principal() {
+  case "$limite" in
+    ''|*[!0-9]*) log "limite de carga inválido ('$limite'): vigia não inicia"; exit 2 ;;
+  esac
+  if [ "$limite" -lt 1 ] || [ "$limite" -gt 99 ]; then
+    log "limite de carga fora de 1..99 ('$limite'): vigia não inicia"
+    exit 2
+  fi
+  log "vigia ativo: limite ${limite}%, dry-run=${dry_run}"
+  avisou=nao
+  ultimo_estado=""
+  ciclos=0
+  while :; do
+    erro=""
+    if ler; then
+      decisao="$(decidir "$status" "$carga" "$limite")"
+      case "$decisao" in
+        parar)
+          if [ "$dry_run" = sim ]; then
+            if [ "$avisou" = nao ]; then
+              log "dry-run: pararia agora (bateria em ${carga}%, limite ${limite}%)"
+              avisou=sim
+            fi
+          elif [ ! -e "$trava" ]; then
+            disparar
+          fi
+          ;;
+        ficar) avisou=nao ;;
+        *) erro="leitura inválida (status='$status' carga='$carga'): nada feito" ;;
+      esac
+    else
+      erro="upsc $ups falhou: nada feito"
+    fi
+    # Loga só quando o estado muda (leitura ok <-> cada erro): sem enxurrada.
+    if [ -n "$erro" ]; then estado="$erro"; else estado=ok; fi
+    if [ "$estado" != "$ultimo_estado" ]; then
+      if [ "$estado" = ok ]; then
+        log "leitura ok (status='$status' carga=${carga}%)"
+      else
+        log "$erro"
+      fi
+    fi
+    ultimo_estado="$estado"
+    ciclos=$((ciclos + 1))
+    if [ "${IAC_NUT_VIGIA_CICLOS:-0}" -gt 0 ] && [ "$ciclos" -ge "$IAC_NUT_VIGIA_CICLOS" ]; then
+      break
+    fi
+    sleep "$intervalo"
+  done
+}
+
+# IAC_NUT_VIGIA_LIB=1 só carrega as funções (o gate testa `decidir` sem NUT).
+[ "${IAC_NUT_VIGIA_LIB:-}" = 1 ] || principal

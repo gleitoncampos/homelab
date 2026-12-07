@@ -1,0 +1,10 @@
+# Alvo sintético do Wake-on-LAN para o gate do NUT (tests/gates_nut.py).
+# Valores de documentação: IP da RFC 5737 e MAC da faixa 00:00:5e:00:53:xx da
+# IANA. Isento do padrão de MAC em .githooks/secret-patterns.txt, por arquivo.
+alvo:
+  nome: alvo-sintetico
+  ip: 192.0.2.20
+  mac: "00:00:5e:00:53:01"
+  broadcast: 192.0.2.255
+  tentativas: 4
+  intervalo_s: 30

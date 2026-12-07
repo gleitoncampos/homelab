@@ -142,6 +142,53 @@
           [nome] no ups.conf e uma decisão de topologia que não está tomada.
         quiet: true
 
+    # O vigia de carga NUNCA assume um limite: nó sem entrada em
+    # `nut_parar_carga_pct` (ou com valor fora de 1..99) aborta aqui, antes de
+    # qualquer alteração. Os valores moram em
+    # inventories/prod/group_vars/all/95-nut.local.yml (fora do git). Trava em
+    # tests/gates_nut.py, que roda esta task de verdade.
+    - name: Exigir o limite de carga deste nó para o vigia
+      ansible.builtin.assert:
+        that:
+          - nut_parar_carga_pct is mapping
+          - inventory_hostname in nut_parar_carga_pct
+          - nut_parar_carga_pct[inventory_hostname] is integer
+          - nut_parar_carga_pct[inventory_hostname] >= 1
+          - nut_parar_carga_pct[inventory_hostname] <= 99
+          - nut_vigia_dry_run is boolean
+        fail_msg: >-
+          {{ inventory_hostname }} não tem limite válido (1 a 99) em
+          `nut_parar_carga_pct`, ou `nut_vigia_dry_run` não é booleano. O vigia
+          não assume valor: preencha as duas variáveis em
+          inventories/prod/group_vars/all/95-nut.local.yml e rode de novo.
+        quiet: true
+
+    # Wake-on-LAN: cada nó acorda os alvos de `nut_wol_alvos` que NÃO são ele
+    # mesmo (o alvo não acorda a si). Com um alvo só, quem acorda é o outro nó;
+    # nenhum nome de host entra no git. O assert pega alvo mal formado agora, e
+    # não na hora da queda, quando o script já teria de funcionar. Trava em
+    # tests/gates_nut.py, que roda esta task de verdade.
+    - name: Exigir alvos de Wake-on-LAN bem formados
+      ansible.builtin.assert:
+        that:
+          - item.nome is defined and item.ip is defined and item.broadcast is defined
+          - item.mac is defined and item.mac is match('^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')
+          - item.tentativas is defined and item.tentativas is integer and item.tentativas >= 1
+          - item.intervalo_s is defined and item.intervalo_s is integer and item.intervalo_s >= 1
+        fail_msg: >-
+          Alvo de Wake-on-LAN "{{ item.nome | default('sem nome') }}" mal formado em
+          `nut_wol_alvos`: precisa de nome, ip, mac (seis pares hexadecimais
+          separados por dois pontos), broadcast, tentativas (inteiro >= 1) e
+          intervalo_s (inteiro >= 1).
+        quiet: true
+      loop: "{{ nut_wol_alvos }}"
+      loop_control:
+        label: "{{ item.nome | default('sem nome') }}"
+
+    - name: Definir os alvos de Wake-on-LAN que este nó acorda
+      ansible.builtin.set_fact:
+        nut_wol_alvos_no: "{{ nut_wol_alvos | rejectattr('nome', 'equalto', inventory_hostname) | list }}"
+
   tasks:
     # ------------------------------------------------------------------
     # Nó primário: build fixado, driver, upsd e upsmon
@@ -356,10 +403,11 @@
       no_log: true
       notify: Reiniciar o upsmon
 
-    # Desligamento em dois tempos: N s na bateria -> para os convidados deste
-    # nó; LB -> o upsmon desliga o hipervisor. O upssched roda como `nut` e só
-    # deixa pedido numa fila; o serviço root (acionado pela .path) chama o
-    # pvesh — não há sudo nos nós. Trava em tests/gates_nut.py.
+    # Desligamento por carga: o vigia (iac-nut-vigia) para os convidados e
+    # desliga o host no limite do nó; LB -> o upsmon desliga o hipervisor. O
+    # upssched roda como `nut` e só deixa pedido numa fila; o serviço root
+    # (acionado pela .path) chama o pvesh — não há sudo nos nós. Trava em
+    # tests/gates_nut.py.
     - name: Criar a fila e o diretório do upssched a cada boot  # noqa: no-relative-paths
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../templates/nut/tmpfiles-iac-nut.conf.j2"
@@ -441,6 +489,56 @@
         state: started
         daemon_reload: true
 
+    # Vigia de carga: o limite e o dry-run entram no texto do script, então
+    # qualquer mudança reinicia o serviço (handler). Trava em tests/gates_nut.py.
+    - name: Instalar o vigia de carga do nobreak  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/nut/iac-nut-vigia.sh.j2"
+        dest: /usr/local/sbin/iac-nut-vigia
+        owner: root
+        group: root
+        mode: '0755'
+      notify: Reiniciar o vigia de carga do nobreak
+
+    - name: Instalar a unit do vigia de carga do nobreak  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/nut/iac-nut-vigia.service.j2"
+        dest: /etc/systemd/system/iac-nut-vigia.service
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reiniciar o vigia de carga do nobreak
+
+    - name: Habilitar e iniciar o vigia de carga do nobreak
+      ansible.builtin.systemd:
+        name: iac-nut-vigia.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    # Wake-on-LAN: só no nó que tem alvo (`nut_wol_alvos_no`). O script leva o
+    # MAC e o IP do alvo, então não é legível por todos (0750). A unit só é
+    # HABILITADA (sobe no boot do nó); quem a inicia no ONLINE é o executor, via
+    # fila. Iniciá-la aqui mandaria pacote a cada apply. Trava em tests/gates_nut.py.
+    - name: Instalar o Wake-on-LAN dos alvos deste nó  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/nut/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - {src: iac-nut-wol.py.j2, dest: /usr/local/sbin/iac-nut-wol, mode: '0750'}
+        - {src: iac-nut-wol.service.j2, dest: /etc/systemd/system/iac-nut-wol.service, mode: '0644'}
+      when: nut_wol_alvos_no | length > 0
+
+    - name: Habilitar o Wake-on-LAN no boot deste nó
+      ansible.builtin.systemd:
+        name: iac-nut-wol.service
+        enabled: true
+        daemon_reload: true
+      when: nut_wol_alvos_no | length > 0
+
     - name: Aplicar reinícios pendentes antes de verificar
       ansible.builtin.meta: flush_handlers
 
@@ -512,3 +610,9 @@
       ansible.builtin.systemd:
         name: nut-monitor.service
         state: restarted
+
+    - name: Reiniciar o vigia de carga do nobreak
+      ansible.builtin.systemd:
+        name: iac-nut-vigia.service
+        state: restarted
+        daemon_reload: true

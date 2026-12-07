@@ -1,9 +1,9 @@
 #!/bin/sh
 # /usr/local/sbin/iac-nut-convidados — gerado pelo Ansible (07-nut-ups.yml).
 #
-# Executa, como root, os pedidos que o upssched-cmd (usuário nut) deixa na
-# fila. Só religa o que ELE parou: o estado fica em {{ nut_iac_estado }}, e a
-# volta da energia sem parada anterior não mexe em nada.
+# Executa, como root, os pedidos que o upssched-cmd (usuário nut) e o vigia de
+# carga deixam na fila. Só religa o que ELE parou: o estado fica em
+# {{ nut_iac_estado }}, e a volta da energia sem parada anterior não mexe em nada.
 fila="{{ nut_iac_run_dir }}/fila"
 estado="{{ nut_iac_estado }}"
 no="$(hostname)"
@@ -30,4 +30,13 @@ if [ -e "$fila/religar" ]; then
       logger -t iac-nut-convidados "startall de $no falhou (rc=$?)"
     fi
   fi
+fi
+
+# Wake-on-LAN dos nós que este nó religa. O pedido só chega aqui nos nós que têm
+# alvo (o upssched.conf só pede nesses). Em segundo plano: o script espera o alvo
+# subir por minutos, e este serviço não pode ficar preso nisso.
+if [ -e "$fila/wol" ]; then
+  rm -f "$fila/wol"
+  logger -t iac-nut-convidados "acordando os alvos de Wake-on-LAN (iac-nut-wol)"
+  systemctl start --no-block iac-nut-wol.service || logger -t iac-nut-convidados "iac-nut-wol.service não iniciou (rc=$?)"
 fi

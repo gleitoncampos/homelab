@@ -4,7 +4,8 @@
 # Roda como o usuário `nut`, que NÃO pode parar convidado do Proxmox (pvesh
 # exige root, e não há sudo nos nós). Só deixa um PEDIDO na fila; quem executa
 # é o iac-nut-convidados.service (root), acionado pela unit .path que vigia a
-# fila.
+# fila. Parar os convidados é do vigia de carga (iac-nut-vigia), não deste
+# script: aqui só se pede para RELIGAR (e, nos nós com alvo, acordar por WoL).
 #
 # `avisar-ntfy` é independente da fila: publica direto no ntfy (tópico
 # `critico`) pelo FQDN, via Traefik, com a credencial em netrc
@@ -14,13 +15,13 @@
 # ramo nunca muda o código de saída nem atrasa os outros.
 fila="{{ nut_iac_run_dir }}/fila"
 case "$1" in
-  parar-convidados)
-    logger -t upssched-cmd "{{ nut_convidados_parar_apos_s }} s na bateria: pedindo a parada dos convidados"
-    : > "$fila/parar"
-    ;;
   religar-convidados)
     logger -t upssched-cmd "energia de volta: pedindo para religar os convidados (se foram parados)"
     : > "$fila/religar"
+    ;;
+  acordar-alvos)
+    logger -t upssched-cmd "energia de volta: pedindo o Wake-on-LAN dos alvos"
+    : > "$fila/wol"
     ;;
   avisar-ntfy)
     logger -t upssched-cmd "ONBATT: avisando o ntfy direto (upssched)"
