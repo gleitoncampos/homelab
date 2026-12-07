@@ -12,4 +12,31 @@
 groups:
   - name: seguranca-log
     interval: 1m
-    rules: []
+    rules:
+      # `filterlog` é CSV e a linha do Loki é só a mensagem. Posição dos campos (base 0):
+      # 4=interface, 6=ação, 7=sentido, 8=versão do IP. IPv4: 16=protocolo (nome), 21=porta de
+      # destino. IPv6: 12=protocolo (nome), 18=porta de destino. As duas versões são duas
+      # expressões, porque o layout muda; o `or` mantém a do IPv4 se as duas tiverem o mesmo
+      # par (interface, porta), e o alerta dispara do mesmo jeito (só a contagem subestima).
+      # Interfaces internas: `vtnet0` e as VLANs `vtnet0_vlanN`; as WAN (`igc1`, `pppoe0`),
+      # `lo0` e `tailscale0` ficam fora. `tcp/443` fica fora da lista (o bloqueio do anti-DoH
+      # na HOMELAB é esperado).
+      - alert: VlanInternaPortaDeRisco
+        expr: |
+          (
+            sum by (iface, dport) (count_over_time({job="syslog", service="filterlog"}
+              | regexp `^[^,]*,[^,]*,[^,]*,[^,]*,(?P<iface>[^,]*),[^,]*,(?P<action>[^,]*),(?P<dir>[^,]*),4,(?:[^,]*,){7}(?P<proto>[^,]*),(?:[^,]*,){4}(?P<dport>[^,]*)`
+              | action="block" | dir="in" | iface=~"vtnet0(_vlan[0-9]+)?" | proto="tcp"
+              | dport=~"22|23|25|445|1433|3306|3389|5900|6667" [10m]))
+            or
+            sum by (iface, dport) (count_over_time({job="syslog", service="filterlog"}
+              | regexp `^[^,]*,[^,]*,[^,]*,[^,]*,(?P<iface>[^,]*),[^,]*,(?P<action>[^,]*),(?P<dir>[^,]*),6,(?:[^,]*,){3}(?P<proto>[^,]*),(?:[^,]*,){5}(?P<dport>[^,]*)`
+              | action="block" | dir="in" | iface=~"vtnet0(_vlan[0-9]+)?" | proto="tcp"
+              | dport=~"22|23|25|445|1433|3306|3389|5900|6667" [10m]))
+          ) > 0
+        for: 0m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "VLAN interna {{ $labels.iface }} tentou a porta de risco {{ $labels.dport }}"
+          description: "O firewall bloqueou tráfego TCP entrando pela interface {{ $labels.iface }} para a porta {{ $labels.dport }}, de risco, nos últimos 10 minutos. Confira no log do filterlog qual host da VLAN originou."

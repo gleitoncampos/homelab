@@ -57,10 +57,46 @@ VOLUME_REGRAS = "/srv/containers/loki/rules:/etc/loki/rules:ro"
 # Espera máxima por uma avaliação do ruler (no gate o intervalo é de 10 s).
 ESPERA = 60
 
-# Casos de cada regra (Tarefas 3 e 4). `stream` são os rótulos do Loki; `esperas` lista
+
+# Linhas sintéticas de `filterlog` (CSV; a linha do Loki é só a mensagem), com endereços das
+# faixas de documentação (RFC 5737 e RFC 3849). Posição dos campos: 4=iface, 6=action, 7=dir,
+# 8=versão do IP. IPv4: 16=proto (nome), 21=dport. IPv6: 12=proto (nome), 18=dport.
+def filterlog_v4(iface, acao, proto, dport, sentido="in"):
+    return (f"100,,,0123456789abcdef,{iface},match,{acao},{sentido},4,0x0,,64,12345,0,none,6,{proto},60,"
+            f"192.0.2.10,198.51.100.5,40000,{dport},0,S,123,,,")
+
+
+def filterlog_v6(iface, acao, proto, dport, sentido="in"):
+    return (f"100,,,0123456789abcdef,{iface},match,{acao},{sentido},6,0x00,0x12345,64,{proto},6,60,"
+            f"2001:db8::10,2001:db8::1,40000,{dport},0,S,123,,,")
+
+
+STREAM_FILTERLOG = {"job": "syslog", "service": "filterlog", "host": "fw-sintetico", "level": "info"}
+VLAN_ALERTA = "VlanInternaPortaDeRisco"
+
+# Casos de cada regra. `stream` são os rótulos do Loki; `esperas` lista
 # (alertname, rótulos que o alerta tem de conter, dispara?). Nada de dado real: hosts e
-# endereços sintéticos (faixas de documentação, RFC 5737 e RFC 3849).
-CASOS = []
+# endereços sintéticos. Cada caso usa um par (iface, dport) próprio: o alerta é por esse par.
+CASOS = [
+    {"nome": "v4 vtnet0_vlan20 tcp 6667 bloqueado", "stream": STREAM_FILTERLOG,
+     "linhas": [filterlog_v4("vtnet0_vlan20", "block", "tcp", 6667)],
+     "esperas": [(VLAN_ALERTA, {"iface": "vtnet0_vlan20", "dport": "6667"}, True)]},
+    {"nome": "v6 vtnet0_vlan30 tcp 445 bloqueado (campo de porta do IPv6)", "stream": STREAM_FILTERLOG,
+     "linhas": [filterlog_v6("vtnet0_vlan30", "block", "tcp", 445)],
+     "esperas": [(VLAN_ALERTA, {"iface": "vtnet0_vlan30", "dport": "445"}, True)]},
+    {"nome": "v4 vtnet0_vlan20 tcp 443 (anti-DoH, porta fora da lista)", "stream": STREAM_FILTERLOG,
+     "linhas": [filterlog_v4("vtnet0_vlan20", "block", "tcp", 443)],
+     "esperas": [(VLAN_ALERTA, {"iface": "vtnet0_vlan20", "dport": "443"}, False)]},
+    {"nome": "v4 igc1 (WAN) tcp 22 bloqueado", "stream": STREAM_FILTERLOG,
+     "linhas": [filterlog_v4("igc1", "block", "tcp", 22)],
+     "esperas": [(VLAN_ALERTA, {"iface": "igc1"}, False)]},
+    {"nome": "v4 vtnet0_vlan30 udp 6667 bloqueado", "stream": STREAM_FILTERLOG,
+     "linhas": [filterlog_v4("vtnet0_vlan30", "block", "udp", 6667)],
+     "esperas": [(VLAN_ALERTA, {"iface": "vtnet0_vlan30", "dport": "6667"}, False)]},
+    {"nome": "v4 vtnet0_vlan40 tcp 22 liberado (pass)", "stream": STREAM_FILTERLOG,
+     "linhas": [filterlog_v4("vtnet0_vlan40", "pass", "tcp", 22)],
+     "esperas": [(VLAN_ALERTA, {"iface": "vtnet0_vlan40"}, False)]},
+]
 
 falhas = []
 
