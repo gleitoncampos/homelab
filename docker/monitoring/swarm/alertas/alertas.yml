@@ -155,17 +155,19 @@ groups:
           (
             max by (storage, instance) (
               label_replace(
-                pve_disk_usage_bytes{id=~"storage/[^/]+/local-lvm"} / pve_disk_size_bytes{id=~"storage/[^/]+/local-lvm"},
+                pve_disk_usage_bytes{id=~"storage/[^/]+/local-lvm"} / (pve_disk_size_bytes{id=~"storage/[^/]+/local-lvm"} > 0),
                 "storage", "$1", "id", "storage/[^/]+/(.*)")
             )
               or
             max by (storage) (
               label_replace(
-                pve_disk_usage_bytes{id=~"storage/[^/]+/nas-backup"} / pve_disk_size_bytes{id=~"storage/[^/]+/nas-backup"},
+                pve_disk_usage_bytes{id=~"storage/[^/]+/nas-backup"} / (pve_disk_size_bytes{id=~"storage/[^/]+/nas-backup"} > 0),
                 "storage", "$1", "id", "storage/[^/]+/(.*)")
             )
           ) > 0.9
         for: 5m
+        # Um scrape falho (stale) não resolve o alerta que já dispara.
+        keep_firing_for: 2m
         labels:
           severity: critico
         annotations:
@@ -366,18 +368,19 @@ groups:
             (
               max by (storage, instance) (
                 label_replace(
-                  pve_disk_usage_bytes{id=~"storage/[^/]+/local-lvm"} / pve_disk_size_bytes{id=~"storage/[^/]+/local-lvm"},
+                  pve_disk_usage_bytes{id=~"storage/[^/]+/local-lvm"} / (pve_disk_size_bytes{id=~"storage/[^/]+/local-lvm"} > 0),
                   "storage", "$1", "id", "storage/[^/]+/(.*)")
               )
                 or
               max by (storage) (
                 label_replace(
-                  pve_disk_usage_bytes{id=~"storage/[^/]+/nas-backup"} / pve_disk_size_bytes{id=~"storage/[^/]+/nas-backup"},
+                  pve_disk_usage_bytes{id=~"storage/[^/]+/nas-backup"} / (pve_disk_size_bytes{id=~"storage/[^/]+/nas-backup"} > 0),
                   "storage", "$1", "id", "storage/[^/]+/(.*)")
               )
             ) > 0.8
           ) <= 0.9
         for: 30m
+        keep_firing_for: 2m
         labels:
           severity: aviso
         annotations:

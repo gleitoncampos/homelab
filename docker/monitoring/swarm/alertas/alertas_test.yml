@@ -669,7 +669,7 @@ tests:
       - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="qemu/100"}'
         values: "100x100"
     alert_rule_test:
-      - eval_time: 20m
+      - eval_time: 29m
         alertname: PveStorageEnchendo
         exp_alerts: []
       - eval_time: 40m
@@ -711,6 +711,53 @@ tests:
       - eval_time: 40m
         alertname: PveStorageQuaseCheio
         exp_alerts: []
+
+  - name: PveStorage em exatamente 90% é só aviso, nunca crítico
+    interval: 1m
+    input_series:
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "90x100"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "100x100"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: PveStorageQuaseCheio
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: PveStorageEnchendo
+        exp_alerts:
+          - exp_labels: {severity: aviso, storage: local-lvm, instance: HV1}
+            exp_annotations:
+              summary: "Storage local-lvm enchendo em HV1"
+              description: "O storage local-lvm de HV1 do PVE está com 90% de uso."
+
+  - name: PveStorageQuaseCheio sobrevive a um scrape falho e storage de tamanho 0 não alerta
+    interval: 15s
+    input_series:
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "95x39 stale 95x60"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV1",id="storage/hv1/local-lvm"}'
+        values: "100x39 stale 100x60"
+      # Tamanho 0 com uso > 0 daria +Inf e um crítico falso.
+      - series: 'pve_disk_usage_bytes{job="pve",instance="HV2",id="storage/hv2/local-lvm"}'
+        values: "5x99"
+      - series: 'pve_disk_size_bytes{job="pve",instance="HV2",id="storage/hv2/local-lvm"}'
+        values: "0x99"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PveStorageQuaseCheio
+        exp_alerts:
+          - exp_labels: {severity: critico, storage: local-lvm, instance: HV1}
+            exp_annotations:
+              summary: "Storage local-lvm quase cheio em HV1"
+              description: "O storage local-lvm de HV1 do PVE está com 95% de uso."
+      - eval_time: 11m
+        alertname: PveStorageQuaseCheio
+        exp_alerts:
+          - exp_labels: {severity: critico, storage: local-lvm, instance: HV1}
+            exp_annotations:
+              summary: "Storage local-lvm quase cheio em HV1"
+              description: "O storage local-lvm de HV1 do PVE está com 95% de uso."
 
   # ---------------------------------------------------------------- Memória
   - name: MemoriaAlta dispara com mais de 90% em uso por 10 min
