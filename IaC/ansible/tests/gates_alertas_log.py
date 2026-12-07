@@ -85,8 +85,8 @@ def stream_login(host, servico="sshd"):
     return {"job": "syslog", "service": servico, "host": host, "level": "info"}
 
 
-FALHA = "Failed password for invalid user teste from 192.0.2.10 port 40000 ssh2"
-FALHA_KBD = "Failed keyboard-interactive/pam for invalid user teste from 192.0.2.10 port 40000 ssh2"
+FALHA = "Failed password for teste from 192.0.2.10 port 40000 ssh2"
+FALHA_KBD = "Failed keyboard-interactive/pam for teste from 192.0.2.10 port 40000 ssh2"
 ACEITO = "Accepted publickey for usuario from 192.0.2.10 port 40000 ssh2: ED25519 SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 # O bloco que o sshd com PAM escreve por CONEXÃO com senha errada (3 tentativas): 5 linhas, 3 delas
 # `Failed password`. É o caso que o filtro por `authentication failure` contava errado.
@@ -133,6 +133,11 @@ CASOS = [
     {"nome": "Invalid user em sshd-session: aviso", "stream": stream_login("host-sessao", "sshd-session"),
      "linhas": ["Invalid user teste from 192.0.2.10 port 40000"],
      "esperas": [(LOGIN_AVISO, {"host": "host-sessao"}, True), (LOGIN_CRITICO, {"host": "host-sessao"}, False)]},
+    {"nome": "5 tentativas com usuário inexistente (Invalid user + Failed password for invalid user): só aviso",
+     "stream": stream_login("host-invalido"),
+     "linhas": ["Invalid user teste from 192.0.2.10 port 40000",
+                "Failed password for invalid user teste from 192.0.2.10 port 40000 ssh2"] * 5,
+     "esperas": [(LOGIN_AVISO, {"host": "host-invalido"}, True), (LOGIN_CRITICO, {"host": "host-invalido"}, False)]},
     {"nome": "2 conexões com o bloco PAM completo (10 linhas, 6 tentativas): só aviso, NÃO crítico",
      "stream": stream_login("host-pam"),
      "linhas": BLOCO_PAM * 2,

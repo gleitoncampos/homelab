@@ -36,7 +36,8 @@ TMP="$ALVO.$$"
 
 # O `cscli ... -o json` imprime `null` quando nao ha alerta (e `[]` em outras versoes):
 # `(. // [])` trata os dois como lista vazia.
-json="$(/usr/bin/timeout "$CSCLI_TIMEOUT" "$CSCLI" alerts list --since 10m -o json 2>/dev/null)" || exit 1
+# `--limit 0`: sem ele o cscli corta em 50 e o contador trava no teto.
+json="$(/usr/bin/timeout "$CSCLI_TIMEOUT" "$CSCLI" alerts list --since 10m --limit 0 -o json 2>/dev/null)" || exit 1
 locais="$(printf '%s' "$json" | "$JQ" -e '(. // []) | map(select(((.decisions // []) | length == 0) or ((.decisions // []) | any(.origin != "CAPI" and .origin != "lists")))) | length' 2>/dev/null)" || exit 1
 
 emitir() {

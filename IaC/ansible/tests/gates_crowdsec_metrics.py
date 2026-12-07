@@ -152,7 +152,9 @@ def camada_2_execucao(variaveis):
             if previo is not None:
                 (textfile / "crowdsec.prom").write_text(previo, encoding="utf-8")
             falso = tmp / "cscli"
-            falso.write_text(f"#!/bin/sh\n{saida_cscli}\n", encoding="utf-8")
+            # Sem `--limit 0` o cscli real corta em 50: o falso recusa e o arquivo não é escrito.
+            falso.write_text('#!/bin/sh\ncase " $* " in *" --limit 0 "*) ;; *) exit 3;; esac\n'
+                             f"{saida_cscli}\n", encoding="utf-8")
             falso.chmod(0o755)
             env = {**os.environ, "CSCLI": str(falso), "JQ": jq, **(env_extra or {})}
             proc = subprocess.run(["sh", str(script)], env=env, capture_output=True, text=True, check=False)

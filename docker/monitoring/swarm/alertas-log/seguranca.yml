@@ -53,12 +53,15 @@ groups:
       # `Failed password`) e `Invalid user` (usuário inexistente). Para o `audit` fica a frase da
       # GUI ("Web GUI authentication error"), uma por tentativa; ela veio de um log real, mas o
       # gate só prova as frases do SSH.
+      # Usuário inexistente com senha escreve `Invalid user X` E `Failed password for invalid
+      # user X`: o `for [^ ]+ from` exclui a segunda (depois de `for` vem `invalid user`), para
+      # a tentativa contar uma vez só.
       # `LoginFalhou` (aviso) cobre de 1 a 9 falhas; a partir de 10 vira `LoginRajada` (crítico)
       # e o `unless` tira o aviso, para o mesmo host não gerar dois alertas.
       - alert: LoginRajada
         expr: |
           sum by (host) (count_over_time({job="syslog", service=~"sshd|sshd-session|audit"}
-            |~ "Failed (password|keyboard-interactive/pam)|Invalid user|Web GUI authentication error" [5m])) >= 10
+            |~ "Failed (password|keyboard-interactive/pam) for [^ ]+ from|Invalid user|Web GUI authentication error" [5m])) >= 10
         for: 0m
         labels:
           severity: critico
@@ -69,10 +72,10 @@ groups:
       - alert: LoginFalhou
         expr: |
           sum by (host) (count_over_time({job="syslog", service=~"sshd|sshd-session|audit"}
-            |~ "Failed (password|keyboard-interactive/pam)|Invalid user|Web GUI authentication error" [5m])) > 0
+            |~ "Failed (password|keyboard-interactive/pam) for [^ ]+ from|Invalid user|Web GUI authentication error" [5m])) > 0
           unless
           sum by (host) (count_over_time({job="syslog", service=~"sshd|sshd-session|audit"}
-            |~ "Failed (password|keyboard-interactive/pam)|Invalid user|Web GUI authentication error" [5m])) >= 10
+            |~ "Failed (password|keyboard-interactive/pam) for [^ ]+ from|Invalid user|Web GUI authentication error" [5m])) >= 10
         for: 0m
         labels:
           severity: aviso
