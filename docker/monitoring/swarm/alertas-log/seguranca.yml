@@ -40,3 +40,35 @@ groups:
         annotations:
           summary: "VLAN interna {{ $labels.iface }} tentou a porta de risco {{ $labels.dport }}"
           description: "O firewall bloqueou tráfego TCP entrando pela interface {{ $labels.iface }} para a porta {{ $labels.dport }}, de risco, nos últimos 10 minutos. Confira no log do filterlog qual host da VLAN originou."
+
+      # Falha de autenticação por host, em janela de 5 minutos: `sshd`/`sshd-session` (SSH) e
+      # `audit` (login na GUI do OPNsense). "Accepted publickey" não casa o filtro: um host que
+      # recebe login por chave de rotina tem centenas por dia, e isso não é falha. A frase da
+      # falha na GUI ("Web GUI authentication error") veio de um log real, mas o gate só prova
+      # as frases do SSH.
+      # `LoginFalhou` (aviso) cobre de 1 a 9 falhas; a partir de 10 vira `LoginRajada` (crítico)
+      # e o `unless` tira o aviso, para o mesmo host não gerar dois alertas.
+      - alert: LoginRajada
+        expr: |
+          sum by (host) (count_over_time({job="syslog", service=~"sshd|sshd-session|audit"}
+            |~ "Failed password|Invalid user|authentication failure|Web GUI authentication error" [5m])) >= 10
+        for: 0m
+        labels:
+          severity: critico
+        annotations:
+          summary: "Rajada de falhas de login em {{ $labels.host }}"
+          description: "O host {{ $labels.host }} registrou 10 ou mais falhas de login nos últimos 5 minutos: possível tentativa de adivinhar senha."
+
+      - alert: LoginFalhou
+        expr: |
+          sum by (host) (count_over_time({job="syslog", service=~"sshd|sshd-session|audit"}
+            |~ "Failed password|Invalid user|authentication failure|Web GUI authentication error" [5m])) > 0
+          unless
+          sum by (host) (count_over_time({job="syslog", service=~"sshd|sshd-session|audit"}
+            |~ "Failed password|Invalid user|authentication failure|Web GUI authentication error" [5m])) >= 10
+        for: 0m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Falha de login em {{ $labels.host }}"
+          description: "O host {{ $labels.host }} registrou falha de login (senha errada, usuário inexistente ou erro de autenticação) nos últimos 5 minutos."

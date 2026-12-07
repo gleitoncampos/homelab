@@ -74,9 +74,21 @@ def filterlog_v6(iface, acao, proto, dport, sentido="in"):
 STREAM_FILTERLOG = {"job": "syslog", "service": "filterlog", "host": "fw-sintetico", "level": "info"}
 VLAN_ALERTA = "VlanInternaPortaDeRisco"
 
+
+# Linhas sintéticas de autenticação (usuários e endereços fictícios, faixa RFC 5737).
+def stream_login(host, servico="sshd"):
+    return {"job": "syslog", "service": servico, "host": host, "level": "info"}
+
+
+FALHA = "Failed password for invalid user teste from 192.0.2.10 port 40000 ssh2"
+ACEITO = "Accepted publickey for usuario from 192.0.2.10 port 40000 ssh2: ED25519 SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+LOGIN_AVISO = "LoginFalhou"
+LOGIN_CRITICO = "LoginRajada"
+
 # Casos de cada regra. `stream` são os rótulos do Loki; `esperas` lista
 # (alertname, rótulos que o alerta tem de conter, dispara?). Nada de dado real: hosts e
-# endereços sintéticos. Cada caso usa um par (iface, dport) próprio: o alerta é por esse par.
+# endereços sintéticos. Cada caso de VLAN usa um par (iface, dport) próprio (o alerta é por
+# esse par) e cada caso de login usa um host próprio (o alerta é por host).
 CASOS = [
     {"nome": "v4 vtnet0_vlan20 tcp 6667 bloqueado", "stream": STREAM_FILTERLOG,
      "linhas": [filterlog_v4("vtnet0_vlan20", "block", "tcp", 6667)],
@@ -96,6 +108,18 @@ CASOS = [
     {"nome": "v4 vtnet0_vlan40 tcp 22 liberado (pass)", "stream": STREAM_FILTERLOG,
      "linhas": [filterlog_v4("vtnet0_vlan40", "pass", "tcp", 22)],
      "esperas": [(VLAN_ALERTA, {"iface": "vtnet0_vlan40"}, False)]},
+    {"nome": "1 Failed password: só aviso", "stream": stream_login("host-um"),
+     "linhas": [FALHA],
+     "esperas": [(LOGIN_AVISO, {"host": "host-um"}, True), (LOGIN_CRITICO, {"host": "host-um"}, False)]},
+    {"nome": "12 Failed password em 5 min: só crítico", "stream": stream_login("host-rajada"),
+     "linhas": [FALHA] * 12,
+     "esperas": [(LOGIN_CRITICO, {"host": "host-rajada"}, True), (LOGIN_AVISO, {"host": "host-rajada"}, False)]},
+    {"nome": "50 Accepted publickey: nenhum (login aceito não é falha)", "stream": stream_login("host-aceito"),
+     "linhas": [ACEITO] * 50,
+     "esperas": [(LOGIN_AVISO, {"host": "host-aceito"}, False), (LOGIN_CRITICO, {"host": "host-aceito"}, False)]},
+    {"nome": "Invalid user em sshd-session: aviso", "stream": stream_login("host-sessao", "sshd-session"),
+     "linhas": ["Invalid user teste from 192.0.2.10 port 40000"],
+     "esperas": [(LOGIN_AVISO, {"host": "host-sessao"}, True), (LOGIN_CRITICO, {"host": "host-sessao"}, False)]},
 ]
 
 falhas = []
