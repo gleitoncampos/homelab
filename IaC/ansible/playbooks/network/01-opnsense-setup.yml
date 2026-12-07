@@ -710,6 +710,13 @@
       ansible.builtin.shell: configctl template reload OPNsense/Syslog && configctl syslog restart
       changed_when: true
 
+    # O `configctl` sai com 0 mesmo se o template falhar: confere o arquivo gerado.
+    - name: Conferir que o syslog-ng encaminha o log de SSH
+      ansible.builtin.command: grep -c sshd-session /usr/local/etc/syslog-ng.conf.d/syslog-ng-destinations.conf
+      register: _syslog_dest
+      changed_when: false
+      failed_when: _syslog_dest.rc != 0 or (_syslog_dest.stdout | int) < 1
+
     # O config.xml declara a DNSBL, mas o Unbound consulta
     # /var/unbound/data/dnsbl.json, que só esta ação gera (baixa e compila as
     # listas; a GUI a dispara no "Apply"). Sem ela o firewall reinstalado
