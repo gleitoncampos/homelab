@@ -702,6 +702,14 @@
       ansible.builtin.shell: configctl template reload OPNsense/MDNSRepeater && configctl mdnsrepeater restart
       changed_when: true
 
+    # Mesmo caso: os destinos remotos do syslog (o `<program>` que vai ao Loki)
+    # saem do template `OPNsense/Syslog`, que o `rc.reload_all` não regenera. Em
+    # 07/12/2026 o config.xml ganhou `sshd,sshd-session` e o syslog-ng seguiu com
+    # o arquivo de 02/12, sem eles: o log de SSH do firewall não chegava ao Loki.
+    - name: Gerar a configuração do syslog e reiniciá-lo
+      ansible.builtin.shell: configctl template reload OPNsense/Syslog && configctl syslog restart
+      changed_when: true
+
     # O config.xml declara a DNSBL, mas o Unbound consulta
     # /var/unbound/data/dnsbl.json, que só esta ação gera (baixa e compila as
     # listas; a GUI a dispara no "Apply"). Sem ela o firewall reinstalado
