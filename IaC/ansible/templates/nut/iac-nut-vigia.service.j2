@@ -1,0 +1,16 @@
+# Gerado pelo Ansible (07-nut-ups.yml). Vigia de carga do nobreak, como root.
+[Unit]
+Description=Vigia de carga do nobreak: para os convidados e desliga o host no limite do nó
+After=nut-monitor.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/iac-nut-vigia
+Restart=always
+RestartSec=5
+# Limite ausente ou inválido (exit 2) é erro de configuração: fica `failed`,
+# visível, em vez de reiniciar em laço.
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=multi-user.target
