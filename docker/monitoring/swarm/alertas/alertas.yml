@@ -439,7 +439,7 @@ groups:
         expr: |
           (increase(loki_prometheus_rule_evaluation_failures_total[10m]) > 0)
             or
-          (increase(loki_prometheus_notifications_errors_total[10m]) > 0)
+          (increase(loki_prometheus_notifications_errors_total[3m]) > 0)
             or
           (increase(loki_prometheus_notifications_sent_total[10m]) == 0)
             or

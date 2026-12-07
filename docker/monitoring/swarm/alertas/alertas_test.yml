@@ -1243,6 +1243,24 @@ tests:
               summary: "Ruler do Loki com falha"
               description: "O ruler do Loki falha ao avaliar uma regra de log, ao entregar ao Alertmanager ou está sem o grupo seguranca-log carregado: os alertas de log (VLAN interna em porta de risco, falha de login) estão cegos."
 
+  # Um erro isolado (Alertmanager recriado no apply, reboot do nó) com a entrega seguindo
+  # não pode disparar: a janela de 3m só segura erro contínuo.
+  - name: RegraDeLogFalhando não dispara com um erro de entrega isolado
+    interval: 1m
+    input_series:
+      - series: 'loki_prometheus_notifications_errors_total{job="loki",instance="LOKI",user="fake",alertmanager="am"}'
+        values: "0 0 1+0x30"
+      - series: 'loki_prometheus_notifications_sent_total{job="loki",instance="LOKI",user="fake",alertmanager="am"}'
+        values: "0+1x32"
+      - series: 'loki_prometheus_rule_group_rules{job="loki",instance="LOKI",user="fake",rule_group="x;seguranca-log"}'
+        values: "1x32"
+      - series: 'up{job="loki",instance="LOKI"}'
+        values: "1x32"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: RegraDeLogFalhando
+        exp_alerts: []
+
   # A entrega PARADA: o `sent_total` existe mas não cresce em 10 min (ruler travado, ou o
   # `WatchdogLog` removido e nenhum outro alerta em voo). Série presente e constante.
   - name: RegraDeLogFalhando dispara com a entrega ao Alertmanager parada (sent_total sem crescer)
