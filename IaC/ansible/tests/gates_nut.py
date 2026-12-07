@@ -382,16 +382,24 @@ if shutil.which("sh"):
     checar(desligamentos(ch) == 1, "carga decimal do upsc (26.0 / 24.9) é lida pela parte inteira")
 
     # A energia volta DURANTE o stopall: a segunda leitura (depois do stopall) já é OL.
+    # O upsmon pode não ter amostrado o OB (piscada < 5 s): sem ONLINE ninguém religaria,
+    # então o cancelamento pede o religar na fila, junto do parar que já estava lá.
     rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|20", "OL CHRG|50"], 2)
     checar(desligamentos(ch) == 0 and not trava and any("energia voltou" in l for l in log),
            f"energia volta durante o stopall: NÃO desliga, apaga a trava e loga ({desligamentos(ch)} desligamentos, trava={trava})")
-    checar(STOPALL in ch and fila == {"parar"},
-           "energia volta durante o stopall: o pedido de parada já tinha sido feito (o religar-convidados religa)")
+    checar(STOPALL in ch and fila == {"parar", "religar"},
+           f"energia volta durante o stopall: o cancelamento deixa 'religar' na fila ({sorted(fila)})")
+    FILA_DO_CANCELAMENTO = sorted(fila)
     rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|20", "OB DISCHRG|19"], 2)
-    checar(desligamentos(ch) == 1 and trava and not any("energia voltou" in l for l in log),
-           "ainda em bateria depois do stopall: desliga")
+    checar(desligamentos(ch) == 1 and trava and "religar" not in fila and not any("energia voltou" in l for l in log),
+           "ainda em bateria depois do stopall: desliga e não pede religar")
     rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|20", "FALHA"], 2)
     checar(desligamentos(ch) == 1, "upsc falhando depois do stopall (bateria no limite): desliga, não presume que a energia voltou")
+    # Status nem OB nem OL na releitura (vazio, FSD): só OL explícito cancela, o resto desliga.
+    for _st in ("", "FSD"):
+        rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|20", f"{_st}|20"], 2)
+        checar(desligamentos(ch) == 1 and "religar" not in fila and not any("energia voltou" in l for l in log),
+               f"releitura com status {_st!r} (nem OB nem OL): desliga, não presume que a energia voltou")
     rc, log, ch, fila, trava = rodar_vigia(["OB DISCHRG|20", "OL CHRG|50", "OB DISCHRG|20", "OB DISCHRG|18"], 4)
     checar(desligamentos(ch) == 1 and sum(STOPALL == c for c in ch) == 2,
            "trava apagada com a volta da energia: uma queda nova no mesmo boot dispara de novo")
@@ -664,9 +672,11 @@ if shutil.which("sh"):
            f"script inteiro: responde 2 rodadas e depois cai -> 1 pacote, sai com 3 ({_rc}, {_env}, {_ch})")
 
 _unit_wol = render("iac-nut-wol.service.j2")
-checar("Type=exec" in _unit_wol and "Type=oneshot" not in _unit_wol and "ExecStart=/usr/local/sbin/iac-nut-wol" in _unit_wol
+# A linha exata: o comentário da unit também cita "Type=exec" e não conta.
+checar(re.search(r"^Type=exec$", _unit_wol, re.M) is not None and not re.search(r"^Type=(?!exec$)", _unit_wol, re.M)
+       and "ExecStart=/usr/local/sbin/iac-nut-wol" in _unit_wol
        and "WantedBy=multi-user.target" in _unit_wol and "After=network-online.target" in _unit_wol,
-       "unit do WoL: Type=exec (não segura o multi-user.target), depois da rede, sobe no boot do nó")
+       "unit do WoL: linha Type=exec (não segura o multi-user.target), depois da rede, sobe no boot do nó")
 
 # O gatilho do ONLINE: o upssched só pede o WoL nos nós com alvo, e o executor root o atende.
 _sched_com = render("upssched.conf.j2", nut_wol_alvos_no=[ALVO])
@@ -713,6 +723,10 @@ if shutil.which("sh"):
     _ch, _fila = rodar_executor(["parar", "religar"])
     checar(_ch == ["pvesh create /nodes/no-sintetico/stopall", "pvesh create /nodes/no-sintetico/startall"] and not _fila,
            f"executor: parar grava o estado, então o religar seguinte faz o startall ({_ch})")
+    # Resultado final do cancelamento do vigia: a fila que ele deixa, atendida pelo executor, para e religa.
+    _ch, _fila = rodar_executor(FILA_DO_CANCELAMENTO)
+    checar(_ch == ["pvesh create /nodes/no-sintetico/stopall", "pvesh create /nodes/no-sintetico/startall"] and not _fila,
+           f"cancelamento do vigia ({FILA_DO_CANCELAMENTO}) atendido pelo executor: convidados parados e religados ({_ch})")
 
 _t_wol = _tarefa("Instalar o Wake-on-LAN")
 _t_wol_en = _tarefa("Habilitar o Wake-on-LAN")

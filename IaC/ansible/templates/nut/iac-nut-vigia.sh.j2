@@ -13,8 +13,10 @@
 # {{ nut_iac_estado }}): grava o pedido na fila e espera a unit root terminar,
 # por no máximo `espera_stopall` segundos. Estourou ou falhou: loga e desliga
 # mesmo assim (o PVE para o que sobrou no shutdown). Terminada a parada, lê o
-# nobreak de novo: se a energia voltou (OL), NÃO desliga, apaga a trava e deixa
-# o religar-convidados (ONLINE do upssched) religar o que foi parado.
+# nobreak de novo: se a energia voltou (OL), NÃO desliga, apaga a trava e PEDE o
+# religar-convidados na fila (o upsmon amostra a cada 5 s e pode não ter visto
+# o OB de uma piscada curta: sem ONLINE, ninguém religaria o que foi parado; o
+# executor só religa o que ele mesmo parou, então o pedido é idempotente).
 # Dispara UMA vez por episódio (trava em arquivo, some no boot, e é apagada se
 # a energia volta ou se o shutdown falha, para o laço tentar de novo). Em
 # dry-run só loga "pararia", uma vez por episódio de bateria, e não grava trava.
@@ -67,7 +69,8 @@ disparar() {
   # cancela; upsc falhando ou status ilegível, com a bateria no limite, desliga.
   if ler && case " $status " in *" OB "*) false ;; *" OL "*) true ;; *) false ;; esac; then
     rm -f "$trava"
-    log "energia voltou durante a parada dos convidados (carga ${carga}%): não desliga o host; o religar-convidados religa o que foi parado"
+    : > "$fila/religar"
+    log "energia voltou durante a parada dos convidados (carga ${carga}%): não desliga o host e pede o religar dos convidados"
     return
   fi
   shutdown -h +0 "iac-nut-vigia: nobreak em ${carga}% (limite ${limite}%)"
