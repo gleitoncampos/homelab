@@ -333,6 +333,110 @@ if script.is_file():
         os.remove(Path(tmp) / "hulk-keepalive.ansible")
         checar(idle.algum_lock_valido(f"{tmp}/hulk-keepalive*", agora) is False, "sem nenhum lock, não segura")
 
+# Monitor: NVML em mismatch (userspace atualizado com módulo antigo carregado) só conta como
+# GPU livre se nenhum processo fora dos serviços residentes segura /dev/nvidia*
+if script.is_file():
+    import os
+    import tempfile
+
+    def _smi(saida, erro, rc):
+        with tempfile.TemporaryDirectory() as tmp:
+            smi = Path(tmp) / "nvidia-smi"
+            smi.write_text(f"#!/bin/sh\nprintf '%s\\n' '{saida}'\nprintf '%s\\n' '{erro}' >&2\nexit {rc}\n")
+            smi.chmod(0o755)
+            antigo = os.environ["PATH"]
+            os.environ["PATH"] = f"{tmp}:{antigo}"
+            try:
+                return idle.ler_gpu()
+            finally:
+                os.environ["PATH"] = antigo
+
+    _frase = "Failed to initialize NVML: Driver/library version mismatch"
+    checar(getattr(idle, "MISMATCH", None) == "mismatch", "marcador MISMATCH")
+    checar(getattr(idle, "RESIDENTES", None) == ("nvidia-persistenced.service", "hulk-fan.service", "hulk-gpu-metrics.service"),
+           "residentes ignorados: persistenced, hulk-fan e hulk-gpu-metrics")
+    checar(_smi(_frase, "", 18) == "mismatch", "mismatch no stdout é detectado")
+    checar(_smi("", _frase, 18) == "mismatch", "mismatch no stderr é detectado")
+    checar(_smi("NVIDIA-SMI has failed", "", 9) is None, "outra falha do nvidia-smi segue fail-safe (None)")
+    checar(_smi("7", "", 1) is None, "rc!=0 com saída numérica não vira leitura")
+    checar(_smi("7", "", 0) == 7.0, "leitura normal segue funcionando")
+
+    def _proc(pids):
+        """pids: {nome: (cgroup|None, fds|'arquivo'|None)} -> diretório temporário no formato de /proc."""
+        raiz = Path(tempfile.mkdtemp())
+        for nome, (cg, fds) in pids.items():
+            d = raiz / nome
+            d.mkdir()
+            if cg is not None:
+                (d / "cgroup").write_text(cg + "\n")
+            if fds == "arquivo":
+                (d / "fd").write_text("")
+            elif fds is not None:
+                (d / "fd").mkdir()
+                for n, alvo in fds.items():
+                    os.symlink(alvo, d / "fd" / str(n))
+        return raiz
+
+    def _em_uso(pids):
+        import shutil
+        raiz = _proc(pids)
+        try:
+            return idle.gpu_em_uso(proc=raiz)
+        except Exception as e:  # o gate registra a exceção como falha, não aborta
+            return f"exceção {e!r}"
+        finally:
+            shutil.rmtree(raiz, ignore_errors=True)
+
+    _res = {
+        "100": ("0::/system.slice/hulk-fan.service", {3: "/dev/nvidiactl"}),
+        "101": ("0::/system.slice/nvidia-persistenced.service", {3: "/dev/nvidia0"}),
+        "102": ("0::/system.slice/hulk-gpu-metrics.service", {3: "/dev/nvidia0"}),
+    }
+    _ctr = "0::/system.slice/docker-abc.scope"
+    if hasattr(idle, "gpu_em_uso"):
+        checar(_em_uso(_res) is False, "só os residentes com /dev/nvidia* aberto: GPU livre")
+        checar(_em_uso({**_res, "200": (_ctr, {3: "/dev/nvidia0"})}) is True, "container com /dev/nvidia0 aberto: em uso")
+        checar(_em_uso({"300": ("0::/user.slice/user-1000.slice/session-1.scope", {3: "/dev/null", 4: "/dev/pts/0"})}) is False,
+               "processo sem /dev/nvidia*: livre")
+        checar(_em_uso({"400": (_ctr, None)}) is False, "PID que sumiu (sem fd/) é pulado sem exceção")
+        checar(_em_uso({"500": (_ctr, "arquivo")}) is True, "fd/ ilegível por outro motivo: em uso (fail-safe)")
+        checar(_em_uso({"self": (_ctr, {3: "/dev/nvidia0"})}) is False, "entrada não numérica do /proc é ignorada")
+        checar(_em_uso({"600": (_ctr, {3: "/dev/null", 4: "/dev/nvidia0"})}) is True, "lê todos os fds do PID, não só o primeiro")
+        checar(idle.gpu_em_uso(proc=Path("/caminho/que/nao/existe")) is True, "falha ao listar o /proc: em uso (fail-safe)")
+        checar(_em_uso({"700": (_ctr, {3: "/dev/nvidiactl"})}) is True, "qualquer /dev/nvidia* conta (nvidiactl)")
+        checar(_em_uso({"701": (_ctr, {3: "/dev/nvidia-uvm"})}) is True, "qualquer /dev/nvidia* conta (nvidia-uvm)")
+        checar(_em_uso({"702": ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/hulk-fan.service",
+                                {3: "/dev/nvidia0"})}) is True,
+               "unit --user com nome de residente NÃO é residente")
+        # fd que fecha entre listar e readlink: pula só aquele fd, os outros do PID seguem
+        _readlink = os.readlink
+        def _readlink_corrida(caminho, *a, **k):
+            if str(caminho).endswith("/703/fd/3"):
+                raise FileNotFoundError(caminho)
+            return _readlink(caminho, *a, **k)
+        os.readlink = _readlink_corrida
+        try:
+            checar(_em_uso({"703": (_ctr, {3: "/dev/null", 4: "/dev/nvidia0"})}) is True,
+                   "fd que some no readlink pula só ele; o /dev/nvidia0 seguinte ainda conta")
+        finally:
+            os.readlink = _readlink
+    else:
+        checar(False, "monitor tem gpu_em_uso")
+
+    def _explode():
+        raise AssertionError("em_uso não deveria ser chamada")
+
+    if hasattr(idle, "resolver_gpu"):
+        checar(idle.resolver_gpu("mismatch", lambda: False) == (0.0, "mismatch(livre)"), "mismatch sem uso: GPU livre (0.0)")
+        checar(idle.resolver_gpu("mismatch", lambda: True) == (None, "mismatch(em uso)"), "mismatch com uso: fail-safe (None)")
+        try:
+            checar(idle.resolver_gpu(None, _explode) == (None, "None"), "GPU ilegível sem mismatch: None, sem varrer o /proc")
+            checar(idle.resolver_gpu(12.0, _explode) == (12.0, "12.0"), "leitura numérica passa direto, sem varrer o /proc")
+        except AssertionError:
+            checar(False, "resolver_gpu só varre o /proc no mismatch")
+    else:
+        checar(False, "monitor tem resolver_gpu")
+
 # hulk-wake: COMPORTAMENTO com nc e wakeonlan simulados (rc 0/2/3/4, reenvio, sem WoL se já no ar)
 def rodar_wake(nc_ok, wol_ok, env_extra=None):
     with tempfile.TemporaryDirectory() as tmp:

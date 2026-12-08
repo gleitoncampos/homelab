@@ -3,7 +3,10 @@
 
 Ocioso = utilização da GPU < GPU_MAX e da CPU < CPU_MAX. Memória não conta.
 Fail-safe: GPU ilegível, CPU sem amostra anterior ou lock de keepalive zeram o
-contador — nunca desligam. Chamado pelo hulk-idle.timer (systemd).
+contador — nunca desligam. Exceção: NVML em mismatch (userspace NVIDIA atualizado
+com o módulo antigo carregado) sem processo de trabalho com /dev/nvidia* aberto
+conta como GPU livre — desligar é o que carrega o módulo novo.
+Chamado pelo hulk-idle.timer (systemd).
 """
 import glob
 import json
@@ -22,6 +25,10 @@ LOCK_TTL = int(os.environ.get("HULK_LOCK_TTL", str(4 * 3600)))
 # Tráfego por amostra (~1 min) a partir do qual o hulk NÃO está ocioso: download
 # de modelo (ollama pull, speaches) tem CPU e GPU baixas e roda por mais de 30 min.
 REDE_MIN = int(os.environ.get("HULK_REDE_MIN_BYTES", str(2 * 1024 * 1024)))
+MISMATCH = "mismatch"
+# Serviços que seguram /dev/nvidia* o tempo todo (o hulk-fan faz nvmlInit uma vez e fica em
+# loop): não são trabalho, e contá-los impediria o desligamento no mismatch.
+RESIDENTES = ("nvidia-persistenced.service", "hulk-fan.service", "hulk-gpu-metrics.service")
 
 
 def lock_valido(caminho, agora, ttl=LOCK_TTL):
@@ -65,15 +72,54 @@ def ler_cpu():
 
 
 def ler_gpu():
-    """Maior utilização entre as GPUs, ou None se o nvidia-smi falhar."""
+    """Maior utilização entre as GPUs, MISMATCH se o NVML não bate com o módulo, ou None se falhar."""
     try:
         saida = subprocess.run(
             ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=20, check=True,
         ).stdout
         return max(float(linha) for linha in saida.split())
+    except subprocess.CalledProcessError as e:
+        if "Driver/library version mismatch" in f"{e.stdout}{e.stderr}":
+            return MISMATCH
+        return None
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
+
+
+def gpu_em_uso(proc=Path("/proc")):
+    """Algum processo fora dos RESIDENTES tem /dev/nvidia* aberto? Na dúvida, True."""
+    try:
+        pids = [d for d in proc.iterdir() if d.name.isdigit()]
+    except OSError:
+        return True
+    for pid in pids:
+        try:
+            linhas = (pid / "cgroup").read_text().splitlines()
+            # só a unit de sistema: uma unit --user com o mesmo nome não é residente
+            if any(linha.endswith(f"/system.slice/{u}") for linha in linhas for u in RESIDENTES):
+                continue
+            fds = list((pid / "fd").iterdir())
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except OSError:
+            return True
+        for fd in fds:
+            try:
+                if os.readlink(fd).startswith("/dev/nvidia"):
+                    return True
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            except OSError:
+                return True
+    return False
+
+
+def resolver_gpu(gpu, em_uso):
+    """(leitura do ler_gpu, função de uso) -> (gpu% para o decidir, rótulo do log)."""
+    if gpu == MISMATCH:
+        return (None, "mismatch(em uso)") if em_uso() else (0.0, "mismatch(livre)")
+    return gpu, str(gpu)
 
 
 def main():
@@ -85,14 +131,14 @@ def main():
     cpu = None
     if "total" in estado and total > estado["total"]:
         cpu = 100.0 * (1 - (ocioso - estado["ocioso"]) / (total - estado["total"]))
-    gpu = ler_gpu()
+    gpu, rotulo = resolver_gpu(ler_gpu(), gpu_em_uso)
     lock = algum_lock_valido(LOCK_GLOB, time.time())
     rede = ler_rede()
     rede_ativa = "rede" in estado and rede >= estado["rede"] and rede - estado["rede"] >= REDE_MIN
     contador, desligar = decidir(gpu, cpu, estado.get("contador", 0), lock, rede_ativa)
     ESTADO.parent.mkdir(parents=True, exist_ok=True)
     ESTADO.write_text(json.dumps({"total": total, "ocioso": ocioso, "rede": rede, "contador": contador}))
-    print(f"gpu={gpu} cpu={cpu if cpu is None else round(cpu, 1)} "
+    print(f"gpu={rotulo} cpu={cpu if cpu is None else round(cpu, 1)} "
           f"ocioso_seguido={contador}/{AMOSTRAS} lock={lock} rede_ativa={rede_ativa}", flush=True)
     if desligar:
         print("ocioso pelo tempo limite: desligando", flush=True)
