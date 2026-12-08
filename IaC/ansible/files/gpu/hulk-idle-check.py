@@ -95,8 +95,9 @@ def gpu_em_uso(proc=Path("/proc")):
         return True
     for pid in pids:
         try:
-            unidades = {linha.rsplit("/", 1)[-1] for linha in (pid / "cgroup").read_text().splitlines()}
-            if unidades & set(RESIDENTES):
+            linhas = (pid / "cgroup").read_text().splitlines()
+            # só a unit de sistema: uma unit --user com o mesmo nome não é residente
+            if any(linha.endswith(f"/system.slice/{u}") for linha in linhas for u in RESIDENTES):
                 continue
             fds = list((pid / "fd").iterdir())
         except (FileNotFoundError, ProcessLookupError):

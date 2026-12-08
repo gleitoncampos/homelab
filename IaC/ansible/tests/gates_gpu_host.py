@@ -378,10 +378,14 @@ if script.is_file():
         return raiz
 
     def _em_uso(pids):
+        import shutil
+        raiz = _proc(pids)
         try:
-            return idle.gpu_em_uso(proc=_proc(pids))
+            return idle.gpu_em_uso(proc=raiz)
         except Exception as e:  # o gate registra a exceção como falha, não aborta
             return f"exceção {e!r}"
+        finally:
+            shutil.rmtree(raiz, ignore_errors=True)
 
     _res = {
         "100": ("0::/system.slice/hulk-fan.service", {3: "/dev/nvidiactl"}),
@@ -399,6 +403,23 @@ if script.is_file():
         checar(_em_uso({"self": (_ctr, {3: "/dev/nvidia0"})}) is False, "entrada não numérica do /proc é ignorada")
         checar(_em_uso({"600": (_ctr, {3: "/dev/null", 4: "/dev/nvidia0"})}) is True, "lê todos os fds do PID, não só o primeiro")
         checar(idle.gpu_em_uso(proc=Path("/caminho/que/nao/existe")) is True, "falha ao listar o /proc: em uso (fail-safe)")
+        checar(_em_uso({"700": (_ctr, {3: "/dev/nvidiactl"})}) is True, "qualquer /dev/nvidia* conta (nvidiactl)")
+        checar(_em_uso({"701": (_ctr, {3: "/dev/nvidia-uvm"})}) is True, "qualquer /dev/nvidia* conta (nvidia-uvm)")
+        checar(_em_uso({"702": ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/hulk-fan.service",
+                                {3: "/dev/nvidia0"})}) is True,
+               "unit --user com nome de residente NÃO é residente")
+        # fd que fecha entre listar e readlink: pula só aquele fd, os outros do PID seguem
+        _readlink = os.readlink
+        def _readlink_corrida(caminho, *a, **k):
+            if str(caminho).endswith("/703/fd/3"):
+                raise FileNotFoundError(caminho)
+            return _readlink(caminho, *a, **k)
+        os.readlink = _readlink_corrida
+        try:
+            checar(_em_uso({"703": (_ctr, {3: "/dev/null", 4: "/dev/nvidia0"})}) is True,
+                   "fd que some no readlink pula só ele; o /dev/nvidia0 seguinte ainda conta")
+        finally:
+            os.readlink = _readlink
     else:
         checar(False, "monitor tem gpu_em_uso")
 
