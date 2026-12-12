@@ -106,6 +106,12 @@
     # com a que o 00-proxmox-setup.yml grava em
     # /etc/pve/priv/storage/<id>.pw — as duas saem da mesma chave do vault.
     omv_backup_user: smb
+    # Share e usuário SMB próprios do CT do Orca (servidor do Orca): o state do
+    # Terraform e os arquivos locais do repo vivem aqui, e só este usuário lê e
+    # escreve. O nome do usuário tem de bater com `orca_nas_user`
+    # (group_vars/orca/10-defaults.yml); a senha é a mesma chave do vault.
+    omv_homelab_local_user: homelab-local
+    omv_homelab_local_share: homelab-local
 
     # Segundo administrador do NAS, além do `admin` que o OMV cria. Vive no
     # grupo `openmediavault-admin`, que é o que dá acesso à interface de
@@ -166,6 +172,7 @@
           - ssh_public_key
           - proxmox_backup_share_password
           - omv_admin_password
+          - homelab_local_smb_password
   tasks:
     # Lido antes do apt: depois de instalado, as fontes do Debian passam a ser
     # do OMV (ver "Entregar as fontes do Debian ao OMV", mais abaixo).
@@ -598,6 +605,26 @@
       changed_when: true
       no_log: true
 
+    - name: "Criar o usuário SMB do CT do Orca ({{ omv_homelab_local_user }})"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - UserMgmt
+          - setUser
+          - "{{ {'name': omv_homelab_local_user,
+                 'password': homelab_local_smb_password,
+                 'shell': '/usr/sbin/nologin', 'groups': [],
+                 'comment': 'CT do Orca: state do Terraform e arquivos locais', 'email': '',
+                 'disallowusermod': true, 'sshpubkeys': []} | to_json }}"
+      when:
+        - omv_bin.stat.exists
+        - omv_homelab_local_user not in (omv_users.stdout | default('[]') | from_json
+                                         | map(attribute='name') | list)
+      changed_when: true
+      no_log: true
+
     # ⚠️ `groups` recebe `openmediavault-admin`, e é só isso que separa este
     # usuário do de compartilhamento: é o grupo que dá acesso à interface de
     # administração do OMV. `disallowusermod: false` porque um administrador
@@ -789,6 +816,99 @@
         - not ansible_check_mode
         - omv_pasta_backup_uuid not in ((omv_smb_shares.stdout | from_json).data
                                         | map(attribute='sharedfolderref') | list)
+      changed_when: true
+
+    # Mesmo molde do backup, no pool sem SSD. `hidedotfiles: false`: metade dos
+    # arquivos locais começa com ponto (.ansible_vault_pass, .githooks/).
+    - name: "Criar a pasta compartilhada do CT do Orca no pool sem SSD: {{ omv_homelab_local_share }}"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - ShareMgmt
+          - set
+          - "{{ {'uuid': mergerfs_new_object_uuid,
+                 'name': omv_homelab_local_share,
+                 'reldirpath': omv_homelab_local_share ~ '/',
+                 'comment': 'CT do Orca: state do Terraform e arquivos locais',
+                 'mntentref': ((omv_pools.stdout | from_json).data
+                               | selectattr('name', 'equalto', mergerfs_base_pool_name)
+                               | map(attribute='mntentref') | first),
+                 'mode': '770'} | to_json }}"
+      register: omv_pasta_homelab_local
+      when:
+        - omv_bin.stat.exists
+        - omv_homelab_local_share not in ((omv_pastas.stdout | from_json).data | map(attribute='name') | list)
+      changed_when: true
+
+    - name: Guardar o uuid da pasta do CT do Orca
+      ansible.builtin.set_fact:
+        omv_pasta_homelab_local_uuid: >-
+          {{ (omv_pasta_homelab_local.stdout | from_json).uuid
+             if omv_pasta_homelab_local is changed else
+             ((omv_pastas.stdout | from_json).data
+              | selectattr('name', 'equalto', omv_homelab_local_share)
+              | map(attribute='uuid') | first) }}
+      when:
+        - omv_bin.stat.exists
+        - not ansible_check_mode
+
+    - name: Ler os privilégios atuais da pasta do CT do Orca
+      ansible.builtin.command:
+        argv: [omv-rpc, -u, admin, ShareMgmt, get, "{{ {'uuid': omv_pasta_homelab_local_uuid} | to_json }}"]
+      register: omv_pasta_homelab_local_atual
+      changed_when: false
+      when:
+        - omv_bin.stat.exists
+        - not ansible_check_mode
+
+    - name: "Dar leitura e escrita na pasta do CT do Orca só ao usuário {{ omv_homelab_local_user }}"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - ShareMgmt
+          - setPrivileges
+          - "{{ {'uuid': omv_pasta_homelab_local_uuid,
+                 'privileges': [{'type': 'user', 'name': omv_homelab_local_user, 'perms': 7}]} | to_json }}"
+      when:
+        - omv_bin.stat.exists
+        - not ansible_check_mode
+        - not (omv_privs | length == 1
+               and omv_privs[0].type == 'user'
+               and omv_privs[0].name == omv_homelab_local_user
+               and omv_privs[0].perms | int == 7)
+      vars:
+        omv_privs: >-
+          {{ (omv_pasta_homelab_local_atual.stdout | from_json).privileges.privilege
+             | default([], true) }}
+      changed_when: true
+
+    - name: "Criar o compartilhamento SMB do CT do Orca ({{ omv_homelab_local_share }})"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - SMB
+          - setShare
+          - "{{ {'uuid': mergerfs_new_object_uuid, 'enable': true,
+                 'sharedfolderref': omv_pasta_homelab_local_uuid,
+                 'comment': 'CT do Orca: state do Terraform e arquivos locais',
+                 'guest': 'no', 'readonly': false, 'browseable': false,
+                 'recyclebin': false, 'recyclemaxsize': 0, 'recyclemaxage': 0,
+                 'hidedotfiles': false, 'inheritacls': false,
+                 'inheritpermissions': false, 'easupport': false,
+                 'storedosattributes': false, 'hostsallow': '', 'hostsdeny': '',
+                 'audit': false, 'timemachine': false,
+                 'extraoptions': ''} | to_json }}"
+      when:
+        - omv_bin.stat.exists
+        - not ansible_check_mode
+        - omv_pasta_homelab_local_uuid not in ((omv_smb_shares.stdout | from_json).data
+                                               | map(attribute='sharedfolderref') | list)
       changed_when: true
 
     - name: Ler a configuração do Samba
@@ -1215,7 +1335,7 @@
       ansible.posix.authorized_key:
         user: "{{ ansible_user }}"
         state: present
-        key: "{{ ssh_public_key }}"
+        key: "{{ ([ssh_public_key] + admin_chaves_extras | default([])) | join('\n') }}"
 
     # ⚠️ O NAS tinha o node_exporter instalado À MÃO, e o IaC não dizia nada
     # sobre isso — o binário existia, o repositório o ignorava, e a divergência

@@ -1,0 +1,71 @@
+# CT do Orca — servidor headless do Orca (CT LXC). CAMADA VERSIONADA.
+#
+# ⚠️ Sem dado real neste arquivo (repo público): o caminho do compartilhamento
+# do NAS, o hostname, o usuário e o VMID do CT vivem no `99-local.yml` ao lado
+# (gitignorado), que carrega depois e sobrescreve. O 09 recusa TROCAR.
+#
+# O CT do Orca fica FORA do grupo `homelab` de propósito: o 01-bootstrap-os (UFW do
+# Swarm, Syncthing, pastas das stacks) e o 02 (cluster) não se aplicam a ele.
+
+orca_usuario: TROCAR
+# Hostname do CT: o mesmo `orca_hostname` do terraform.tfvars (o 09 confere no
+# pct config do nó).
+orca_hostname: TROCAR
+orca_porta: 6768
+orca_versao: "1.4.295"
+# sha256 do AppImage da versão acima (digest publicado pelo GitHub nos assets
+# da release). Trocar a versão exige trocar o sha256 junto.
+orca_appimage_sha256: "9efae87d29d637f9bd73402bd014f1d2d69a183659a18aafc5fa7601988903dc"
+# CLIs dos agentes (npm global, tag ferramentas), versões fixas do registro
+# npm em 10/12/2026. Trocar aqui para atualizar; o login é manual.
+orca_claude_code_versao: "2.1.332"
+orca_codex_versao: "0.175.0"
+
+# Socket fixo do ssh-agent do usuário, sem UID no caminho: o mesmo valor vai
+# na unit do agente, no Environment do orca-serve e no perfil do shell (dois
+# plays do 09 usam, daí morar aqui).
+orca_ssh_auth_sock: "/home/{{ orca_usuario }}/.ssh/agent.sock"
+
+# Caminho //host/share do NAS: definir em 99-local.yml.
+orca_nas_share: TROCAR
+orca_nas_mountpoint: /mnt/homelab-local
+# O CT não monta CIFS (não privilegiado): o nó que o hospeda monta o share em
+# orca_pve_nas_dir e o entrega em orca_nas_mountpoint por bind mount (mp0).
+# VMID igual ao `orca_vm_id` do terraform.tfvars (orca_node).
+orca_vmid: TROCAR
+orca_pve_nas_dir: /mnt/homelab-local-orca
+# Usuário SMB próprio do CT do Orca no OMV (00-omv-setup.yml, omv_homelab_local_user).
+# A senha vive no vault (`homelab_local_smb_password`).
+orca_nas_user: homelab-local
+
+# Arquivos ignorados pelo git (config local, segredos, state) que viram symlink
+# para o share homelab-local do NAS (orca_nas_mountpoint), para o clone e as
+# worktrees do Orca enxergarem o que o clone limpo não tem. Caminhos relativos à raiz do repo. Só nomes: o conteúdo nunca é lido.
+orca_arquivos_locais:
+  - .githooks/secret-patterns.local.txt
+  - IaC/.bootstrap-state.local.json
+  - IaC/ansible/.ansible_vault_pass
+  - IaC/ansible/files/xinfc/xinfc-wsc
+  - IaC/ansible/files/xinfc/xinfc-wsc.sha256
+  - IaC/ansible/inventories/dev/group_vars/all/99-local.yml
+  - IaC/ansible/inventories/dev/group_vars/all/vault.yml
+  - IaC/ansible/inventories/dev/group_vars/network/99-local.yml
+  - IaC/ansible/inventories/dev/hosts.ini
+  - IaC/ansible/inventories/prod/group_vars/all/90-monitoracao.local.yml
+  - IaC/ansible/inventories/prod/group_vars/all/95-nut.local.yml
+  - IaC/ansible/inventories/prod/group_vars/all/96-proxmox-api.local.yml
+  - IaC/ansible/inventories/prod/group_vars/all/97-admin-chaves.local.yml
+  - IaC/ansible/inventories/prod/group_vars/all/99-local.yml
+  - IaC/ansible/inventories/prod/group_vars/all/vault.yml
+  - IaC/ansible/inventories/prod/group_vars/gpu/99-local.yml
+  - IaC/ansible/inventories/prod/group_vars/network/99-local.yml
+  - IaC/ansible/inventories/prod/group_vars/omv/99-local.yml
+  - IaC/ansible/inventories/prod/group_vars/orca/99-local.yml
+  - IaC/ansible/inventories/prod/group_vars/proxmox/99-local.yml
+  - IaC/ansible/inventories/prod/hosts.ini
+  - IaC/bootstrap/CREDENCIAIS.local.txt
+  - IaC/homelab.local.yml
+  - IaC/terraform/proxmox/terraform.tfstate
+  - IaC/terraform/proxmox/terraform.tfstate.backup
+  - IaC/terraform/proxmox/terraform.tfvars
+  - IaC/terraform/proxmox/tokens.auto.tfvars

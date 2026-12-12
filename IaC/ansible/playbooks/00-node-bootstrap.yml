@@ -111,7 +111,7 @@
     - name: "Instalar a chave SSH pública do administrador para {{ system_user }}"
       ansible.posix.authorized_key:
         user: "{{ system_user }}"
-        key: "{{ ssh_public_key }}"
+        key: "{{ ([ssh_public_key] + admin_chaves_extras | default([])) | join('\n') }}"
         state: present
       # SEM ignore_errors: uma chave inválida tem que abortar o playbook aqui
       # e agora — não pode virar um CT criado mas inacessível por SSH depois

@@ -92,7 +92,7 @@
     - name: Instalar a chave pública do administrador
       ansible.posix.authorized_key:
         user: "{{ ansible_user }}"
-        key: "{{ ssh_public_key }}"
+        key: "{{ ([ssh_public_key] + admin_chaves_extras | default([])) | join('\n') }}"
       tags: [base]
 
     # Primeira execução precisa de `-K` (o usuário do instalador ainda pede

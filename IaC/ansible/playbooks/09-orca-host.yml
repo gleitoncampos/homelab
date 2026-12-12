@@ -1,0 +1,944 @@
+---
+# =============================================================================
+# 09 - CT do Orca: servidor headless do Orca (CT LXC Debian 13, sem privilégio)
+# =============================================================================
+# FORA do site.yml DE PROPÓSITO: o CT do Orca não está no grupo `homelab`, e o
+# 01-bootstrap-os (UFW do Swarm, Syncthing) não se aplica a ele.
+#
+# Antes deste playbook, num CT novo: `terraform apply` e
+# `00-proxmox-setup.yml --tags docker_ct` (features nesting+keyctl do CT do
+# Orca, gravadas como root; o token do Terraform não pode).
+#
+# Repo público: hostname, usuário e VMID reais vivem no group_vars/orca/
+# 99-local.yml (orca_hostname, orca_usuario, orca_vmid) e no terraform.tfvars
+# (orca_hostname, orca_vm_id). Os defaults versionados são TROCAR.
+#
+# Um único comando fecha a reconstrução, sem passo manual:
+#   ansible-playbook playbooks/09-orca-host.yml --tags base,ferramentas,orca,observabilidade,nas
+# Ordem dos plays: CT (base, ferramentas, orca, observabilidade; cria o
+# usuário) -> nó (lê o uid do usuário, monta o share, grava o mp0 e reinicia o
+# CT se o mp0 ficou pendente) -> CT (nas: links para o share, guard, wrappers,
+# ssh-agent).
+#
+# ⚠️ O link de pareamento do Orca (orca://pair?code=...) é SEGREDO e só aparece
+# no journal do orca-serve: nenhuma task lê esse journal. Quem pareia lê no host.
+# =============================================================================
+
+- name: "09 - CT do Orca: base, ferramentas, Orca headless e observabilidade"
+  hosts: orca
+  become: true
+  vars:
+    orca_dir: /opt/orca
+    # Libs do Electron: o orca-ide (Node + Electron em modo node) as exige mesmo
+    # sem janela. Lista provada no spike (ldd sem "not found" no Debian 13).
+    orca_pacotes_sistema:
+      - ca-certificates
+      - libglib2.0-0t64
+      - libnss3
+      - libnspr4
+      - libatk1.0-0t64
+      - libatk-bridge2.0-0t64
+      - libcups2t64
+      - libdbus-1-3
+      - libcairo2
+      - libgtk-3-0t64
+      - libpango-1.0-0
+      - libx11-6
+      - libxcomposite1
+      - libxdamage1
+      - libxext6
+      - libxfixes3
+      - libxrandr2
+      - libgbm1
+      - libexpat1
+      - libxcb1
+      - libxkbcommon0
+      - libasound2t64
+      - libatspi2.0-0t64
+  pre_tasks:
+    # Mesmo padrão do orca_nas_share: o valor real vem do 99-local.yml.
+    - name: Exigir hostname, usuário e VMID reais do CT do Orca (99-local.yml)
+      ansible.builtin.assert:
+        that:
+          - orca_usuario != 'TROCAR'
+          - orca_hostname != 'TROCAR'
+          - orca_hostname is match('^[a-z0-9][a-z0-9-]*$')
+          - orca_vmid | string is match('^[0-9]+$')
+        fail_msg: >-
+          orca_usuario, orca_hostname ou orca_vmid ainda é TROCAR (ou inválido).
+          Defina os três em group_vars/orca/99-local.yml.
+        quiet: true
+      tags: [always]
+  handlers:
+    - name: Reiniciar o orca-serve
+      ansible.builtin.systemd:
+        name: orca-serve
+        state: restarted
+        daemon_reload: true
+    - name: Reiniciar o rsyslog
+      ansible.builtin.systemd:
+        name: rsyslog
+        state: restarted
+
+  tasks:
+    # --------------------------------------------------------------- base --
+    - name: Atualizar o cache do APT
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      tags: [base]
+
+    - name: Instalar pacotes base
+      ansible.builtin.apt:
+        name: [ca-certificates, curl, gnupg, sudo, ufw, unattended-upgrades, python3]
+        state: present
+      tags: [base]
+
+    - name: Garantir o usuário do Orca
+      ansible.builtin.user:
+        name: "{{ orca_usuario }}"
+        shell: /bin/bash
+        create_home: true
+      tags: [base]
+
+    - name: Sudo sem senha para o usuário do Orca
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/90-orca
+        content: "{{ orca_usuario }} ALL=(ALL) NOPASSWD:ALL\n"
+        owner: root
+        group: root
+        mode: "0440"
+        validate: "visudo -cf %s"
+      tags: [base]
+
+    # O Terraform só pôs a chave da estação no root. Depois da migração o 09
+    # roda de DENTRO do CT do Orca contra ele mesmo (ansible_user=root): a chave
+    # do CT entra por admin_chaves_extras, a mesma expressão de todo site.
+    - name: Autorizar no root a chave da estação e as de admin_chaves_extras
+      ansible.posix.authorized_key:
+        user: root
+        key: "{{ ([ssh_public_key] + admin_chaves_extras | default([])) | join('\n') }}"
+      tags: [base]
+
+    - name: Atualizações de segurança automáticas
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+        mode: "0644"
+      tags: [base]
+
+    # ----------------------------------------------------------- firewall --
+    # ⚠️ Todas as regras ANTES do `enable`: habilitar com default deny sem a
+    # regra da 22 corta o SSH do próprio Ansible. `traefik_admin_cidrs` é a
+    # `mgmt_allowed_cidrs` (LAN, VLAN 10 e VLAN 20) mais a MAIN (VLAN 30), a
+    # mesma lista do bootstrap. Trava em tests/gates_orca_host.py.
+    - name: Liberar o SSH só para as redes de gerência e a MAIN
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+        src: "{{ item }}"
+      loop: "{{ traefik_admin_cidrs }}"
+      tags: [base]
+
+    # LAN inteira e Tailscale (o roteador de subnet entrega com origem da LAN;
+    # peer direto vem de 100.64.0.0/10). O próprio Orca ainda barra o resto
+    # (--refuse-public).
+    - name: Liberar a porta do Orca para a LAN e o Tailscale
+      community.general.ufw:
+        rule: allow
+        port: "{{ orca_porta }}"
+        proto: tcp
+        src: "{{ item }}"
+      loop: ["192.168.0.0/16", "100.64.0.0/10"]
+      tags: [base]
+
+    - name: Ativar o UFW negando entrada por padrão
+      community.general.ufw:
+        state: enabled
+        policy: deny
+        direction: incoming
+      tags: [base]
+
+    # -------------------------------------------------------- ferramentas --
+    - name: Instalar git, rsync, Node, ansible, gh e o venv do Python
+      ansible.builtin.apt:
+        name: [git, rsync, nodejs, npm, ansible, gh, python3-venv, python3-cryptography]
+        state: present
+      tags: [ferramentas]
+
+    # uv sem pacote no Debian: vai num venv próprio, com o symlink no PATH.
+    - name: Instalar o uv num venv
+      ansible.builtin.pip:
+        name: uv
+        virtualenv: /opt/uv
+        virtualenv_command: python3 -m venv
+      tags: [ferramentas]
+
+    - name: Expor o uv no PATH
+      ansible.builtin.file:
+        src: /opt/uv/bin/uv
+        dest: /usr/local/bin/uv
+        state: link
+      tags: [ferramentas]
+
+    # CLIs dos agentes, com versão fixa (mesmo padrão do AppImage do Orca:
+    # trocar a versão nos defaults). O login das contas é manual.
+    - name: Instalar o Claude Code (npm global, versão fixa)
+      community.general.npm:
+        name: "@anthropic-ai/claude-code"
+        version: "{{ orca_claude_code_versao }}"
+        global: true
+      tags: [ferramentas]
+
+    - name: Instalar o Codex (npm global, versão fixa)
+      community.general.npm:
+        name: "@openai/codex"
+        version: "{{ orca_codex_versao }}"
+        global: true
+      tags: [ferramentas]
+
+    # Mesmo padrão do 01-bootstrap-os: repositório oficial do Docker.
+    - name: Garantir o diretório de chaves do APT
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+      tags: [ferramentas]
+
+    - name: Baixar a chave GPG oficial do Docker
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/debian/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+      tags: [ferramentas]
+
+    - name: Baixar a chave GPG oficial da HashiCorp
+      ansible.builtin.get_url:
+        url: https://apt.releases.hashicorp.com/gpg
+        dest: /etc/apt/keyrings/hashicorp.asc
+        mode: "0644"
+      tags: [ferramentas]
+
+    # `arch=` é nome do dpkg (amd64), não do kernel (ver 01-bootstrap-os.yml).
+    - name: Ler a arquitetura do dpkg
+      ansible.builtin.command: dpkg --print-architecture
+      register: _dpkg_arch
+      changed_when: false
+      tags: [ferramentas]
+
+    - name: Adicionar o repositório oficial do Docker
+      ansible.builtin.apt_repository:
+        repo: >-
+          deb [arch={{ _dpkg_arch.stdout }} signed-by=/etc/apt/keyrings/docker.asc]
+          https://download.docker.com/linux/debian {{ ansible_distribution_release }} stable
+        state: present
+        filename: docker
+      tags: [ferramentas]
+
+    - name: Adicionar o repositório oficial da HashiCorp
+      ansible.builtin.apt_repository:
+        repo: >-
+          deb [arch={{ _dpkg_arch.stdout }} signed-by=/etc/apt/keyrings/hashicorp.asc]
+          https://apt.releases.hashicorp.com {{ ansible_distribution_release }} main
+        state: present
+        filename: hashicorp
+      tags: [ferramentas]
+
+    - name: Instalar Docker CE, Compose e o Terraform
+      ansible.builtin.apt:
+        name: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin, terraform]
+        state: present
+        update_cache: true
+      tags: [ferramentas]
+
+    - name: Colocar o usuário do Orca no grupo docker
+      ansible.builtin.user:
+        name: "{{ orca_usuario }}"
+        groups: docker
+        append: true
+      tags: [ferramentas]
+
+    - name: Garantir o Docker ativo
+      ansible.builtin.systemd:
+        name: docker
+        state: started
+        enabled: true
+      tags: [ferramentas]
+
+    # Porta publicada pelo Docker passa por fora do UFW (DNAT antes da filter):
+    # DOCKER-USER fecha o tráfego NOVO de fora, menos traefik_admin_cidrs.
+    # Persistido no after.rules do UFW, como no Swarm, com bloco e template
+    # próprios (templates/orca/ufw-docker-user.rules.j2).
+    - name: Gravar o DOCKER-USER do CT do Orca no /etc/ufw/after.rules
+      ansible.builtin.blockinfile:
+        path: /etc/ufw/after.rules
+        marker: "# {mark} orca DOCKER-USER (Ansible: playbooks/09-orca-host.yml)"
+        block: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/orca/ufw-docker-user.rules.j2') }}"
+        insertafter: EOF
+        backup: true
+      vars:
+        orca_if_externa: "{{ ansible_facts.default_ipv4.interface }}"
+      register: _orca_after_rules
+      tags: [ferramentas]
+
+    # Não é handler: a conferência logo abaixo precisa da chain já recarregada.
+    - name: Recarregar o UFW para aplicar o DOCKER-USER  # noqa: no-handler
+      ansible.builtin.command: ufw reload
+      when: _orca_after_rules is changed
+      changed_when: true
+      tags: [ferramentas]
+
+    # `ufw reload` sai 0 mesmo quando o iptables-restore recusa o bloco: a
+    # conferência é na chain carregada, não no arquivo.
+    - name: Ler a chain DOCKER-USER carregada
+      ansible.builtin.command: iptables -S DOCKER-USER
+      register: _orca_docker_user
+      changed_when: false
+      check_mode: false
+      tags: [ferramentas]
+
+    # A chain só vale se a FORWARD salta para ela (o salto é do dockerd).
+    - name: Ler a chain FORWARD carregada
+      ansible.builtin.command: iptables -S FORWARD
+      register: _orca_forward
+      changed_when: false
+      check_mode: false
+      tags: [ferramentas]
+
+    - name: Conferir a ordem da DOCKER-USER (respostas primeiro, um DROP, RETURN no fim) e o salto da FORWARD
+      vars:
+        _linhas: "{{ _orca_docker_user.stdout_lines | select('match', '^-A DOCKER-USER') | list }}"
+      ansible.builtin.assert:
+        that:
+          - _linhas | length == 5 + (traefik_admin_cidrs | length)
+          - _linhas[0] is search('ESTABLISHED')
+          - _linhas | select('search', '-j DROP$') | list | length == 1
+          - _linhas[-2] is search('-j DROP$')
+          - _linhas[-1] == '-A DOCKER-USER -j RETURN'
+          - "'-A FORWARD -j DOCKER-USER' in _orca_forward.stdout_lines"
+        fail_msg: >-
+          DOCKER-USER carregada fora do esperado. Confira `iptables -S DOCKER-USER`,
+          `iptables -S FORWARD` (salto -j DOCKER-USER) e o bloco orca no /etc/ufw/after.rules.
+        quiet: true
+      tags: [ferramentas]
+
+    # ------------------------------------------------------------ chave SSH --
+    # Gerada NO host e nunca copiada de fora; não sobrescreve (force: false).
+    # Só a pública volta para a estação, em .local/ (ignorado pelo git): o
+    # operador a cola em `admin_chaves_extras`, em
+    # group_vars/all/97-admin-chaves.local.yml (o bootstrap regrava o 99-local.yml).
+    - name: Criar o diretório .ssh do usuário do Orca
+      ansible.builtin.file:
+        path: "/home/{{ orca_usuario }}/.ssh"
+        state: directory
+        owner: "{{ orca_usuario }}"
+        group: "{{ orca_usuario }}"
+        mode: "0700"
+      tags: [ferramentas]
+
+    - name: Gerar a chave SSH do usuário do Orca
+      community.crypto.openssh_keypair:
+        path: "/home/{{ orca_usuario }}/.ssh/id_ed25519"
+        type: ed25519
+        comment: "{{ orca_usuario }}@{{ inventory_hostname }}"
+        owner: "{{ orca_usuario }}"
+        group: "{{ orca_usuario }}"
+        force: false
+      tags: [ferramentas]
+
+    - name: Trazer a chave pública para a estação  # noqa: no-relative-paths
+      ansible.builtin.fetch:
+        src: "/home/{{ orca_usuario }}/.ssh/id_ed25519.pub"
+        dest: "{{ playbook_dir }}/../../../.local/orca/{{ inventory_hostname }}_id_ed25519.pub"
+        flat: true
+      tags: [ferramentas]
+
+    # --------------------------------------------------------------- orca --
+    # AppImage com versão e sha256 fixos; `--appimage-extract` dispensa FUSE
+    # (o CT não tem). O destino é uma pasta por versão e o symlink `atual`
+    # aponta para a ativa: trocar `orca_versao` instala a nova ao lado.
+    - name: Instalar as libs de sistema do Orca
+      ansible.builtin.apt:
+        name: "{{ orca_pacotes_sistema }}"
+        state: present
+      tags: [orca]
+
+    - name: Criar a pasta da versão do Orca
+      ansible.builtin.file:
+        path: "{{ orca_dir }}/{{ orca_versao }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [orca]
+
+    - name: Baixar o AppImage do Orca (versão e sha256 fixos)
+      ansible.builtin.get_url:
+        url: "https://github.com/stablyai/orca/releases/download/v{{ orca_versao }}/orca-linux.AppImage"
+        dest: "{{ orca_dir }}/{{ orca_versao }}/orca-linux.AppImage"
+        checksum: "sha256:{{ orca_appimage_sha256 }}"
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [orca]
+
+    - name: Extrair o AppImage (sem FUSE)
+      ansible.builtin.command:
+        cmd: ./orca-linux.AppImage --appimage-extract
+        chdir: "{{ orca_dir }}/{{ orca_versao }}"
+        creates: "{{ orca_dir }}/{{ orca_versao }}/squashfs-root/resources/bin/orca-ide"
+      tags: [orca]
+
+    - name: Apontar o symlink atual para a versão
+      ansible.builtin.file:
+        src: "{{ orca_dir }}/{{ orca_versao }}"
+        dest: "{{ orca_dir }}/atual"
+        state: link
+      notify: Reiniciar o orca-serve
+      tags: [orca]
+
+    - name: Instalar a unit do orca-serve  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/orca/orca-serve.service.j2"
+        dest: /etc/systemd/system/orca-serve.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reiniciar o orca-serve
+      # Também na nas: é ela que leva o SSH_AUTH_SOCK para a unit.
+      tags: [orca, nas]
+
+    - name: Habilitar e iniciar o orca-serve
+      ansible.builtin.systemd:
+        name: orca-serve
+        state: started
+        enabled: true
+        daemon_reload: true
+      tags: [orca]
+
+    # ------------------------------------------------------ observabilidade --
+    # Métricas: node_exporter do apt, raspado pelo Prometheus na 9100 (job
+    # `node_exporter`, role="orca"). `apply` leva a tag para dentro do include
+    # (sem ele, `--tags observabilidade` pula as tasks incluídas e o recap sai
+    # "ok" sem instalar nada).
+    - name: Instalar e verificar o node_exporter
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../tasks/node_exporter.yml"
+        apply:
+          tags: [observabilidade]
+      tags: [observabilidade]
+
+    # Só os nós do Swarm: o Prometheus roda lá e a raspagem sai com o IP do nó.
+    # Derivado do inventário, sem IP no repositório. Vem depois do `enable`:
+    # a regra vale na hora e não corta o SSH.
+    - name: Liberar a 9100 (node_exporter) só para os nós do Swarm
+      community.general.ufw:
+        rule: allow
+        port: "9100"
+        proto: tcp
+        src: "{{ hostvars[item].ansible_host }}"
+      loop: "{{ groups['homelab'] }}"
+      tags: [observabilidade]
+
+    # Logs: o CT Debian 13 não traz rsyslog. Mesmo envio dos hipervisores
+    # (00-proxmox-setup.yml): UDP 1514 do Alloy, RFC5424. O Alloy não filtra por
+    # origem e a 1514 já está aberta às redes de gerência (DOCKER-USER).
+    - name: Instalar o rsyslog
+      ansible.builtin.apt:
+        name: rsyslog
+        state: present
+      tags: [observabilidade]
+
+    # O journald encaminha ao syslog e o 50 abaixo manda *.* ao Alloy: o link de
+    # pareamento (segredo) sairia para o Loki. O rsyslog lê o /etc/rsyslog.d em
+    # ordem lexical, então o 40 descarta a mensagem antes do 50 (e do
+    # /var/log/syslog). Filtro pelo texto, não pelo programa: o link fica fora
+    # do syslog venha de onde vier, e o resto do log do Orca segue para o Loki.
+    - name: Descartar do syslog a mensagem com o link de pareamento do Orca
+      ansible.builtin.copy:
+        dest: /etc/rsyslog.d/40-orca-sem-pareamento.conf
+        content: |
+          :msg, contains, "orca://pair" stop
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reiniciar o rsyslog
+      tags: [observabilidade]
+
+    # ⚠️ O template NÃO é opcional: sem ele o rsyslog usa RFC3164 e o ouvinte da
+    # 1514 (RFC5424) descarta a mensagem em silêncio, sem erro em ponta nenhuma.
+    - name: Configurar o envio de syslog para o Grafana Alloy (UDP 1514)
+      ansible.builtin.copy:
+        dest: /etc/rsyslog.d/50-remote-alloy-syslog.conf
+        content: |
+          *.* @{{ syslog_server_ip }}:{{ syslog_server_port }};RSYSLOG_SyslogProtocol23Format
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reiniciar o rsyslog
+      tags: [observabilidade]
+
+    - name: Garantir o rsyslog ativo e habilitado no boot
+      ansible.builtin.systemd:
+        name: rsyslog
+        state: started
+        enabled: true
+      tags: [observabilidade]
+
+- name: "09 - nó do CT do Orca: share homelab-local montado no host e entregue ao CT (mp0)"
+  # CT não privilegiado não monta CIFS (o kernel não deixa montar cifs fora do
+  # namespace inicial). O nó que hospeda o CT monta o share e o repassa por bind
+  # mount. Só roda no nó onde o CT existe (mesmo critério dos CTs do Docker no
+  # 00-proxmox-setup: os nós não são cluster, o .conf só existe no dono). Aqui e
+  # não no 00-proxmox-setup: precisa rodar na mesma execução, DEPOIS do play do
+  # CT que cria o usuário (o uid dele é lido aqui) e ANTES do play do CT que
+  # liga os arquivos ao share.
+  hosts: proxmox
+  become: true
+  vars:
+    # orca_* vivem em group_vars/orca, invisíveis a um host do grupo proxmox.
+    _orca: "{{ hostvars[groups['orca'][0]] }}"
+    _credencial: /root/.smb-homelab-local
+    # Teto da espera do hookscript pelo share no pre-start do CT.
+    _hook_espera_s: 300
+    _hookscript: local:snippets/orca-pre-start.sh
+  pre_tasks:
+    # Só na tag nas; o `apply` leva a tag para dentro do include.
+    - name: Validar segredos do Vault exigidos pela tag nas
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../tasks/validate_vault.yml"
+        apply:
+          tags: [nas]
+      vars:
+        required_secrets:
+          - homelab_local_smb_password
+      tags: [nas]
+
+  tasks:
+    - name: Verificar se o CT do Orca reside neste nó
+      ansible.builtin.stat:
+        path: "/etc/pve/lxc/{{ _orca.orca_vmid }}.conf"
+      register: _orca_ct_conf
+      tags: [nas]
+
+    # O apply do Terraform vem antes: sem o CT em nó nenhum, nada a fazer aqui.
+    - name: Exigir o CT do Orca (orca_vmid) em algum nó
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts | map('extract', hostvars, '_orca_ct_conf') | selectattr('stat.exists') | list | length > 0
+        fail_msg: >-
+          Nenhum nó tem o CT {{ _orca.orca_vmid }} (/etc/pve/lxc/{{ _orca.orca_vmid }}.conf).
+          Rode o terraform apply antes, ou confira orca_vmid no 99-local.yml.
+        quiet: true
+      run_once: true
+      tags: [nas]
+
+    - name: Encerrar nos nós que não hospedam o CT do Orca
+      ansible.builtin.meta: end_host
+      when: not _orca_ct_conf.stat.exists
+      tags: [nas]
+
+    - name: Exigir o caminho real do share (99-local.yml)
+      ansible.builtin.assert:
+        that:
+          - _orca.orca_nas_share is defined
+          - _orca.orca_nas_share != 'TROCAR'
+          - _orca.orca_nas_share is match('^//[^/]+/.+')
+        fail_msg: >-
+          orca_nas_share ainda é TROCAR ou não está no formato //host/share.
+          Defina em group_vars/orca/99-local.yml.
+        quiet: true
+      tags: [nas]
+
+    # O +100000 só vale para CT não privilegiado com o mapeamento padrão: um
+    # lxc.idmap próprio deixaria os arquivos com o dono errado, em silêncio.
+    - name: Ler a configuração do CT do Orca
+      ansible.builtin.command: "pct config {{ _orca.orca_vmid }}"
+      register: _orca_ct_cfg
+      changed_when: false
+      check_mode: false
+      tags: [nas]
+
+    # VMID e hostname vêm de duas fontes locais (tfvars e 99-local.yml): o CT
+    # orca_vmid tem de ser o de hostname orca_hostname, antes de qualquer mutação.
+    - name: Exigir que o CT orca_vmid tenha o hostname orca_hostname
+      ansible.builtin.assert:
+        that:
+          - _orca_ct_cfg.stdout is search('(?m)^hostname:\s*' ~ (_orca.orca_hostname | regex_escape) ~ '$')
+        fail_msg: >-
+          O CT {{ _orca.orca_vmid }} não tem o hostname {{ _orca.orca_hostname }}:
+          orca_vmid/orca_hostname do 99-local.yml divergem do terraform.tfvars.
+        quiet: true
+      tags: [nas]
+
+    - name: Exigir CT não privilegiado com o mapeamento de UID padrão
+      ansible.builtin.assert:
+        that:
+          - _orca_ct_cfg.stdout is search('(?m)^unprivileged:\s*1$')
+          - not (_orca_ct_cfg.stdout is search('lxc\.idmap'))
+        fail_msg: >-
+          O CT {{ _orca.orca_vmid }} não é não privilegiado ou tem lxc.idmap
+          próprio: o uid +100000 do dono dos arquivos seria chute.
+        quiet: true
+      tags: [nas]
+
+    # UID e GID reais do usuário DENTRO do CT, lidos do próprio CT.
+    - name: Ler o UID e o GID do usuário do Orca dentro do CT
+      ansible.builtin.command: "pct exec {{ _orca.orca_vmid }} -- id {{ item }} {{ _orca.orca_usuario }}"
+      loop: [-u, -g]
+      register: _orca_ct_ids
+      changed_when: false
+      check_mode: false
+      tags: [nas]
+
+    - name: Instalar o cliente CIFS
+      ansible.builtin.apt:
+        name: cifs-utils
+        state: present
+      tags: [nas]
+
+    # `no_log` e `diff: false`: a senha não pode aparecer na saída nem no --diff.
+    - name: Gravar a credencial do share homelab-local (root, 0600)
+      ansible.builtin.copy:
+        dest: "{{ _credencial }}"
+        content: |
+          username={{ _orca.orca_nas_user }}
+          password={{ homelab_local_smb_password }}
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
+      tags: [nas]
+
+    # Root e 0755: com o share desmontado, o CT vê esta pasta vazia e não
+    # escreve nela (o root do CT é o 100000 do nó).
+    - name: Criar o ponto de montagem no nó
+      ansible.builtin.file:
+        path: "{{ _orca.orca_pve_nas_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [nas]
+
+    # `noauto`: no boot o NAS (convidado deste mesmo nó) ainda não existe; quem
+    # monta é a unit com retentativa abaixo. SEM automount: o bind do CT dispara
+    # o automount no start, e um NAS mudo travaria o start do CT. `nofail`:
+    # nada no boot depende dele. uid/gid = os do usuário no CT + 100000.
+    # `file_mode=0600`: sem ele o CIFS dá bit de execução a tudo, e o Ansible
+    # EXECUTA o .ansible_vault_pass como script em vez de lê-lo.
+    - name: Declarar o share homelab-local no fstab do nó
+      ansible.posix.mount:
+        src: "{{ _orca.orca_nas_share }}"
+        path: "{{ _orca.orca_pve_nas_dir }}"
+        fstype: cifs
+        opts: >-
+          credentials={{ _credencial }},uid={{ _orca_ct_ids.results[0].stdout | int + 100000 }},gid={{ _orca_ct_ids.results[1].stdout | int + 100000 }},file_mode=0600,dir_mode=0700,iocharset=utf8,vers=3.0,noauto,nofail,_netdev
+        state: present
+      tags: [nas]
+
+    - name: Instalar a unit que monta o share com retentativa  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/orca/homelab-local-mount.service.j2"
+        dest: /etc/systemd/system/homelab-local-mount.service
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        orca_vmid: "{{ _orca.orca_vmid }}"
+        orca_pve_nas_dir: "{{ _orca.orca_pve_nas_dir }}"
+      tags: [nas]
+
+    - name: Habilitar e iniciar a montagem do share
+      ansible.builtin.systemd:
+        name: homelab-local-mount.service
+        enabled: true
+        state: started
+        daemon_reload: true
+      tags: [nas]
+
+    # mp0 pelo root do nó: o token do Terraform não cria bind mount (o main.tf
+    # ignora `mount_point`). Só grava se não houver mp0; um mp0 diferente é de
+    # outra pessoa, e falha em vez de sobrescrever.
+    - name: Exigir mp0 livre ou já apontando para o share
+      ansible.builtin.assert:
+        that: >-
+          not (_orca_ct_cfg.stdout is search('(?m)^mp0: '))
+          or (_orca_ct_cfg.stdout is search('(?m)^mp0: ' ~ (_mp0 | regex_escape) ~ '$'))
+        fail_msg: "O CT {{ _orca.orca_vmid }} já tem outro mp0; não sobrescrevo."
+        quiet: true
+      vars:
+        _mp0: "{{ _orca.orca_pve_nas_dir }},mp={{ _orca.orca_nas_mountpoint }}"
+      tags: [nas]
+
+    - name: Entregar o share ao CT por bind mount (mp0)
+      ansible.builtin.command: "pct set {{ _orca.orca_vmid }} -mp0 {{ _orca.orca_pve_nas_dir }},mp={{ _orca.orca_nas_mountpoint }}"
+      when: not (_orca_ct_cfg.stdout is search('(?m)^mp0:\s'))
+      changed_when: true
+      tags: [nas]
+
+    # Hookscript: no boot do nó o CT sobe (startup.order 3) logo depois da VM do
+    # OMV (order 2), antes de o share montar. O pre-start espera a montagem do
+    # nó, e o bind do mp0 já nasce com o CIFS. O hookscript mora num storage com
+    # `snippets`; o storage.cfg é do 00-proxmox-setup (template com snippets no
+    # `local`), e aqui só se liga o mesmo valor, sem rodar aquele play inteiro.
+    - name: Ler os storages que aceitam snippets
+      ansible.builtin.command: pvesm status --content snippets
+      register: _snippets
+      changed_when: false
+      check_mode: false
+      tags: [nas]
+
+    - name: Ligar snippets no storage local (mesmo valor do proxmox_storage.j2)
+      ansible.builtin.command: pvesm set local --content iso,vztmpl,backup,snippets
+      when: not (_snippets.stdout is search('(?m)^local\s'))
+      changed_when: true
+      tags: [nas]
+
+    - name: Garantir a pasta de snippets do storage local
+      ansible.builtin.file:
+        path: /var/lib/vz/snippets
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [nas]
+
+    - name: Instalar o hookscript do CT do Orca  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/orca/orca-pre-start.sh.j2"
+        dest: /var/lib/vz/snippets/orca-pre-start.sh
+        owner: root
+        group: root
+        mode: "0755"
+      vars:
+        orca_pve_nas_dir: "{{ _orca.orca_pve_nas_dir }}"
+        orca_hook_espera_s: "{{ _hook_espera_s }}"
+      tags: [nas]
+
+    - name: Exigir hookscript livre ou já o do CT do Orca
+      ansible.builtin.assert:
+        that: >-
+          not (_orca_ct_cfg.stdout is search('(?m)^hookscript:\s'))
+          or (_orca_ct_cfg.stdout is search('(?m)^hookscript:\s' ~ (_hookscript | regex_escape) ~ '$'))
+        fail_msg: "O CT {{ _orca.orca_vmid }} já tem outro hookscript; não sobrescrevo."
+        quiet: true
+      tags: [nas]
+
+    - name: Associar o hookscript ao CT (vale no próximo start)
+      ansible.builtin.command: "pct set {{ _orca.orca_vmid }} --hookscript local:snippets/orca-pre-start.sh"
+      when: not (_orca_ct_cfg.stdout is search('(?m)^hookscript:\s'))
+      changed_when: true
+      tags: [nas]
+
+    - name: Ler a configuração em vigor do CT (sem o pendente)
+      ansible.builtin.command: "pct config {{ _orca.orca_vmid }} --current"
+      register: _orca_ct_atual
+      changed_when: false
+      check_mode: false
+      tags: [nas]
+
+    # mp0 PENDENTE (CT ligado quando o pct set rodou): sem o reboot, o
+    # /mnt/homelab-local não existe no CT e o play seguinte falha nos links. O
+    # reboot aplica o pendente e o hookscript espera o share no pre-start. Só
+    # dispara na 1ª vez: depois da migração este play roda DE DENTRO do CT, e
+    # aí o mp0 já está em vigor (o `when` é o que impede o CT de se derrubar).
+    - name: Reiniciar o CT para o mp0 pendente valer
+      ansible.builtin.command: "pct reboot {{ _orca.orca_vmid }}"
+      when: not (_orca_ct_atual.stdout is search('(?m)^mp0:\s'))
+      changed_when: true
+      tags: [nas]
+
+- name: "09 - CT do Orca: arquivos locais no share, guard, wrappers e ssh-agent"
+  hosts: orca
+  become: true
+  # Sem o setup implícito: o play do nó pode ter acabado de reiniciar o CT.
+  gather_facts: false
+  vars:
+    # Tag nas: clone do repo no home, guard e wrappers (binário real do pacote
+    # por caminho absoluto; /usr/local/bin vem antes de /usr/bin no PATH).
+    orca_homelab_dir: "/home/{{ orca_usuario }}/homelab"
+    orca_guard_bin: /usr/local/bin/homelab-guard
+    orca_terraform_real: /usr/bin/terraform
+    orca_ansible_playbook_real: /usr/bin/ansible-playbook
+  handlers:
+    - name: Reiniciar o ssh-agent do usuário
+      ansible.builtin.systemd:
+        name: ssh-agent.service
+        scope: user
+        state: restarted
+        daemon_reload: true
+      become: true
+      become_user: "{{ orca_usuario }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[orca_usuario][1] }}"
+
+  tasks:
+    # O play do nó reinicia o CT quando o mp0 ficou pendente.
+    - name: Esperar o CT voltar do reboot
+      ansible.builtin.wait_for_connection:
+        timeout: 600
+      tags: [nas]
+
+    # ---------------------------------------------------------------- nas --
+    # Fonte de verdade no NAS: os arquivos locais (state do Terraform, vault,
+    # inventário, *.local.yml) vivem no share homelab-local e o clone do repo
+    # no home do usuário só tem links para eles. Decisão: o terraform.tfstate é
+    # um desses links, sem mudar o backend `local` (a estação segue igual até a
+    # migração). O share NÃO é montado aqui: CT não privilegiado não monta CIFS.
+    # Quem monta é o nó (primeiro play deste arquivo) e o entrega por bind
+    # mount (mp0) em orca_nas_mountpoint. Quem recusa trabalhar sem ele é o
+    # homelab-guard.
+
+    # `acl`: o clone roda com become_user para um usuário sem privilégio, e o
+    # Ansible precisa do setfacl para entregar o módulo a ele.
+    - name: Instalar o acl
+      ansible.builtin.apt:
+        name: acl
+        state: present
+      tags: [nas]
+
+    # Repo público, sem token. `update: false`: agentes trabalham nesta árvore,
+    # e um rerun não pode puxar nem falhar por mudança local.
+    - name: Clonar o repo homelab no home do usuário
+      ansible.builtin.git:
+        repo: "{{ github_repo_url }}"
+        dest: "{{ orca_homelab_dir }}"
+        version: main
+        update: false
+      become: true
+      become_user: "{{ orca_usuario }}"
+      tags: [nas]
+
+    # Pastas ignoradas pelo git inteiras (ex.: group_vars/proxmox/) não vêm no clone.
+    - name: Criar as pastas dos arquivos locais no clone
+      ansible.builtin.file:
+        path: "{{ orca_homelab_dir }}/{{ item }}"
+        state: directory
+        owner: "{{ orca_usuario }}"
+        group: "{{ orca_usuario }}"
+        mode: "0755"
+      loop: "{{ orca_arquivos_locais | map('dirname') | unique | list }}"
+      tags: [nas]
+
+    # ⚠️ SEM `force`: arquivo real no lugar do link (ou item ausente no NAS)
+    # falha alto em vez de ser sobrescrito. `follow: false`: não mexe no
+    # arquivo do NAS.
+    - name: Ligar os arquivos locais do clone ao share
+      ansible.builtin.file:
+        src: "{{ orca_nas_mountpoint }}/{{ item }}"
+        dest: "{{ orca_homelab_dir }}/{{ item }}"
+        state: link
+        follow: false
+      loop: "{{ orca_arquivos_locais }}"
+      tags: [nas]
+
+    - name: Instalar o homelab-guard  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/orca/homelab-guard.sh.j2"
+        dest: "{{ orca_guard_bin }}"
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [nas]
+
+    - name: Instalar o wrapper do terraform  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/orca/terraform-wrapper.sh.j2"
+        dest: /usr/local/bin/terraform
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [nas]
+
+    - name: Instalar o wrapper do ansible-playbook  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/orca/ansible-playbook-wrapper.sh.j2"
+        dest: /usr/local/bin/ansible-playbook
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [nas]
+
+    # ------------------------------------------------- ssh-agent do usuário --
+    # Unit de usuário precisa do linger para subir no boot sem login.
+    - name: Ligar o linger do usuário do Orca
+      ansible.builtin.command: loginctl enable-linger {{ orca_usuario }}
+      args:
+        creates: "/var/lib/systemd/linger/{{ orca_usuario }}"
+      tags: [nas]
+
+    - name: Ler o UID do usuário do Orca
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ orca_usuario }}"
+      tags: [nas]
+
+    # Logo depois do linger o user@<uid>.service ainda pode estar subindo, e o
+    # systemctl --user falha com "Failed to connect to bus". O start bloqueia
+    # até a unit ficar ativa.
+    - name: Esperar o gerenciador de usuário (user@<uid>.service) ativo
+      ansible.builtin.systemd:
+        name: "user@{{ ansible_facts.getent_passwd[orca_usuario][1] }}.service"
+        state: started
+      tags: [nas]
+
+    - name: Criar a pasta das units de usuário
+      ansible.builtin.file:
+        path: "/home/{{ orca_usuario }}/.config/systemd/user"
+        state: directory
+        owner: "{{ orca_usuario }}"
+        group: "{{ orca_usuario }}"
+        mode: "0755"
+      tags: [nas]
+
+    - name: Instalar a unit de usuário do ssh-agent  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/orca/ssh-agent.service.j2"
+        dest: "/home/{{ orca_usuario }}/.config/systemd/user/ssh-agent.service"
+        owner: "{{ orca_usuario }}"
+        group: "{{ orca_usuario }}"
+        mode: "0644"
+      notify: Reiniciar o ssh-agent do usuário
+      tags: [nas]
+
+    - name: Habilitar e iniciar o ssh-agent do usuário
+      ansible.builtin.systemd:
+        name: ssh-agent.service
+        scope: user
+        enabled: true
+        state: started
+        daemon_reload: true
+      become: true
+      become_user: "{{ orca_usuario }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[orca_usuario][1] }}"
+      tags: [nas]
+
+    # `insertbefore: BOF`: depois de um bloco `Host`, a opção valeria só para ele.
+    - name: AddKeysToAgent no ~/.ssh/config do usuário
+      ansible.builtin.lineinfile:
+        path: "/home/{{ orca_usuario }}/.ssh/config"
+        regexp: '^AddKeysToAgent '
+        line: AddKeysToAgent yes
+        insertbefore: BOF
+        create: true
+        owner: "{{ orca_usuario }}"
+        group: "{{ orca_usuario }}"
+        mode: "0600"
+      tags: [nas]
+
+    - name: Exportar o SSH_AUTH_SOCK no shell do usuário
+      ansible.builtin.lineinfile:
+        path: "/home/{{ orca_usuario }}/.bashrc"
+        regexp: '^export SSH_AUTH_SOCK='
+        line: "export SSH_AUTH_SOCK={{ orca_ssh_auth_sock }}"
+        create: true
+        owner: "{{ orca_usuario }}"
+        group: "{{ orca_usuario }}"
+        mode: "0644"
+      tags: [nas]

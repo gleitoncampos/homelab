@@ -153,9 +153,11 @@
       tags: always
       ansible.builtin.raw: |
         f=/etc/dropbear/authorized_keys
-        k='{{ ssh_public_key | trim }}'
+        k='{{ item | trim }}'
         touch $f && chmod 600 $f
         if grep -qxF "$k" $f; then echo CHAVE:PRESENTE; else echo "$k" >> $f && echo CHAVE:ADICIONADA; fi
+      # Estação + `admin_chaves_extras` (local; ex.: a chave do CT do Orca).
+      loop: "{{ [ssh_public_key] + admin_chaves_extras | default([]) }}"
       register: _chave_ap
       changed_when: "'CHAVE:ADICIONADA' in _chave_ap.stdout"
       failed_when: "'CHAVE:' not in _chave_ap.stdout"

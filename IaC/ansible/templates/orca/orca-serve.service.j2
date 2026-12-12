@@ -1,0 +1,24 @@
+[Unit]
+Description=Orca headless (orca serve)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ orca_usuario }}
+# Só HOME, SEM XDG_CONFIG_HOME: com ele o secret store (~/.orca) some e o
+# pareamento se perde a cada start. Backup cobre ~/.config/orca e ~/.orca.
+Environment=HOME=/home/{{ orca_usuario }}
+# Agente SSH do usuário (ssh-agent.service de usuário): o provider do Terraform
+# usa `ssh { agent = true }` nos terminais do Orca. Só o caminho do socket: o
+# Orca sobe mesmo com o agente fora.
+Environment=SSH_AUTH_SOCK={{ orca_ssh_auth_sock }}
+# Sem --supervise: ele sai com rc 0 após 6 falhas e o Restart=on-failure não
+# reergueria. O restart é do systemd. --refuse-public barra origem fora de
+# localhost/LAN/Tailscale; o --pairing-address é o endereço que vai no link.
+ExecStart=/opt/orca/atual/squashfs-root/resources/bin/orca-ide serve --port {{ orca_porta }} --bind 0.0.0.0 --refuse-public --pairing-address ws://{{ ansible_host }}:{{ orca_porta }}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

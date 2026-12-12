@@ -1,0 +1,7 @@
+#!/bin/bash
+# Wrapper do ansible-playbook no CT do Orca (/usr/local/bin vem antes de /usr/bin).
+# Gerado pelo playbooks/09-orca-host.yml (tag nas). Não editar no host.
+# Sem o NAS, inventário, group_vars locais e vault somem e o Ansible roda calado
+# com os defaults TROCAR: o homelab-guard recusa antes.
+'{{ orca_guard_bin }}' || exit 1
+exec '{{ orca_ansible_playbook_real }}' "$@"

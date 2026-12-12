@@ -1,0 +1,23 @@
+# Monta no nó o share homelab-local do NAS, entregue ao CT {{ orca_vmid }} por
+# bind mount (mp0). Gerado pelo playbooks/09-orca-host.yml (tag nas).
+#
+# O NAS é convidado deste mesmo nó: no boot ele ainda não existe, e a entrada
+# do fstab é `noauto`. Esta unit começa com a rede e repete a cada 15 s até
+# montar. `simple` (não oneshot): o multi-user.target não espera por ela, então
+# um NAS fora não segura o boot. ⚠️ SEM `After=pve-guests.service`: o
+# hookscript do CT espera esta montagem DENTRO do pve-guests (impasse).
+[Unit]
+Description=Share homelab-local do NAS para o CT {{ orca_vmid }} (monta com retentativa)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+# Já montado: não faz nada (e não entra em laço de "already mounted").
+ExecCondition=/bin/sh -c '! /usr/bin/mountpoint -q {{ orca_pve_nas_dir }}'
+ExecStart=/usr/bin/mount {{ orca_pve_nas_dir }}
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

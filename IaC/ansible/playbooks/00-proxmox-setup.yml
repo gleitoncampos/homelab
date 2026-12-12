@@ -827,15 +827,35 @@
     # do token. Por isso o Terraform cria os CTs SEM `features` e o ignora.
     # Igual ao community-scripts: `nesting=1` sempre; `keyctl=1` só em CT não
     # privilegiado. Os CTs do Swarm são privilegiados desde 13/10/2026 (IPVS).
-    # VMIDs do main.tf (200/201 Swarm, 210 dev). A feature só vale no próximo
+    # VMIDs do main.tf (200/201 Swarm, 210 dev) e o do CT do Orca, não
+    # privilegiado (nesting+keyctl): `orca_vmid` do grupo orca (valor real no
+    # 99-local.yml), quando o grupo existe e o VMID já foi preenchido. A
+    # feature só vale no próximo
     # start, daí o reboot de quem mudou. Tag `docker_ct`: o guia roda este bloco
     # logo depois do `terraform apply`. Trava em tests/gates_swarm_ct.py.
     - name: Levantar os CTs do Docker presentes neste nó
       tags: docker_ct
       ansible.builtin.stat:
         path: "/etc/pve/lxc/{{ item }}.conf"
-      loop: "{{ proxmox_docker_ctids | default([200, 201, 210]) }}"
+      loop: "{{ proxmox_docker_ctids | default([200, 201, 210] + ([hostvars[groups['orca'][0]].orca_vmid | int] if (groups['orca'] | default([]) | length > 0 and (hostvars[groups['orca'][0]].orca_vmid | default('') | string) is match('^[0-9]+$')) else [])) }}"
       register: docker_ct_conf
+
+    # Aviso e não erro: a lista local pode omitir o CT do Orca de propósito, e o
+    # efeito (CT sem nesting+keyctl) não muta nada. Sem run_once: a lista pode
+    # vir de host_vars, diferente por nó.
+    - name: "AVISO: proxmox_docker_ctids não inclui o CT do Orca"
+      tags: docker_ct
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️ proxmox_docker_ctids (arquivo local) não inclui o orca_vmid
+          {{ hostvars[groups['orca'][0]].orca_vmid }} do grupo orca: esta tag não
+          grava nesting+keyctl no CT do Orca. Acrescente o VMID à lista, ou
+          remova a variável para valer o default, que já o inclui.
+      when:
+        - proxmox_docker_ctids is defined
+        - groups['orca'] | default([]) | length > 0
+        - (hostvars[groups['orca'][0]].orca_vmid | default('') | string) is match('^[0-9]+$')
+        - (hostvars[groups['orca'][0]].orca_vmid | string) not in (proxmox_docker_ctids | map('string') | list)
 
     - name: Ler a configuração de cada CT do Docker
       tags: docker_ct
@@ -846,6 +866,26 @@
       register: docker_ct_cfg
       changed_when: false
       check_mode: false
+
+    # Os nós não são cluster: o VMID do CT do Orca pode ser de outro CT em
+    # outro nó. Antes do `pct set`/`pct reboot`, o CT desse VMID neste nó tem
+    # de ter o orca_hostname (mesma trava do play do nó no 09-orca-host.yml).
+    - name: Exigir que o CT do VMID do Orca tenha o hostname orca_hostname
+      tags: docker_ct
+      vars:
+        _orca: "{{ hostvars[groups['orca'][0]] if (groups['orca'] | default([]) | length > 0) else {} }}"
+      ansible.builtin.assert:
+        that:
+          - item.stdout is search('(?m)^hostname:\s*' ~ (_orca.orca_hostname | default('') | regex_escape) ~ '$')
+        fail_msg: >-
+          O CT {{ item.item.item }} deste nó não tem o hostname
+          {{ _orca.orca_hostname | default('') }}: VMID repetido em outro CT (os
+          nós não são cluster) ou orca_vmid/orca_hostname divergentes. Nada foi gravado.
+        quiet: true
+      loop: "{{ docker_ct_cfg.results }}"
+      loop_control:
+        label: "{{ item.item.item }}"
+      when: (item.item.item | string) == (_orca.orca_vmid | default('') | string)
 
     - name: Separar os CTs do Docker cujas features não batem com o tipo
       tags: docker_ct
@@ -1147,7 +1187,7 @@
       ansible.posix.authorized_key:
         user: root
         state: present
-        key: "{{ ssh_public_key }}"
+        key: "{{ ([ssh_public_key] + admin_chaves_extras | default([])) | join('\n') }}"
 
     # SSH só por chave, root inclusive (15/10/2026): a senha de root do PVE é o
     # alvo mais valioso do parque, e o NAS e o firewall já fecham o login por
@@ -1176,7 +1216,7 @@
       ansible.posix.authorized_key:
         user: root
         state: present
-        key: "{{ ssh_public_key }}"
+        key: "{{ ([ssh_public_key] + admin_chaves_extras | default([])) | join('\n') }}"
         path: /etc/ssh/authorized_keys.d/root
         manage_dir: false
 

@@ -1,0 +1,21 @@
+# Hostname, usuário e VMID reais do CT do Orca, que o
+# IaC/ansible/tests/gates_orca_host.py procura no repositório (nome e conteúdo
+# dos arquivos rastreados e dos novos não ignorados). Copie e preencha:
+#
+#     cp .githooks/literais-orca.local.txt.example \
+#        .githooks/literais-orca.local.txt
+#
+# Este `.example` é versionado; o `literais-orca.local.txt` não é
+# (`.gitignore`): os padrões SÃO os valores reais. Sem ele o gate avisa que NÃO
+# verificou e segue. Os valores abaixo são placeholders — troque pelos reais.
+#
+# Mesmo formato do secret-patterns.local.txt: rótulo %% regex %% caminhos-isentos.
+# - regex: Python (`re`); `(?i)` para ignorar caixa, `\b` para palavra inteira.
+# - caminhos-isentos: regex sobre o caminho relativo à raiz do repo; vazio =
+#   nenhum. Ocorrência antiga e legítima entra aqui, por arquivo nomeado.
+# - rótulo começando com VMID: o número só conta em linha que fala de CT
+#   (vm_id, ctid, pct, lxc, container...), porque número solto é ruído.
+
+hostname do CT do Orca%%(?i)host-do-orca%%
+usuário do CT do Orca%%(?i)\busuario-do-orca\b%%^(caminho/de/um/arquivo\.yml|outro/caminho\.txt)$
+VMID do CT do Orca%%\b999\b%%^mais/um/caminho\.txt$

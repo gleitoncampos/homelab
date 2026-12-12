@@ -1,0 +1,102 @@
+#!/bin/bash
+# Wrapper do terraform no CT do Orca (/usr/local/bin vem antes de /usr/bin no PATH).
+# Gerado pelo playbooks/09-orca-host.yml (tag nas). Não editar no host.
+#
+# 1. Todo subcomando passa pelo homelab-guard, menos os que não tocam state nem
+#    arquivo local (version, fmt, validate, ajuda). Subcomando desconhecido
+#    também passa pelo guard: a lista é de isenções, não de proteções.
+# 2. `destroy` e `apply` sem arquivo de plano são recusados: só `apply <plano>`.
+# 3. No `apply <plano>`, o plano é lido com `show -json` e é recusado se o
+#    orca_node (o CT onde este terraform roda) tiver `delete` (destroy ou
+#    replace): o processo morreria no meio do apply. Falhou a leitura, recusa.
+# 4. O guard confere os links do clone, mas o Orca roda em WORKTREE: o state
+#    que vale é o do diretório efetivo (-chdir ou $PWD). Fora o `init`, todo
+#    subcomando guardado exige ali um terraform.tfstate que seja link e resolva
+#    dentro do share; senão o backend local o trataria como VAZIO.
+set -u
+
+TF='{{ orca_terraform_real }}'
+GUARD='{{ orca_guard_bin }}'
+MNT='{{ orca_nas_mountpoint }}'
+ALVO_TIPO=proxmox_virtual_environment_container
+ALVO_NOME=orca_node
+
+# Opções globais (-chdir=DIR, -help, -version) vêm antes do subcomando.
+globais=()
+while [ $# -gt 0 ] && [[ "$1" == -* ]]; do
+  globais+=("$1")
+  shift
+done
+sub="${1:-}"
+
+case "$sub" in
+  ""|version|fmt|validate|-help|-h|help)
+    exec "$TF" "${globais[@]}" "$@" ;;
+esac
+
+# Diretório efetivo: o último -chdir=, ou o $PWD. O guard confere os links do
+# repo onde ele está (worktree do Orca), não só os do clone.
+dir=.
+for g in "${globais[@]}"; do
+  [[ "$g" == -chdir=* ]] && dir="${g#-chdir=}"
+done
+
+"$GUARD" "$dir" || exit 1
+
+recusa() {
+  echo "terraform (wrapper do CT do Orca): $*. Recusado." >&2
+  exit 1
+}
+
+# `init` fica de fora: com backend local ele só prepara o .terraform/ e não lê
+# nem grava state. (O guard acima já exige os links do repo efetivo.)
+if [ "$sub" != init ]; then
+  st="$dir/terraform.tfstate"
+  real="$(readlink -f -- "$st" 2>/dev/null)"
+  if [ ! -L "$st" ] || [ ! -e "$st" ] || [[ "$real" != "$MNT"/* ]]; then
+    recusa "$st não é link para o state no share ($MNT); nesta worktree o state seria VAZIO. Crie o link para $MNT/IaC/terraform/proxmox/terraform.tfstate"
+  fi
+fi
+
+case "$sub" in
+  destroy)
+    recusa "destroy direto não roda aqui; use 'plan -destroy -out=<plano>' e 'apply <plano>'" ;;
+  apply)
+    # Com plano salvo o terraform não aceita -var/-target: o plano é o último
+    # argumento e não começa com '-'. Qualquer outra forma cai na recusa (o
+    # `show` falha para o que não é plano).
+    [ $# -gt 1 ] || recusa "apply sem arquivo de plano"
+    plano="${!#}"
+    [[ "$plano" != -* ]] || recusa "apply sem arquivo de plano"
+    # `-backup <arq>`, `-state <arq>` etc.: o último argumento seria o VALOR da
+    # opção, e o terraform planejaria de novo. Antes do plano, só opção booleana
+    # ou na forma -opcao=valor.
+    if [ $# -gt 2 ]; then
+      ant="${*: -2:1}"
+      case "$ant" in
+        -auto-approve|-compact-warnings|-no-color|-json|-*=*|[!-]*) ;;
+        *) recusa "'$ant' antes do plano consome '$plano' como valor" ;;
+      esac
+    fi
+    json="$("$TF" "${globais[@]}" show -json "$plano")" || recusa "não consegui ler o plano '$plano' (terraform show -json)"
+    printf '%s' "$json" | python3 -c '
+import json, sys
+tipo, nome = sys.argv[1], sys.argv[2]
+try:
+    p = json.load(sys.stdin)
+except ValueError:
+    sys.exit(2)
+for rc in p.get("resource_changes") or []:
+    if rc.get("type") == tipo and rc.get("name") == nome and "delete" in (rc.get("change") or {}).get("actions", []):
+        print(rc.get("address"), rc["change"]["actions"], file=sys.stderr)
+        sys.exit(3)
+' "$ALVO_TIPO" "$ALVO_NOME"
+    case $? in
+      0) ;;
+      3) recusa "o plano destrói ou substitui o $ALVO_TIPO.$ALVO_NOME (o CT onde este terraform roda)" ;;
+      *) recusa "plano '$plano' ilegível (JSON inválido)" ;;
+    esac
+    ;;
+esac
+
+exec "$TF" "${globais[@]}" "$@"
