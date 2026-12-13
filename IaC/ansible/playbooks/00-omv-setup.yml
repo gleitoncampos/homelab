@@ -616,7 +616,7 @@
           - "{{ {'name': omv_homelab_local_user,
                  'password': homelab_local_smb_password,
                  'shell': '/usr/sbin/nologin', 'groups': [],
-                 'comment': 'CT do Orca: state do Terraform e arquivos locais', 'email': '',
+                 'comment': 'CT do Orca - state do Terraform e arquivos locais', 'email': '',
                  'disallowusermod': true, 'sshpubkeys': []} | to_json }}"
       when:
         - omv_bin.stat.exists

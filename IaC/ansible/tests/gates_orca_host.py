@@ -689,6 +689,9 @@ checar(any("homelab_local_smb_password" in str(t.get("vars", {}).get("required_s
            for t in omv.get("pre_tasks") or []), "OMV: exige homelab_local_smb_password do vault")
 cria = [t for t in omv_tasks if "setUser" in str(t) and "homelab_local_smb_password" in str(t)]
 checar(len(cria) == 1 and cria[0].get("no_log") is True, "OMV: cria o usuário do CT do Orca com a senha do vault, sem log")
+# O comment do setUser vira o GECOS do useradd, que recusa ":" ("invalid comment").
+gecos = [c for t in omv_tasks if "setUser" in str(t) for c in re.findall(r"'comment': '([^']*)'", str(t))]
+checar(bool(gecos) and all(":" not in c for c in gecos), "OMV: comment dos setUser sem ':' (useradd recusa no GECOS)")
 priv = [t for t in omv_tasks if "setPrivileges" in str(t) and "omv_homelab_local_user" in str(t)]
 checar(len(priv) == 1 and "'privileges': [{'type': 'user', 'name': omv_homelab_local_user, 'perms': 7}]}" in str(priv[0]),
        "OMV: pasta do CT do Orca com privilégio só do usuário próprio (lista de um item)")
