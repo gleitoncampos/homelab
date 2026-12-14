@@ -274,3 +274,62 @@ variable "dev_node_disk_size" {
   description = "Disco (GB) do CT 210 (dev) - deliberadamente menor que produção (200/201), e pequeno porque divide o thin pool de ~54 GB do nó secundário."
   default     = 16
 }
+
+# ------------------------------------------------------------------------------
+# CT do Orca (servidor headless do Orca)
+# ------------------------------------------------------------------------------
+
+# Repo público: sem default, o valor real vive só no terraform.tfvars.
+variable "orca_vm_id" {
+  type        = number
+  description = "VMID do CT do Orca. Sem default: obrigatório no terraform.tfvars (igual a orca_vmid do group_vars/orca/99-local.yml)."
+
+  validation {
+    condition     = var.orca_vm_id >= 100 && floor(var.orca_vm_id) == var.orca_vm_id
+    error_message = "orca_vm_id tem de ser o VMID inteiro (>= 100) do CT do Orca, no terraform.tfvars."
+  }
+}
+
+variable "orca_hostname" {
+  type        = string
+  description = "Hostname do CT do Orca. Sem default: obrigatório no terraform.tfvars (igual a orca_hostname do group_vars/orca/99-local.yml)."
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9-]*$", var.orca_hostname))
+    error_message = "orca_hostname tem de ser um hostname (minúsculas, dígitos e hífen), no terraform.tfvars."
+  }
+}
+
+variable "orca_node_ip" {
+  type        = string
+  description = "IP estático (CIDR) do CT do Orca na VLAN homelab."
+
+  validation {
+    condition     = can(cidrhost(var.orca_node_ip, 0))
+    error_message = "orca_node_ip tem de ser IPv4 em notação CIDR (ex.: 192.0.2.10/24)."
+  }
+}
+
+variable "orca_node_cores" {
+  type        = number
+  description = "CPU cores do CT do Orca."
+  default     = 2
+}
+
+variable "orca_node_memory" {
+  type        = number
+  description = "RAM dedicada (MB) do CT do Orca."
+  default     = 4096
+}
+
+variable "orca_node_swap" {
+  type        = number
+  description = "Swap (MB) do CT do Orca."
+  default     = 1024
+}
+
+variable "orca_node_disk_size" {
+  type        = number
+  description = "Disco (GB) do CT do Orca. Divide o thin pool de ~54 GB do nó secundário."
+  default     = 24
+}

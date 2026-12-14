@@ -1,0 +1,26 @@
+{# Bloco do /etc/ufw/after.rules que persiste a chain DOCKER-USER no CT do Orca.
+
+   Porta publicada pelo Docker (`-p`) entra por DNAT em nat/PREROUTING e passa
+   pela FORWARD, por fora das regras INPUT do UFW: um container dos agentes
+   publicando porta ficaria aberto à rede inteira. Mesmo mecanismo do Swarm
+   (templates/ufw_docker_user.rules.j2, que segue intocado): o UFW carrega este
+   arquivo no boot, ANTES do dockerd, e o Docker não limpa a DOCKER-USER.
+   `:DOCKER-USER - [0:0]` declara a chain, e todo `ufw reload` a reconstrói
+   inteira, sem duplicar regra.
+
+   Default-deny para tráfego NOVO que entra pela interface externa; passam as
+   respostas (ESTABLISHED,RELATED), o que sai das bridges do Docker e as
+   origens de traefik_admin_cidrs (a mesma lista do SSH no UFW do CT). A chain
+   termina em RETURN: o resto segue para as regras do próprio Docker.
+   Trava em tests/gates_orca_host.py. #}
+*filter
+:DOCKER-USER - [0:0]
+-A DOCKER-USER -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "orca: respostas" -j RETURN
+-A DOCKER-USER -i docker0 -m comment --comment "orca: saida do docker0" -j RETURN
+-A DOCKER-USER -i br-+ -m comment --comment "orca: saida das bridges do compose" -j RETURN
+{% for faixa in traefik_admin_cidrs %}
+-A DOCKER-USER -s {{ faixa }} -m comment --comment "orca: origem autorizada" -j RETURN
+{% endfor %}
+-A DOCKER-USER -i {{ orca_if_externa }} -m comment --comment "orca: fecha porta publicada" -j DROP
+-A DOCKER-USER -j RETURN
+COMMIT

@@ -170,7 +170,7 @@
       ansible.posix.authorized_key:
         user: "{{ item }}"
         state: present
-        key: "{{ ssh_public_key }}"
+        key: "{{ ([ssh_public_key] + admin_chaves_extras | default([])) | join('\n') }}"
       loop:
         - "root"
         - "{{ system_user }}"

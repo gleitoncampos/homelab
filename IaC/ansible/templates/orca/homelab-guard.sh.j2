@@ -1,0 +1,55 @@
+#!/bin/bash
+# homelab-guard — recusa rodar Terraform/Ansible no CT do Orca sem o NAS.
+# Gerado pelo playbooks/09-orca-host.yml (tag nas). Não editar no host.
+#
+# Sem o share, o backend `local` do Terraform trata o state ausente como VAZIO
+# (o plan diria "parque inteiro a criar") e o Ansible roda calado com os
+# defaults TROCAR. Por isso: o ponto é o share de verdade E cada arquivo local
+# ainda é o link para o NAS e resolve.
+#
+# ⚠️ O share chega por bind mount do nó (mp0): `mountpoint -q` passa sempre,
+# mesmo com o share desmontado no nó (o CT vê a pasta vazia do nó). A prova é o
+# tipo do sistema de arquivos: CIFS com vers=3.0 aparece como `smb2` no
+# `stat -f` (medido numa montagem CIFS vers=3.0 em 08/12/2026).
+#
+# O Orca roda em WORKTREE: os links conferidos são os da raiz do repo git do
+# diretório efetivo (1º argumento, o -chdir do terraform, ou o $PWD), não só os
+# do clone. Repo git que não é o do homelab: recusa. Fora de repo git: confere
+# o clone. Link encadeado (worktree -> clone -> share) vale: compara o destino
+# final.
+set -u
+
+MNT='{{ orca_nas_mountpoint }}'
+CLONE='{{ orca_homelab_dir }}'
+dir="${1:-$PWD}"
+if REPO="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)"; then
+  if [ ! -f "$REPO/IaC/ansible/ansible.cfg" ]; then
+    echo "homelab-guard: $dir está no repo git $REPO, que não é o do homelab. Recusado." >&2
+    exit 1
+  fi
+else
+  REPO="$CLONE"
+fi
+ITENS=(
+{% for item in orca_arquivos_locais %}
+  '{{ item }}'
+{% endfor %}
+)
+
+tipo="$(stat -f -c %T "$MNT/." 2>/dev/null)"
+if [ "$tipo" != smb2 ]; then
+  echo "homelab-guard: $MNT não é o share homelab-local do NAS (tipo '${tipo:-ilegível}', esperado smb2). Recusado." >&2
+  exit 1
+fi
+
+for item in "${ITENS[@]}"; do
+  p="$REPO/$item"
+  if [ ! -L "$p" ] || [ "$(readlink -f -- "$p")" != "$(readlink -f -- "$MNT/$item")" ]; then
+    echo "homelab-guard: $p não é o link para $MNT/$item. Recusado." >&2
+    exit 1
+  fi
+  if [ ! -e "$p" ]; then
+    echo "homelab-guard: $item não existe no NAS ($MNT/$item). Recusado." >&2
+    exit 1
+  fi
+done

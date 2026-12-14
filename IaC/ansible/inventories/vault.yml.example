@@ -205,6 +205,13 @@ kamartaj_smb_password: "TROCAR-senha-do-usuario-smb-do-nas"
 # (`gpu_nas_user`, `gpu_nas_host`), não aqui. O 08 a grava em
 # /etc/hulk/kamartaj.cred (root, 0600); sem ela o play aborta no início.
 
+# --- CT do Orca (usado por playbooks/09-orca-host.yml, tag nas, e 00-omv-setup.yml) --
+homelab_local_smb_password: "TROCAR-senha-do-usuario-smb-homelab-local"
+# Senha do usuário SMB `homelab-local`, dono único do share homelab-local do NAS
+# (state do Terraform e arquivos locais do repo). O 00-omv-setup.yml cria o
+# usuário com ela; o 09 a grava em /root/.smb-homelab-local (root, 0600) no
+# CT do Orca. Sem ela os dois playbooks abortam no início.
+
 # Exporter do Proxmox: usuário DEDICADO só leitura (role PVEAuditor), criado nos
 # dois hosts pelo playbooks/00-proxmox-api-token.yml com esta senha. O
 # `make bootstrap` gera os dois. Senha e não token: os hosts não são cluster, e

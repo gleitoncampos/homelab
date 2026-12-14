@@ -16,11 +16,12 @@
 # Módulos consumidos de cada collection, hoje, no código deste repositório:
 #   community.docker  -> docker_swarm, docker_network, docker_stack
 #                        (02-bootstrap-cluster.yml)
-#   community.general -> timezone, ufw (01-bootstrap-os.yml);
+#   community.general -> timezone, ufw (01-bootstrap-os.yml); npm (09-orca-host.yml);
 #                        filtro counter (network/01-opnsense-setup.yml, para
 #                        nomear o UUID duplicado no assert de unicidade —
 #                        disponível desde a 4.3.0, já coberto pelo pin abaixo)
 #   ansible.posix     -> authorized_key (00-node-bootstrap.yml)
+#   community.crypto  -> openssh_keypair (09-orca-host.yml)
 #
 # As versões mínimas abaixo são as primeiras que trazem os módulos usados com
 # o comportamento assumido pelo código atual — não são as versões instaladas
@@ -34,3 +35,5 @@ collections:
     version: ">=8.0.0"
   - name: ansible.posix
     version: ">=1.5.0"
+  - name: community.crypto
+    version: ">=2.0.0"

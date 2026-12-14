@@ -129,6 +129,11 @@ GENERATED = [
     # OMV. A conta vive no config.xml, que a recriação da VM destrói — sem esta
     # chave, uma reconstrução devolve o NAS com um administrador a menos.
     ("omv_admin_password", "senha", True, "NAS — segundo administrador"),
+    # Usuário SMB `homelab-local`, dono único do share do CT do Orca (state do
+    # Terraform e arquivos locais). Gerada, não humana: só máquina a usa (o
+    # 00-omv-setup.yml cria o usuário com ela e o 09-orca-host.yml a grava na
+    # credencial do CIFS).
+    ("homelab_local_smb_password", "senha", False, ""),
     # Dois usuários do NUT, duas senhas. Separar não é zelo: o usuário
     # `upsmon` primary pode declarar FSD e derrubar o parque inteiro, e o
     # secondary só obedece. Não há terceira para o exportador do Prometheus —
@@ -1211,6 +1216,8 @@ def render_tfvars(resp: dict, seg: dict, ssh_pub: str) -> str:
         v = alvo.get(chave, default)
         return f"{v}/{cidr}" if v else ""
 
+    orca = resp.get("orca") or {}
+
     return f"""\
 # Gerado por IaC/bootstrap/bootstrap.py em {date.today().isoformat()}
 #
@@ -1241,6 +1248,11 @@ docker_swarm_node01_ip = "{ip("manager")}"
 docker_swarm_node02_ip = "{ip("worker")}"
 omv_nas_ip             = "{ip("omv")}"
 dev_node_ip            = "{ip("dev")}"
+orca_node_ip           = "{ip("orca")}"
+# CT do Orca: VMID e hostname reais (repo público: só aqui e no 99-local.yml do
+# grupo orca). Sem resposta, 0 e "" falham na validation do variables.tf.
+orca_vm_id             = {orca.get("vmid", 0)}
+orca_hostname          = "{orca.get("hostname", "")}"
 swarm_gateway          = "{alvo["gateway"]}"
 """
 

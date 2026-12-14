@@ -53,3 +53,13 @@ output "docker_dev_node_ip" {
   value       = proxmox_virtual_environment_container.docker_dev_node.initialization[0].ip_config[0].ipv4[0].address
   description = "IP estático (CIDR) do nó de desenvolvimento na VLAN homelab."
 }
+
+output "orca_node_id" {
+  value       = proxmox_virtual_environment_container.orca_node.vm_id
+  description = "CTID do Container LXC do Orca (servidor Orca, nó secundário)."
+}
+
+output "orca_node_ip" {
+  value       = proxmox_virtual_environment_container.orca_node.initialization[0].ip_config[0].ipv4[0].address
+  description = "IP estático (CIDR) do CT do Orca na VLAN homelab."
+}

@@ -1,0 +1,24 @@
+#!/bin/bash
+# Hookscript do CT do Orca (local:snippets/orca-pre-start.sh), chamado pelo
+# PVE como `<script> <vmid> <fase>`. Gerado pelo playbooks/09-orca-host.yml.
+#
+# No boot do nó o CT sobe logo depois da VM do OMV (startup.order), antes de o
+# share estar montado no nó. No pre-start, espera a montagem do nó (tipo smb2)
+# para o bind do mp0 já pegar o CIFS, sem depender de propagação de montagem
+# feita depois. Estourou a espera: o CT sobe assim mesmo (o Orca não depende do
+# NAS) e o homelab-guard recusa Terraform/Ansible até o reboot do CT.
+# ⚠️ Nunca sair com erro: rc != 0 no pre-start ABORTA o start do CT.
+[ "${2:-}" = pre-start ] || exit 0
+
+DIR='{{ orca_pve_nas_dir }}'
+ESPERA={{ orca_hook_espera_s }}
+
+# `stat -f` num CIFS pendurado não volta e seguraria o pve-guests: 5 s por
+# tentativa (KILL 1 s depois); a espera total pode passar do teto em até ~6 s.
+fim=$((SECONDS + ESPERA))
+while [ "$SECONDS" -lt "$fim" ]; do
+  [ "$(timeout -k 1 5 stat -f -c %T "$DIR/." 2>/dev/null)" = smb2 ] && exit 0
+  sleep 1
+done
+echo "orca pre-start: o share não montou em $DIR em ${ESPERA}s; o CT sobe sem ele (homelab-guard recusa até 'pct reboot $1' com o share montado no nó)." >&2
+exit 0

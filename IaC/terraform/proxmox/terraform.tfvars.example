@@ -36,4 +36,8 @@ docker_swarm_node01_ip = "198.51.100.10/24"
 docker_swarm_node02_ip = "198.51.100.11/24"
 omv_nas_ip              = "198.51.100.15/24"
 dev_node_ip             = "198.51.100.20/24"
+orca_node_ip            = "198.51.100.13/24"
+# CT do Orca: VMID e hostname reais só no terraform.tfvars (repo público).
+orca_vm_id              = 0 # TROCAR: VMID real (>= 100)
+orca_hostname           = "TROCAR-hostname"
 swarm_gateway           = "198.51.100.1"

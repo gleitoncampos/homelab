@@ -1,0 +1,21 @@
+# ssh-agent do usuário do Orca (unit de usuário, sobe no boot pelo linger).
+# Gerado pelo playbooks/09-orca-host.yml (tag nas). Sobrepõe a unit do pacote
+# openssh-client, que só sobe em sessão gráfica.
+# Socket fixo no home (sem UID no caminho): o mesmo valor vai no Environment do
+# orca-serve e no perfil do shell, e o provider do Terraform (ssh { agent = true })
+# acha a chave também nas sessões não interativas do Orca.
+[Unit]
+Description=ssh-agent do {{ orca_usuario }} (socket fixo)
+
+[Service]
+Type=forking
+Environment=SSH_AUTH_SOCK={{ orca_ssh_auth_sock }}
+# Socket órfão de um crash impede o bind.
+ExecStartPre=/bin/rm -f {{ orca_ssh_auth_sock }}
+ExecStart=/usr/bin/ssh-agent -a {{ orca_ssh_auth_sock }}
+# O provider não passa pelo OpenSSH, então o AddKeysToAgent nunca dispara para
+# ele: a chave (sem passphrase) entra já no start. `-`: sem a chave, o agente fica.
+ExecStartPost=-/usr/bin/ssh-add /home/{{ orca_usuario }}/.ssh/id_ed25519
+
+[Install]
+WantedBy=default.target

@@ -705,3 +705,88 @@ resource "proxmox_virtual_environment_container" "docker_dev_node" {
     ignore_changes = [started, features] # features: keyctl é do Ansible
   }
 }
+
+# ------------------------------------------------------------------------------
+# CT do Orca: servidor headless do Orca
+# ------------------------------------------------------------------------------
+#
+# Fica no nó secundário, como o CT 210. CT NOVO: sem colisão de VMID esperada
+# (confirme com `pvesh get /cluster/resources` antes do primeiro apply).
+# Repo público: VMID e hostname reais só no terraform.tfvars (orca_vm_id,
+# orca_hostname), iguais a orca_vmid/orca_hostname do group_vars/orca/99-local.yml.
+# Diferente de 200/201/210, é NÃO privilegiado: roda Docker (agentes do Orca),
+# mas não Swarm, então não há motivo para paridade de guest com o Swarm.
+resource "proxmox_virtual_environment_container" "orca_node" {
+  node_name = var.proxmox_node_secondary
+  provider  = proxmox.secondary
+  vm_id     = var.orca_vm_id
+
+  unprivileged = true
+
+  initialization {
+    hostname = var.orca_hostname
+
+    ip_config {
+      ipv4 {
+        address = var.orca_node_ip
+        gateway = var.swarm_gateway
+      }
+    }
+
+    dns {
+      domain  = var.guest_search_domain
+      servers = [var.swarm_gateway]
+    }
+
+    user_account {
+      keys = [var.ssh_public_key]
+    }
+  }
+
+  cpu {
+    cores = var.orca_node_cores
+  }
+
+  memory {
+    dedicated = var.orca_node_memory
+    swap      = var.orca_node_swap
+  }
+
+  # SEM bloco `features`: em CT não privilegiado o PVE só aceita `nesting`
+  # vindo do token, e o keyctl daria 403 na criação. nesting=1,keyctl=1 (sem
+  # fuse: o spike provou que não precisa) são gravados como root pelo
+  # 00-proxmox-setup (`--tags docker_ct`, logo depois do apply), como nos CTs
+  # 200/201/210.
+
+  network_interface {
+    name    = "eth0"
+    bridge  = var.network_bridge
+    vlan_id = var.vlan_homelab
+  }
+
+  disk {
+    datastore_id = var.vm_datastore_id
+    size         = var.orca_node_disk_size
+  }
+
+  operating_system {
+    template_file_id = proxmox_download_file.lxc_template_secondary.id
+    type             = "debian"
+  }
+
+  started = true
+
+  # Mesma ordem/tempo de desligamento dos CTs do nó secundário (ver CT 210).
+  startup {
+    order      = 3
+    down_delay = 30
+  }
+
+  # O share homelab-local entra como bind mount (mp0) e o hookscript que espera
+  # por ele no pre-start, os dois pelo Ansible (09-orca-host.yml, play do nó):
+  # o token não é root@pam e não cria bind mount nem hookscript. Sem ignorar, o
+  # plan tentaria tirar os dois (o provider lê o hookscript do CT desde a 0.9x).
+  lifecycle {
+    ignore_changes = [mount_point, hook_script_file_id, features] # features: do Ansible (docker_ct)
+  }
+}
