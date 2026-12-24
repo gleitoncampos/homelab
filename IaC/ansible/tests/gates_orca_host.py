@@ -582,6 +582,18 @@ checar("ExecStart=/bin/sh -c '/usr/bin/mount {{ orca_pve_nas_dir }}; /usr/bin/mo
        "unit de montagem: ExecStart falha se não montou (nofail faz o mount sair 0)")
 checar(any((modulo(t, "systemd") or {}).get("name") == "homelab-local-mount.service" and modulo(t, "systemd").get("enabled") is True
            and modulo(t, "systemd").get("daemon_reload") is True for t in no_nas), "unit de montagem habilitada, com daemon_reload")
+# Idempotência com o share montado: o CIFS ignora chown/chmod e a unit `simple`
+# termina inactive depois de montar; sem a sonda, as duas dão changed a cada rerun.
+sonda = [t for t in no_nas if "mountpoint -q {{ _orca.orca_pve_nas_dir }}" in str(modulo(t, "command") or "")]
+checar(len(sonda) == 1 and sonda[0].get("register") == "_nas_montado" and str(sonda[0].get("changed_when")) == "False",
+       "nó: sonda mountpoint registrada em _nas_montado, sem changed")
+ponto = [t for t in no_nas if (modulo(t, "file") or {}).get("path") == "{{ _orca.orca_pve_nas_dir }}"]
+checar(len(ponto) == 1 and "_nas_montado.rc" in str(ponto[0].get("when", "")),
+       "nó: ponto de montagem só é ajustado com o share desmontado")
+inicio = [t for t in no_nas if (modulo(t, "systemd") or {}).get("name") == "homelab-local-mount.service"
+          and (modulo(t, "systemd") or {}).get("state") == "started"]
+checar(len(inicio) == 1 and "_nas_montado.rc" in str(inicio[0].get("when", "")),
+       "nó: unit de montagem só é iniciada com o share desmontado")
 
 # mp0: só se livre, nunca sobrescreve; nunca reinicia o CT.
 mp = [t for t in no_nas if "pct set {{ _orca.orca_vmid }} -mp0 {{ _orca.orca_pve_nas_dir }},mp={{ _orca.orca_nas_mountpoint }}"

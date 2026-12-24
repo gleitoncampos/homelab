@@ -616,6 +616,16 @@
 
     # Root e 0755: com o share desmontado, o CT vê esta pasta vazia e não
     # escreve nela (o root do CT é o 100000 do nó).
+    # Montado, o diretório é a raiz do CIFS: chown/chmod não pegam (changed a
+    # cada rerun) e a unit `simple` já terminou. Só mexe com o share desmontado.
+    - name: Ver se o share já está montado no nó
+      ansible.builtin.command: "mountpoint -q {{ _orca.orca_pve_nas_dir }}"
+      register: _nas_montado
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [nas]
+
     - name: Criar o ponto de montagem no nó
       ansible.builtin.file:
         path: "{{ _orca.orca_pve_nas_dir }}"
@@ -623,6 +633,7 @@
         owner: root
         group: root
         mode: "0755"
+      when: _nas_montado.rc != 0
       tags: [nas]
 
     # `noauto`: no boot o NAS (convidado deste mesmo nó) ainda não existe; quem
@@ -653,12 +664,18 @@
         orca_pve_nas_dir: "{{ _orca.orca_pve_nas_dir }}"
       tags: [nas]
 
-    - name: Habilitar e iniciar a montagem do share
+    - name: Habilitar a montagem do share
       ansible.builtin.systemd:
         name: homelab-local-mount.service
         enabled: true
-        state: started
         daemon_reload: true
+      tags: [nas]
+
+    - name: Iniciar a montagem do share (só se desmontado)
+      ansible.builtin.systemd:
+        name: homelab-local-mount.service
+        state: started
+      when: _nas_montado.rc != 0
       tags: [nas]
 
     # mp0 pelo root do nó: o token do Terraform não cria bind mount (o main.tf
