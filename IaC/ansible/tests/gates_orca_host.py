@@ -575,18 +575,25 @@ checar(re.search(r"^(After|Requires|Wants)=.*\bpve-guests\b", un, re.M) is None,
 checar(re.search(r"^Restart=on-failure\s*$", un, re.M) is not None and re.search(r"^RestartSec=\d+\s*$", un, re.M) is not None,
        "unit de montagem: retentativa (Restart=on-failure)")
 checar(re.search(r"^Type=simple\s*$", un, re.M) is not None, "unit de montagem: simple (não segura o multi-user.target)")
-checar("ExecCondition=/bin/sh -c '! /usr/bin/mountpoint -q {{ orca_pve_nas_dir }}'" in un, "unit de montagem: não tenta remontar o que já está montado")
+checar("ExecCondition=/bin/sh -c '! /usr/bin/findmnt -rn --mountpoint {{ orca_pve_nas_dir }} >/dev/null'" in un, "unit de montagem: não tenta remontar o que já está montado")
 # Com `nofail` no fstab, `mount` sai 0 mesmo quando falha (visto no boot: error(115)
 # e status=0/SUCCESS); sem conferir o mountpoint, o Restart=on-failure nunca dispara.
-checar("ExecStart=/bin/sh -c '/usr/bin/mount {{ orca_pve_nas_dir }}; /usr/bin/mountpoint -q {{ orca_pve_nas_dir }}'" in un,
+checar("ExecStart=/bin/sh -c '/usr/bin/mount {{ orca_pve_nas_dir }}; /usr/bin/findmnt -rn --mountpoint {{ orca_pve_nas_dir }} >/dev/null'" in un,
        "unit de montagem: ExecStart falha se não montou (nofail faz o mount sair 0)")
+# findmnt lê só o mountinfo; mountpoint faz stat no diretório e trava num CIFS pendurado.
+checar("mountpoint -q" not in un, "unit de montagem: sem mountpoint (stat trava em CIFS pendurado)")
+# Retentativa sem limite explícito: um RestartSec menor ou override do nó não a mata calado.
+checar(re.search(r"^StartLimitIntervalSec=0\s*$", un, re.M) is not None, "unit de montagem: StartLimitIntervalSec=0")
 checar(any((modulo(t, "systemd") or {}).get("name") == "homelab-local-mount.service" and modulo(t, "systemd").get("enabled") is True
            and modulo(t, "systemd").get("daemon_reload") is True for t in no_nas), "unit de montagem habilitada, com daemon_reload")
 # Idempotência com o share montado: o CIFS ignora chown/chmod e a unit `simple`
 # termina inactive depois de montar; sem a sonda, as duas dão changed a cada rerun.
-sonda = [t for t in no_nas if "mountpoint -q {{ _orca.orca_pve_nas_dir }}" in str(modulo(t, "command") or "")]
-checar(len(sonda) == 1 and sonda[0].get("register") == "_nas_montado" and str(sonda[0].get("changed_when")) == "False",
-       "nó: sonda mountpoint registrada em _nas_montado, sem changed")
+sonda = [t for t in no_nas if "findmnt -rn --mountpoint {{ _orca.orca_pve_nas_dir }}" in str(modulo(t, "command") or "")]
+checar(len(sonda) == 1 and sonda[0].get("register") == "_nas_montado" and str(sonda[0].get("changed_when")) == "False"
+       and "not in [0, 1]" in str(sonda[0].get("failed_when", "")),
+       "nó: sonda findmnt registrada em _nas_montado, sem changed, falha em rc fora de 0/1")
+hab = [t for t in no_nas if (modulo(t, "systemd") or {}).get("daemon_reload") is True]
+checar(len(hab) == 1 and "when" not in hab[0], "nó: daemon_reload da unit incondicional (a unit nova chega com o share montado)")
 ponto = [t for t in no_nas if (modulo(t, "file") or {}).get("path") == "{{ _orca.orca_pve_nas_dir }}"]
 checar(len(ponto) == 1 and "_nas_montado.rc" in str(ponto[0].get("when", "")),
        "nó: ponto de montagem só é ajustado com o share desmontado")

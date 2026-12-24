@@ -619,10 +619,12 @@
     # Montado, o diretório é a raiz do CIFS: chown/chmod não pegam (changed a
     # cada rerun) e a unit `simple` já terminou. Só mexe com o share desmontado.
     - name: Ver se o share já está montado no nó
-      ansible.builtin.command: "mountpoint -q {{ _orca.orca_pve_nas_dir }}"
+      # findmnt (só mountinfo, sem stat): não trava num CIFS pendurado. rc 1 =
+      # não montado; outro rc é erro de verdade.
+      ansible.builtin.command: "findmnt -rn --mountpoint {{ _orca.orca_pve_nas_dir }}"
       register: _nas_montado
       changed_when: false
-      failed_when: false
+      failed_when: _nas_montado.rc not in [0, 1]
       check_mode: false
       tags: [nas]
 
