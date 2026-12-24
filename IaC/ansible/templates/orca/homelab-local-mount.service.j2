@@ -15,7 +15,9 @@ After=network-online.target
 Type=simple
 # Já montado: não faz nada (e não entra em laço de "already mounted").
 ExecCondition=/bin/sh -c '! /usr/bin/mountpoint -q {{ orca_pve_nas_dir }}'
-ExecStart=/usr/bin/mount {{ orca_pve_nas_dir }}
+# `nofail` (fstab) faz o `mount` sair 0 mesmo falhando: quem decide o
+# Restart=on-failure é o mountpoint logo depois.
+ExecStart=/bin/sh -c '/usr/bin/mount {{ orca_pve_nas_dir }}; /usr/bin/mountpoint -q {{ orca_pve_nas_dir }}'
 Restart=on-failure
 RestartSec=15
 

@@ -576,6 +576,10 @@ checar(re.search(r"^Restart=on-failure\s*$", un, re.M) is not None and re.search
        "unit de montagem: retentativa (Restart=on-failure)")
 checar(re.search(r"^Type=simple\s*$", un, re.M) is not None, "unit de montagem: simple (não segura o multi-user.target)")
 checar("ExecCondition=/bin/sh -c '! /usr/bin/mountpoint -q {{ orca_pve_nas_dir }}'" in un, "unit de montagem: não tenta remontar o que já está montado")
+# Com `nofail` no fstab, `mount` sai 0 mesmo quando falha (visto no boot: error(115)
+# e status=0/SUCCESS); sem conferir o mountpoint, o Restart=on-failure nunca dispara.
+checar("ExecStart=/bin/sh -c '/usr/bin/mount {{ orca_pve_nas_dir }}; /usr/bin/mountpoint -q {{ orca_pve_nas_dir }}'" in un,
+       "unit de montagem: ExecStart falha se não montou (nofail faz o mount sair 0)")
 checar(any((modulo(t, "systemd") or {}).get("name") == "homelab-local-mount.service" and modulo(t, "systemd").get("enabled") is True
            and modulo(t, "systemd").get("daemon_reload") is True for t in no_nas), "unit de montagem habilitada, com daemon_reload")
 
