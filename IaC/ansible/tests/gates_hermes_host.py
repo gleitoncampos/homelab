@@ -242,6 +242,8 @@ checar(conf.get("model") == {"provider": "openrouter", "default": "fornecedor/mo
 checar((conf.get("terminal") or {}).get("backend") == "local"
        and (conf.get("approvals") or {}).get("mode") == "smart", "config: terminal local e approvals smart")
 checar((conf.get("plugins") or {}).get("auto_apply") is False, "config: plugins sem atualização automática")
+checar(re.search(r"^_default_plugins_installed:$", tpl, re.M) is not None,
+       "config: marca _default_plugins_installed que o Hermes grava ao iniciar")
 checar(bool(saida) and "valor-secreto" not in saida, "config: nenhum segredo no texto renderizado")
 
 # Unit

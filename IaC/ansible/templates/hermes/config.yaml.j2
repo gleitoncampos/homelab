@@ -22,3 +22,10 @@ dashboard:
 # Plugins se atualizam sozinhos por padrão; a versão muda só pelo IaC.
 plugins:
   auto_apply: false
+# O Hermes grava esta marca ao iniciar; fica aqui para o arquivo não mudar a cada rodada.
+# A lista acompanha o hermes_versao fixado: repinar pode exigir atualizá-la.
+_default_plugins_installed:
+  - google
+  - hermes-mobile-app-connector
+  - qqbot
+  - weixin
