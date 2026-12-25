@@ -12,8 +12,8 @@ o gate tem duas camadas, como os outros deste repositório:
    `description` e ao menos um caso positivo e um negativo neste gate (o `WatchdogLog`, que
    sempre dispara, só tem o positivo).
 2. SEMÂNTICA, na imagem do Loki que o compose fixa (uma fonte, dois consumidores): sobe o
-   Loki com a configuração renderizada de verdade (só `evaluation_interval` e
-   `alertmanager_url` trocados para o ambiente do gate), empurra linhas de log, e afirma
+   Loki com a configuração renderizada de verdade (só `evaluation_interval`,
+   `alertmanager_url` e o limiar de disco do WAL trocados para o ambiente do gate), empurra linhas de log, e afirma
    "dispara" ou "não dispara" lendo `GET /prometheus/api/v1/alerts` do próprio Loki e o
    Alertmanager da imagem fixada. Só roda com a forma certa. Pula, avisando, sem docker
    (localmente); no CI falha.
@@ -381,14 +381,17 @@ def rodar_am():
 def rodar_loki(regras, alertmanager=None):
     """Sobe o Loki da imagem do compose com a configuração RENDERIZADA e o diretório de regras `regras`.
 
-    Só duas chaves mudam para o ambiente do gate: `ruler.evaluation_interval` (10 s, em vez de
-    1 m) e `ruler.alertmanager_url`. O `interval` de cada grupo (1m) vence o do ruler, então
+    Só três chaves mudam para o ambiente do gate: `ruler.evaluation_interval` (10 s, em vez de
+    1 m), `ruler.alertmanager_url` e `ingester.wal.disk_full_threshold` (0, desligado): com o
+    padrão (0.9), um disco de host acima de 90% faz o push devolver 500 "Ingester is shutting
+    down", e o gate falharia por causa da máquina, não das regras. O `interval` de cada grupo (1m) vence o do ruler, então
     também é reescrito na CÓPIA das regras. `alertmanager=None` aponta para um nome que não
     resolve. Devolve a URL base publicada; o container sai no `limpar`."""
     pasta = raiz()
     cfg = copy.deepcopy(LOKI)
     cfg["ruler"]["evaluation_interval"] = "10s"
     cfg["ruler"]["alertmanager_url"] = alertmanager or "http://am-inexistente:9093"
+    cfg.setdefault("ingester", {}).setdefault("wal", {})["disk_full_threshold"] = 0
     (pasta / "loki-config.yml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
     destino = pasta / "rules" / "fake"
     destino.mkdir(parents=True)

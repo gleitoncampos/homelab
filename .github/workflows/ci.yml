@@ -123,16 +123,22 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
+          # Lista antes do laço: dentro de `< <(...)` uma falha do rev-list
+          # (BASE ausente do clone) some, o laço não roda e o job passa vazio.
+          shas="$(git rev-list "$BASE..$HEAD")"
+          if [ -z "$shas" ]; then
+            echo "::error::nenhum commit entre $BASE e $HEAD"
+            exit 1
+          fi
           fail=0
           while read -r sha; do
-            [ -z "$sha" ] && continue
             msg="$(mktemp)"
             git log -1 --format=%B "$sha" > "$msg"
             if ! .githooks/commit-msg "$msg"; then
               echo "::error::commit $sha reprovado"
               fail=1
             fi
-          done < <(git rev-list "$BASE..$HEAD")
+          done <<< "$shas"
           exit $fail
 
   # Check único que resume os demais: é o que a proteção de branch exige, e
