@@ -323,6 +323,8 @@
         mode: "0755"
       tags: [orca_cli]
 
+    # ~/.hermes/skills é do agente: como root, um symlink plantado ali daria ao
+    # usuário do Hermes o alvo (ex.: /etc). As duas rodam como ele.
     - name: Criar a pasta da skill do Orca no Hermes
       ansible.builtin.file:
         path: "{{ hermes_home }}/.hermes/skills/orca"
@@ -330,6 +332,8 @@
         owner: "{{ hermes_usuario }}"
         group: "{{ hermes_usuario }}"
         mode: "0755"
+      become: true
+      become_user: "{{ hermes_usuario }}"
       tags: [orca_cli]
 
     - name: Instalar a skill do Orca no Hermes  # noqa: no-relative-paths
@@ -339,6 +343,8 @@
         owner: "{{ hermes_usuario }}"
         group: "{{ hermes_usuario }}"
         mode: "0644"
+      become: true
+      become_user: "{{ hermes_usuario }}"
       tags: [orca_cli]
 
     # ------------------------------------------------------ observabilidade --

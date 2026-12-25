@@ -324,6 +324,13 @@ checar(len(sk) == 1 and modulo(sk[0], "copy").get("dest") == "{{ hermes_home }}/
        and modulo(sk[0], "copy").get("owner") == "{{ hermes_usuario }}" and "orca_cli" in (sk[0].get("tags") or []),
        "skill copiada para ~hermes/.hermes/skills/orca/")
 
+# A pasta de skills é do agente: como root, um symlink plantado ali entregaria o alvo.
+em_skills = [t for t in pre + tasks + list(play.get("handlers") or [])
+             if any(".hermes/skills" in str(a.get(k, "")) for a in t.values() if isinstance(a, dict)
+                    for k in ("path", "dest"))]
+checar(len(em_skills) == 2 and all(t.get("become_user") == "{{ hermes_usuario }}" for t in em_skills),
+       "tasks em .hermes/skills rodam como o usuário do Hermes (become_user)")
+
 skill = ler("files/hermes/skills/orca/SKILL.md")
 partes = skill.split("---\n", 2)
 fm = (yaml.safe_load(partes[1]) if len(partes) == 3 else None) or {}
