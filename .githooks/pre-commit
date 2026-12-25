@@ -204,6 +204,18 @@ if tfs="$(staged_matching '\.tf$')" && [[ -n "$tfs" ]] && command -v terraform >
     && ok "terraform fmt" || bad "terraform fmt — rode 'terraform fmt -recursive'"
 fi
 
+if staged_matching '^\.github/workflows/' | grep -q .; then
+  if command -v docker >/dev/null; then
+    if out="$(make -s lint-workflows 2>&1)"; then
+      ok "actionlint e zizmor limpos"
+    else
+      bad "lint-workflows:"; printf '%s\n' "$out" | head -20 | sed 's/^/      /'
+    fi
+  else
+    skip "docker ausente; workflows não validados"
+  fi
+fi
+
 # ---------------------------------------------------------------------------
 if (( FAIL )); then
   printf '\n\033[31mCommit barrado.\033[0m Corrija acima, ou use --no-verify se souber o que está fazendo.\n\n'
