@@ -4,13 +4,12 @@
 # ==============================================================================
 #
 # ⚠️⚠️⚠️ LEIA O README ANTES DE RODAR `apply` NESTE DIRETÓRIO ⚠️⚠️⚠️
-# Hoje NADA aqui está sob gestão do Terraform (não existe .tfstate). Os CTs
-# 200 e 201 (docker_swarm_node01/02) já existem em produção, criados por
-# caminho manual. Um `apply` direto tenta CRIAR os VMIDs 100/200/201/300 do
-# zero: na melhor hipótese falha com "already exists"; na pior, se o VMID
-# real divergir do daqui, cria uma VM/CT duplicado na VLAN homelab com o MESMO
-# IP ESTÁTICO de um nó de produção e derruba o Swarm por conflito de IP.
-# `terraform import` dos CTs 200/201 é pré-requisito obrigatório - ver README.
+# Provisionamento do zero: todo convidado nasce daqui, num parque VAZIO. Não
+# há adoção de convidado pré-existente nem runbook de `terraform import` — foi
+# removido de propósito (decisão de 10/10/2026, no README).
+# Se o nó de destino NÃO estiver vazio, pare: um `apply` ali cria convidado
+# duplicado com o MESMO IP ESTÁTICO de um que já roda, e os dois disputam o
+# endereço. A garantia é o `plan` dizer só `create` para cada recurso.
 # ==============================================================================
 
 # ------------------------------------------------------------------------------

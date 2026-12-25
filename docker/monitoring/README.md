@@ -1,7 +1,7 @@
 # Monitoring Stack
 
-Grafana, Prometheus, Loki, Alloy, cAdvisor, node_exporter, InfluxDB e os
-exporters do Proxmox e do nobreak — métricas e logs de containers e host num
+Grafana, Prometheus, Loki, Alloy, cAdvisor, node_exporter, os exporters do
+Proxmox e do nobreak e as sondas de disponibilidade (blackbox e json_exporter) — métricas e logs de containers e host num
 único compose, mais o Alertmanager e o ntfy, que levam os alertas ao celular. Só o
 Grafana e o ntfy são roteados pelo Traefik (ver [`docker/README.md`](../README.md)).
 
@@ -16,12 +16,15 @@ host é `playbooks/03-stack-monitoring.yml`, a partir da lista
 |---|---|---|
 | `prometheus.yml.j2` | `/srv/containers/prometheus/prometheus.yml` | sim |
 | `config.alloy` | `/srv/containers/alloy/config.alloy` | não |
-| `loki-config.yml` | `/srv/containers/loki/loki-config.yml` | não |
+| `loki-config.yml.j2` | `/srv/containers/loki/loki-config.yml` | sim |
 | `datasources.yml` | `/srv/containers/grafana/datasources.yml` | não |
 | `dashboards.yml` | `/srv/containers/grafana/dashboards.yml` | não |
 | `dashboards/` (o diretório) | `/srv/containers/grafana/dashboards/` | não |
 | `alertmanager.yml.j2` | `/srv/containers/alertmanager/alertmanager.yml` | sim |
 | `alertas/` (o diretório) | `/srv/containers/prometheus/alertas/` | não |
+| `alertas-log/` (o diretório) | `/srv/containers/loki/rules/fake/` | não |
+| `blackbox.yml` | `/srv/containers/blackbox/blackbox.yml` | não |
+| `json_exporter.yml` | `/srv/containers/json_exporter/json_exporter.yml` | não |
 | `ntfy-server.yml.j2` | `/srv/containers/ntfy/server.yml` | sim, em task própria |
 
 ⚠️ Os dashboards vão pelo **diretório inteiro**, e não arquivo a arquivo — eles
@@ -92,7 +95,7 @@ origem de um número não vai achar.
 
 ### O que roda dentro da stack
 
-Doze serviços no `compose.yml` (a tabela abaixo não lista `blackbox` e `json_exporter`). Só três deles **produzem** métrica; o resto
+Doze serviços no `compose.yml`. Só seis deles **produzem** métrica; o resto
 coleta, guarda ou desenha.
 
 | serviço | papel | produz métrica? |
@@ -107,7 +110,8 @@ coleta, guarda ou desenha.
 | `node_exporter` | sistema operacional do nó do Swarm (contêiner) | **sim** |
 | `nut_exporter` | traduz o `upsd` do nobreak | **sim** |
 | `prometheus-pve-exporter` | raspa a API do Proxmox | **sim** (via API) |
-| `influxdb` | ⚠️ **sem consumidor** — ver 1.2.2-d no roadmap | não |
+| `blackbox` | sonda de fora para dentro (ICMP, DNS, HTTP, TCP); alvos em `blackbox_alvos` | **sim** (resultado da sonda) |
+| `json_exporter` | lê as status pages oficiais dos fornecedores; alvos em `statuspage_alvos` | **sim** (status lido) |
 
 ### O que roda FORA da stack, nos equipamentos
 
