@@ -29,6 +29,11 @@
   "rangeStrategy": "pin",
   "packageRules": [
     {
+      "description": "GHCR e Quay não informam data de publicação: sem isto, o minimumReleaseAge segura essas imagens para sempre, inclusive atualização de digest.",
+      "matchDatasources": ["docker"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
       "description": "Catálogo não está no ar: só vira PR depois de você aprovar no dashboard. São 22 stacks paradas, e PR de serviço que não roda é o ruído que faz a lista inteira ser ignorada.",
       "matchFileNames": ["docker/_catalog/**"],
       "dependencyDashboardApproval": true,
