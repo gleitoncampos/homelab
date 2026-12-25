@@ -1,0 +1,308 @@
+---
+# =============================================================================
+# 10 - CT do Hermes: Hermes Agent com Webapp (CT LXC Debian 13, sem privilégio)
+# =============================================================================
+# FORA do site.yml DE PROPÓSITO: o CT do Hermes não está no grupo `homelab`, e o
+# 01-bootstrap-os (UFW do Swarm, Syncthing) não se aplica a ele.
+#
+# Antes deste playbook, num CT novo: `terraform apply`.
+#
+# Repo público: hostname, VMID, modelo e usuário do Webapp reais vivem no
+# group_vars/hermes/99-local.yml; os defaults versionados são TROCAR. Os três
+# segredos (hermes_api_key, hermes_webapp_senha_hash, hermes_webapp_segredo)
+# vivem no vault e só chegam ao ~/.hermes/.env.
+#
+# Um único comando fecha a reconstrução, sem passo manual:
+#   ansible-playbook playbooks/10-hermes-host.yml --tags base,hermes,orca_cli,observabilidade
+# =============================================================================
+
+- name: "10 - CT do Hermes: base, Hermes Agent e observabilidade"
+  hosts: hermes
+  become: true
+  vars:
+    hermes_home: "/home/{{ hermes_usuario }}"
+    # Instalador e marcador de versão: de root, o agente não os altera.
+    hermes_iac_dir: /opt/hermes
+  pre_tasks:
+    - name: Exigir hostname, VMID, modelo e usuário do Webapp reais (99-local.yml)
+      ansible.builtin.assert:
+        that:
+          - hermes_hostname != 'TROCAR'
+          - hermes_hostname is match('^[a-z0-9][a-z0-9-]*$')
+          - hermes_vmid | string is match('^[0-9]+$')
+          - hermes_modelo != 'TROCAR'
+          - hermes_webapp_usuario != 'TROCAR'
+        fail_msg: >-
+          hermes_hostname, hermes_vmid, hermes_modelo ou hermes_webapp_usuario
+          ainda é TROCAR (ou inválido). Defina os quatro em
+          group_vars/hermes/99-local.yml.
+        quiet: true
+      tags: [always]
+
+    # Só na tag hermes; o `apply` leva a tag para dentro do include.
+    - name: Validar segredos do Vault exigidos pelo Hermes
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../tasks/validate_vault.yml"
+        apply:
+          tags: [hermes]
+      vars:
+        required_secrets:
+          - hermes_api_key
+          - hermes_webapp_senha_hash
+          - hermes_webapp_segredo
+      tags: [hermes]
+
+  handlers:
+    - name: Reiniciar o hermes
+      ansible.builtin.systemd:
+        name: hermes
+        state: restarted
+        daemon_reload: true
+    - name: Reiniciar o rsyslog
+      ansible.builtin.systemd:
+        name: rsyslog
+        state: restarted
+
+  tasks:
+    # --------------------------------------------------------------- base --
+    - name: Atualizar o cache do APT
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      tags: [base]
+
+    - name: Instalar pacotes base
+      ansible.builtin.apt:
+        name: [ca-certificates, ufw, unattended-upgrades, python3]
+        state: present
+      tags: [base]
+
+    # Sem sudo e sem grupo nenhum: o agente executa comandos (terminal local).
+    - name: Garantir o usuário do Hermes
+      ansible.builtin.user:
+        name: "{{ hermes_usuario }}"
+        shell: /bin/bash
+        create_home: true
+      tags: [base, hermes]
+
+    # O Terraform só pôs a chave da estação no root. O 10 roda de DENTRO do CT
+    # do Orca (ansible_user=root): a chave do CT entra por admin_chaves_extras,
+    # a mesma expressão de todo site.
+    - name: Autorizar no root a chave da estação e as de admin_chaves_extras
+      ansible.posix.authorized_key:
+        user: root
+        key: "{{ ([ssh_public_key] + admin_chaves_extras | default([])) | join('\n') }}"
+      tags: [base]
+
+    - name: Atualizações de segurança automáticas
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+        mode: "0644"
+      tags: [base]
+
+    # ----------------------------------------------------------- firewall --
+    # ⚠️ Todas as regras ANTES do `enable`: habilitar com default deny sem a
+    # regra da 22 corta o SSH do próprio Ansible. Mesma lista do 09 (gerência +
+    # MAIN). Trava em tests/gates_hermes_host.py.
+    - name: Liberar o SSH só para as redes de gerência e a MAIN
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+        src: "{{ item }}"
+      loop: "{{ traefik_admin_cidrs }}"
+      tags: [base]
+
+    # O Webapp não vai à internet: só o Traefik (nos nós do Swarm) chega nele.
+    - name: Liberar a porta do Webapp só para os nós do Swarm
+      community.general.ufw:
+        rule: allow
+        port: "{{ hermes_porta }}"
+        proto: tcp
+        src: "{{ hostvars[item].ansible_host }}"
+      loop: "{{ groups['homelab'] }}"
+      tags: [base]
+
+    - name: Ativar o UFW negando entrada por padrão
+      community.general.ufw:
+        state: enabled
+        policy: deny
+        direction: incoming
+      tags: [base]
+
+    # ------------------------------------------------------------- hermes --
+    # O usuário do Hermes não tem sudo: o que o instalador pediria, entra aqui.
+    # `sudo` e `acl` são do become_user do Ansible, não do agente.
+    - name: Instalar as dependências do instalador do Hermes
+      ansible.builtin.apt:
+        name: [git, curl, libatomic1, sudo, acl]
+        state: present
+      tags: [hermes]
+
+    - name: Criar a pasta do instalador
+      ansible.builtin.file:
+        path: "{{ hermes_iac_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [hermes]
+
+    - name: Baixar o instalador do Hermes (commit e sha256 fixos)
+      ansible.builtin.get_url:
+        url: "{{ hermes_instalador_url }}"
+        dest: "{{ hermes_iac_dir }}/install.sh"
+        checksum: "sha256:{{ hermes_instalador_sha256 }}"
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [hermes]
+
+    # Marcador da versão instalada, gravado só DEPOIS do instalador: versão
+    # diferente (ou instalação que falhou) tira o launcher e o `creates:` deixa
+    # o instalador rodar de novo.
+    - name: Ler a versão do Hermes já instalada
+      ansible.builtin.slurp:
+        src: "{{ hermes_iac_dir }}/versao"
+      register: _hermes_marcador
+      failed_when: false
+      tags: [hermes]
+
+    - name: Remover o launcher quando a versão muda
+      ansible.builtin.file:
+        path: "{{ hermes_home }}/.local/bin/hermes"
+        state: absent
+      when: (_hermes_marcador.content | default('') | b64decode | trim) != hermes_versao
+      tags: [hermes]
+
+    - name: Instalar o Hermes como o usuário do Hermes
+      ansible.builtin.command:
+        cmd: >-
+          bash {{ hermes_iac_dir }}/install.sh
+          --commit {{ hermes_versao }} --non-interactive --skip-browser --skip-computer-use --no-gateway-service
+        chdir: "{{ hermes_home }}"
+        creates: "{{ hermes_home }}/.local/bin/hermes"
+      become: true
+      become_user: "{{ hermes_usuario }}"
+      notify: Reiniciar o hermes
+      tags: [hermes]
+
+    - name: Gravar o marcador da versão instalada
+      ansible.builtin.copy:
+        dest: "{{ hermes_iac_dir }}/versao"
+        content: "{{ hermes_versao }}\n"
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [hermes]
+
+    # Depois do instalador, que cria os dois a partir dos exemplos dele.
+    - name: Gravar o config.yaml do Hermes  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/hermes/config.yaml.j2"
+        dest: "{{ hermes_home }}/.hermes/config.yaml"
+        owner: "{{ hermes_usuario }}"
+        group: "{{ hermes_usuario }}"
+        mode: "0600"
+      notify: Reiniciar o hermes
+      tags: [hermes]
+
+    # `no_log` e `diff: false`: chave, hash e segredo não podem aparecer na
+    # saída nem no --diff. Aspas simples no hash por causa dos `$`.
+    - name: Gravar o .env do Hermes (0600)
+      ansible.builtin.copy:
+        dest: "{{ hermes_home }}/.hermes/.env"
+        content: |
+          OPENROUTER_API_KEY={{ hermes_api_key }}
+          HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH='{{ hermes_webapp_senha_hash }}'
+          HERMES_DASHBOARD_BASIC_AUTH_SECRET='{{ hermes_webapp_segredo }}'
+        owner: "{{ hermes_usuario }}"
+        group: "{{ hermes_usuario }}"
+        mode: "0600"
+      no_log: true
+      diff: false
+      notify: Reiniciar o hermes
+      tags: [hermes]
+
+    - name: Instalar a unit do Hermes  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/hermes/hermes.service.j2"
+        dest: /etc/systemd/system/hermes.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reiniciar o hermes
+      tags: [hermes]
+
+    - name: Habilitar e iniciar o Hermes
+      ansible.builtin.systemd:
+        name: hermes
+        state: started
+        enabled: true
+        daemon_reload: true
+      tags: [hermes]
+
+    # Config de Webapp inválido não derruba o gateway, só desliga o Webapp com
+    # warning: a conferência é a porta, não o estado da unit.
+    - name: Aplicar o restart pendente antes de conferir o Webapp
+      ansible.builtin.meta: flush_handlers
+      tags: [hermes]
+
+    - name: Conferir que o Webapp responde na porta
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host }}"
+        port: "{{ hermes_porta }}"
+        timeout: 120
+      when: not ansible_check_mode
+      tags: [hermes]
+
+    # ------------------------------------------------------ observabilidade --
+    # Métricas: node_exporter do apt na 9100. `apply` leva a tag para dentro do
+    # include (sem ele, `--tags observabilidade` pula as tasks incluídas).
+    - name: Instalar e verificar o node_exporter
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../tasks/node_exporter.yml"
+        apply:
+          tags: [observabilidade]
+      tags: [observabilidade]
+
+    # Só os nós do Swarm: o Prometheus roda lá e a raspagem sai com o IP do nó.
+    - name: Liberar a 9100 (node_exporter) só para os nós do Swarm
+      community.general.ufw:
+        rule: allow
+        port: "9100"
+        proto: tcp
+        src: "{{ hostvars[item].ansible_host }}"
+      loop: "{{ groups['homelab'] }}"
+      tags: [observabilidade]
+
+    # Logs: o gateway escreve no journal, que o rsyslog envia ao Alloy (o CT
+    # Debian 13 não traz rsyslog).
+    - name: Instalar o rsyslog
+      ansible.builtin.apt:
+        name: rsyslog
+        state: present
+      tags: [observabilidade]
+
+    # ⚠️ O template NÃO é opcional: sem ele o rsyslog usa RFC3164 e o ouvinte da
+    # 1514 (RFC5424) descarta a mensagem em silêncio.
+    - name: Configurar o envio de syslog para o Grafana Alloy (UDP 1514)
+      ansible.builtin.copy:
+        dest: /etc/rsyslog.d/50-remote-alloy-syslog.conf
+        content: |
+          *.* @{{ syslog_server_ip }}:{{ syslog_server_port }};RSYSLOG_SyslogProtocol23Format
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reiniciar o rsyslog
+      tags: [observabilidade]
+
+    - name: Garantir o rsyslog ativo e habilitado no boot
+      ansible.builtin.systemd:
+        name: rsyslog
+        state: started
+        enabled: true
+      tags: [observabilidade]

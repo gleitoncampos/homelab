@@ -323,7 +323,7 @@ gates-gpu-host: ## Confere o hulk: fora do grupo homelab, rede só gravada, 30 a
 gates-orca-host: ## Confere o CT do Orca: fora do grupo homelab, defaults orca_* e a lista de arquivos locais
 	@python3 $(ANSIBLE_DIR)/tests/gates_orca_host.py
 
-gates-hermes-host: ## Confere o CT do Hermes: fora do grupo homelab, defaults hermes_* e segredos só no vault
+gates-hermes-host: ## Confere o CT do Hermes: fora do grupo homelab, defaults hermes_*, segredos só no vault e o playbook 10
 	@python3 $(ANSIBLE_DIR)/tests/gates_hermes_host.py
 
 gates-securo: ## Confere o Securo: tag fixa, sem porta, rotas atrás de rede-admin, plugins isolados, dados em /srv/containers/securo

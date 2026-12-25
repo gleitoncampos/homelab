@@ -215,6 +215,7 @@ homelab_local_smb_password: "TROCAR-senha-do-usuario-smb-homelab-local"
 # --- CT do Hermes (Hermes Agent) --------------------------------------------
 # Só o vault de prod. Como gerar cada uma:
 # inventories/prod/group_vars/hermes/10-defaults.yml.
+# O `make bootstrap` gera o segredo de sessão e pergunta as outras duas.
 hermes_api_key: "TROCAR-chave-do-provedor-openrouter"
 hermes_webapp_senha_hash: 'TROCAR-hash-scrypt-da-senha-do-webapp'
 hermes_webapp_segredo: "TROCAR-segredo-de-sessao-do-webapp"

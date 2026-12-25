@@ -1,0 +1,24 @@
+# Gerenciado por Ansible (playbooks/10-hermes-host.yml): mudança manual se perde.
+# Sem segredo aqui: chave do provedor, hash da senha e segredo de sessão vão no .env.
+model:
+  provider: "{{ hermes_provedor }}"
+  default: "{{ hermes_modelo }}"
+terminal:
+  backend: "local"
+approvals:
+  mode: "smart"
+webapp:
+  enabled: true
+  host: "{{ ansible_host }}"
+  port: {{ hermes_porta }}
+  public_url: "https://{{ hermes_hostname }}.{{ homelab_domain }}"
+dashboard:
+  trusted_proxies:
+{% for no in groups['homelab'] %}
+    - "{{ hostvars[no].ansible_host }}"
+{% endfor %}
+  basic_auth:
+    username: "{{ hermes_webapp_usuario }}"
+# Plugins se atualizam sozinhos por padrão; a versão muda só pelo IaC.
+plugins:
+  auto_apply: false

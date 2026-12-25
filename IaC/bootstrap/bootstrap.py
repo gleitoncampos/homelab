@@ -158,6 +158,9 @@ GENERATED = [
     ("securo_agents_mcp_jwt_secret", "hex", False, ""),
     ("securo_plugins_runner_token", "hex", False, ""),
     ("securo_plugins_egress_secret", "hex", False, ""),
+    # Segredo de sessão do Webapp do Hermes: fixo (sem ele a sessão cai a cada
+    # restart do serviço).
+    ("hermes_webapp_segredo", "hex", False, ""),
 ]
 
 # Impossíveis de gerar: vêm do console de um terceiro. O valor está em imprimir
@@ -226,6 +229,19 @@ EXTERNAL = [
         "Senha SMTP do Securo (opcional, vazio desativa o e-mail)",
         "",
         "",
+    ),
+    # Hermes: sem eles o 10-hermes-host.yml aborta no gate do vault.
+    (
+        "hermes_api_key",
+        "Chave do OpenRouter para o Hermes (vazio se não usar o Hermes)",
+        "https://openrouter.ai/settings/keys",
+        "",
+    ),
+    (
+        "hermes_webapp_senha_hash",
+        "Hash scrypt da senha do Webapp do Hermes (vazio se não usar o Hermes)",
+        "",
+        "Cole o HASH, nunca a senha: comando em group_vars/hermes/10-defaults.yml",
     ),
 ]
 
