@@ -6,8 +6,11 @@ Trava o que o playbook do Hermes consome: o CT do Hermes fica FORA do grupo
 sem dado real e sem segredo, e o `99-local.yml` dele aparece no clone do Orca.
 No playbook 10: usuário sem privilégio, instalador com sha256, segredos só no
 `.env`, Webapp aberto só aos nós do Swarm e a mesma observabilidade do 09.
+CLI do Orca: só cliente, na versão do grupo `orca`, com a skill do Hermes sem
+pareamento nem dado real.
 """
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -251,5 +254,98 @@ checar(len(rs) == 1 and "*.* @{{ syslog_server_ip }}:{{ syslog_server_port }};RS
        "rsyslog envia ao Alloy em RFC5424 e reinicia")
 checar(any("rsyslog" in str(modulo(t, "apt") or "") for t in tasks), "rsyslog instalado")
 checar(any(h.get("name") == "Reiniciar o rsyslog" for h in play.get("handlers") or []), "handler reinicia o rsyslog")
+
+# --- CLI do Orca (só cliente) e skill do Hermes ---
+checar(orca.get("orca_dir") == "/opt/orca" and "libnss3" in (orca.get("orca_pacotes_sistema") or []),
+       "orca_dir e orca_pacotes_sistema nos defaults do grupo orca")
+plays09 = carregar("playbooks/09-orca-host.yml") or [{}]
+checar(not {"orca_dir", "orca_pacotes_sistema"} & set(plays09[0].get("vars") or {}),
+       "09 não redefine orca_dir nem orca_pacotes_sistema em vars")
+tasks09 = list(achatar(plays09[0].get("tasks")))
+
+grupo = [t for t in pre if "groups['orca'] | default([]) | length > 0" in ((modulo(t, "assert") or {}).get("that") or [])]
+checar(len(grupo) == 1 and "always" in (grupo[0].get("tags") or [])
+       and "o 10 lê a versão do Orca do grupo orca" in str(modulo(grupo[0], "assert").get("fail_msg", "")),
+       "pre_tasks exige o grupo orca (tag always)")
+checar((play.get("vars") or {}).get("_orca") == "{{ hostvars[groups['orca'][0]] }}",
+       "_orca = hostvars do host do grupo orca")
+
+
+def por_nome(lista, nome):
+    return next((t for t in lista if t.get("name") == nome), {})
+
+
+# As mesmas tasks do 09, lendo as variáveis do host do grupo orca e sem notify.
+NOMES_ORCA = ["Instalar as libs de sistema do Orca", "Criar a pasta da versão do Orca",
+              "Baixar o AppImage do Orca (versão e sha256 fixos)", "Extrair o AppImage (sem FUSE)",
+              "Apontar o symlink atual para a versão"]
+for nome in NOMES_ORCA:
+    origem = {k: v for k, v in por_nome(tasks09, nome).items() if k not in ("notify", "tags")}
+    esperado = yaml.safe_load(yaml.safe_dump(origem, allow_unicode=True, width=100000)
+                              .replace("{{ orca_", "{{ _orca.orca_"))
+    t = por_nome(tasks, nome)
+    checar(bool(origem) and {k: v for k, v in t.items() if k != "tags"} == esperado and t.get("tags") == ["orca_cli"],
+           f"CLI do Orca, igual ao 09: {nome}")
+pos = [i for i, t in enumerate(tasks) if t.get("name") in NOMES_ORCA]
+checar([tasks[i].get("name") for i in pos] == NOMES_ORCA, "CLI do Orca: tasks na ordem do 09")
+
+dl = [modulo(t, "get_url") for t in tasks if "orca-linux.AppImage" in str((modulo(t, "get_url") or {}).get("url", ""))]
+checar(len(dl) == 1 and dl[0].get("checksum") == "sha256:{{ _orca.orca_appimage_sha256 }}",
+       "AppImage com checksum vindo do grupo orca")
+bruto10 = ler("playbooks/10-hermes-host.yml")
+checar(str(orca.get("orca_versao")) not in bruto10 and not re.search(r"[0-9a-f]{64}", bruto10),
+       "10 sem literal de versão nem sha256 do Orca")
+
+wr = [t for t in tasks if str((modulo(t, "copy") or {}).get("dest", "")) == "/usr/local/bin/orca"]
+checar(len(wr) == 1 and modulo(wr[0], "copy").get("content")
+       == '#!/bin/sh\nexec {{ _orca.orca_dir }}/atual/squashfs-root/resources/bin/orca-ide "$@"\n'
+       and modulo(wr[0], "copy").get("owner") == "root" and modulo(wr[0], "copy").get("mode") == "0755"
+       and "orca_cli" in (wr[0].get("tags") or []), "wrapper /usr/local/bin/orca (root, 0755)")
+
+checar(not re.search(r"orca-serve|orca(-ide)? serve", texto_pb), "CT do Hermes é só cliente: sem orca serve")
+FILTRO = "/etc/rsyslog.d/40-orca-sem-pareamento.conf"
+
+
+def filtro(lista):
+    return [t for t in lista if str((modulo(t, "copy") or {}).get("dest", "")) == FILTRO]
+
+
+f10, f09 = filtro(tasks), filtro(tasks09)
+checar(len(f10) == 1 and len(f09) == 1 and modulo(f10[0], "copy") == modulo(f09[0], "copy")
+       and f10[0].get("notify") == "Reiniciar o rsyslog", "rsyslog descarta o link de pareamento (igual ao 09)")
+resto = yaml.safe_dump([t for t in pre + tasks + list(play.get("handlers") or []) if t not in f10],
+                       allow_unicode=True, width=100000)
+checar(not re.search(r"pairing-code|environment add|orca://pair", resto), "10 não gera nem recebe pareamento")
+
+pasta = [t for t in tasks if (modulo(t, "file") or {}).get("path") == "{{ hermes_home }}/.hermes/skills/orca"]
+checar(len(pasta) == 1 and modulo(pasta[0], "file").get("owner") == "{{ hermes_usuario }}", "pasta da skill do usuário do Hermes")
+sk = [t for t in tasks if "files/hermes/skills/orca/" in str((modulo(t, "copy") or {}).get("src", ""))]
+checar(len(sk) == 1 and modulo(sk[0], "copy").get("dest") == "{{ hermes_home }}/.hermes/skills/orca/"
+       and modulo(sk[0], "copy").get("owner") == "{{ hermes_usuario }}" and "orca_cli" in (sk[0].get("tags") or []),
+       "skill copiada para ~hermes/.hermes/skills/orca/")
+
+skill = ler("files/hermes/skills/orca/SKILL.md")
+partes = skill.split("---\n", 2)
+fm = (yaml.safe_load(partes[1]) if len(partes) == 3 else None) or {}
+checar(fm.get("name") == "orca" and 0 < len(str(fm.get("description", ""))) <= 60,
+       "skill: name orca e description de até 60 caracteres")
+checar(len(partes) == 3 and bool(partes[2].strip()), "skill: corpo não vazio")
+for trecho in ("--environment orca", "worktree create", "--repo", "--agent", "--prompt", "orca skills get orca-cli"):
+    checar(trecho in skill, f"skill: contém {trecho}")
+checar(any("worktree rm" in l and "pedido explícito no app" in l for l in skill.splitlines()),
+       "skill: worktree rm só com pedido explícito no app")
+checar(bool(skill) and "TROCAR" not in skill and "pair" not in skill.lower(), "skill: sem TROCAR nem pareamento")
+checar(bool(skill) and not re.search(r"\b(\d{1,3}\.){3}\d{1,3}\b", skill), "skill: sem IP")
+locais = RAIZ.parents[1] / ".githooks/secret-patterns.local.txt"
+if locais.is_file():
+    # grep -E, o mesmo motor do pre-commit; só o rótulo sai na tela.
+    for linha in locais.read_text(encoding="utf-8").splitlines():
+        campos = linha.split("%%")
+        if linha.startswith("#") or len(campos) < 2:
+            continue
+        rc = subprocess.run(["grep", "-qiE", "-e", campos[1]], input=skill, text=True).returncode
+        checar(rc == 1, f"skill: sem {campos[0]} (padrão local)")
+else:
+    print("  AVISO secret-patterns.local.txt ausente: skill não conferida contra os padrões locais")
 
 sys.exit(1 if falhas else 0)

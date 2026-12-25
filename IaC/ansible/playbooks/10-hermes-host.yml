@@ -23,6 +23,8 @@
     hermes_home: "/home/{{ hermes_usuario }}"
     # Instalador e marcador de versão: de root, o agente não os altera.
     hermes_iac_dir: /opt/hermes
+    # Versão, sha256, pasta e libs do Orca têm fonte única: o group_vars/orca.
+    _orca: "{{ hostvars[groups['orca'][0]] }}"
   pre_tasks:
     - name: Exigir hostname, VMID, modelo e usuário do Webapp reais (99-local.yml)
       ansible.builtin.assert:
@@ -36,6 +38,14 @@
           hermes_hostname, hermes_vmid, hermes_modelo ou hermes_webapp_usuario
           ainda é TROCAR (ou inválido). Defina os quatro em
           group_vars/hermes/99-local.yml.
+        quiet: true
+      tags: [always]
+
+    - name: Exigir o grupo orca no inventário
+      ansible.builtin.assert:
+        that:
+          - groups['orca'] | default([]) | length > 0
+        fail_msg: o 10 lê a versão do Orca do grupo orca
         quiet: true
       tags: [always]
 
@@ -259,6 +269,78 @@
       when: not ansible_check_mode
       tags: [hermes]
 
+    # ----------------------------------------------------------- orca_cli --
+    # Só o cliente: o servidor roda no CT do Orca (09). Mesma instalação de lá,
+    # para o CLI e o servidor andarem na mesma versão. O pareamento é passo
+    # manual do operador; nenhuma task daqui o gera nem o recebe.
+    - name: Instalar as libs de sistema do Orca
+      ansible.builtin.apt:
+        name: "{{ _orca.orca_pacotes_sistema }}"
+        state: present
+      tags: [orca_cli]
+
+    - name: Criar a pasta da versão do Orca
+      ansible.builtin.file:
+        path: "{{ _orca.orca_dir }}/{{ _orca.orca_versao }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [orca_cli]
+
+    - name: Baixar o AppImage do Orca (versão e sha256 fixos)
+      ansible.builtin.get_url:
+        url: "https://github.com/stablyai/orca/releases/download/v{{ _orca.orca_versao }}/orca-linux.AppImage"
+        dest: "{{ _orca.orca_dir }}/{{ _orca.orca_versao }}/orca-linux.AppImage"
+        checksum: "sha256:{{ _orca.orca_appimage_sha256 }}"
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [orca_cli]
+
+    - name: Extrair o AppImage (sem FUSE)
+      ansible.builtin.command:
+        cmd: ./orca-linux.AppImage --appimage-extract
+        chdir: "{{ _orca.orca_dir }}/{{ _orca.orca_versao }}"
+        creates: "{{ _orca.orca_dir }}/{{ _orca.orca_versao }}/squashfs-root/resources/bin/orca-ide"
+      tags: [orca_cli]
+
+    - name: Apontar o symlink atual para a versão
+      ansible.builtin.file:
+        src: "{{ _orca.orca_dir }}/{{ _orca.orca_versao }}"
+        dest: "{{ _orca.orca_dir }}/atual"
+        state: link
+      tags: [orca_cli]
+
+    - name: Expor o CLI do Orca no PATH
+      ansible.builtin.copy:
+        dest: /usr/local/bin/orca
+        content: |
+          #!/bin/sh
+          exec {{ _orca.orca_dir }}/atual/squashfs-root/resources/bin/orca-ide "$@"
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [orca_cli]
+
+    - name: Criar a pasta da skill do Orca no Hermes
+      ansible.builtin.file:
+        path: "{{ hermes_home }}/.hermes/skills/orca"
+        state: directory
+        owner: "{{ hermes_usuario }}"
+        group: "{{ hermes_usuario }}"
+        mode: "0755"
+      tags: [orca_cli]
+
+    - name: Instalar a skill do Orca no Hermes  # noqa: no-relative-paths
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/hermes/skills/orca/"
+        dest: "{{ hermes_home }}/.hermes/skills/orca/"
+        owner: "{{ hermes_usuario }}"
+        group: "{{ hermes_usuario }}"
+        mode: "0644"
+      tags: [orca_cli]
+
     # ------------------------------------------------------ observabilidade --
     # Métricas: node_exporter do apt na 9100. `apply` leva a tag para dentro do
     # include (sem ele, `--tags observabilidade` pula as tasks incluídas).
@@ -285,6 +367,22 @@
       ansible.builtin.apt:
         name: rsyslog
         state: present
+      tags: [observabilidade]
+
+    # O journald encaminha ao syslog e o 50 abaixo manda *.* ao Alloy: o link de
+    # pareamento (segredo) sairia para o Loki. O rsyslog lê o /etc/rsyslog.d em
+    # ordem lexical, então o 40 descarta a mensagem antes do 50 (e do
+    # /var/log/syslog). Filtro pelo texto, não pelo programa: o link fica fora
+    # do syslog venha de onde vier, e o resto do log do Orca segue para o Loki.
+    - name: Descartar do syslog a mensagem com o link de pareamento do Orca
+      ansible.builtin.copy:
+        dest: /etc/rsyslog.d/40-orca-sem-pareamento.conf
+        content: |
+          :msg, contains, "orca://pair" stop
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reiniciar o rsyslog
       tags: [observabilidade]
 
     # ⚠️ O template NÃO é opcional: sem ele o rsyslog usa RFC3164 e o ouvinte da
