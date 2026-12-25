@@ -18,11 +18,12 @@ TF_DIR      := IaC/terraform/proxmox
 # catálogo.
 COMPOSES    := $(shell git ls-files 'docker/*/swarm/compose.yml' | grep -v '_catalog')
 SHELLS      := $(shell git ls-files "*.sh")
-HOOK_SCRIPTS := .githooks/pre-commit .githooks/commit-msg .githooks/lib.sh .githooks/tf-check.sh
+HOOK_SCRIPTS := .githooks/pre-commit .githooks/commit-msg .githooks/lib.sh .githooks/tf-check.sh .githooks/betterleaks.sh
 PLAYBOOKS   := $(wildcard $(ANSIBLE_DIR)/playbooks/*.yml $(ANSIBLE_DIR)/playbooks/network/*.yml)
 
 # Imagens de ferramenta, fixadas por tag e digest. O Renovate atualiza os dois
 # (customManagers no .renovaterc.json): mantenha o formato `X_IMAGE := repo:tag@sha256:...`.
+BETTERLEAKS_IMAGE := ghcr.io/betterleaks/betterleaks:v2.0.3@sha256:71cbc4c4a4e5778ee99f178c0ddd1cfd5c7df2619c95b159fe3514e0dab27cf3
 ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 ZIZMOR_IMAGE     := ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
 TFLINT_IMAGE     := ghcr.io/terraform-linters/tflint:v0.66.0@sha256:65b9944a9274c4989492c1d79998c2801664bf8a55fddb4bd3a9e6d73a006ddc
@@ -30,7 +31,7 @@ TFLINT_IMAGE     := ghcr.io/terraform-linters/tflint:v0.66.0@sha256:65b9944a9274
 # Um alvo por ferramenta, para que a saída diga qual falhou.
 .PHONY: help hooks check lint lint-yaml lint-ansible lint-shell lint-tf validate-tf lint-workflows ssh-keys \
         validate-compose validate-ansible validate-patterns check-common-copies \
-        secrets links snapshot omv-fs discover clean render-opnsense render-monitoring \
+        secrets secrets-betterleaks secrets-betterleaks-staged links snapshot omv-fs discover clean render-opnsense render-monitoring \
         render-proxmox-ifaces render-openwrt-led render-openwrt-network render-openwrt-wifi-neighbors render-opnsense-kea render-opnsense-wan6 render-opnsense-dnsbl render-opnsense-pf-estados render-opnsense-dns-bypass gates-unbound-overrides render-opnsense-antiportscan render-opnsense-ipv6 render-opnsense-ssh render-opnsense-syslog gates-node-bootstrap gates-swarm-ct gates-pve-exporter gates-monitoring gates-statuspage-promql gates-alertas gates-alertas-log gates-notificacao gates-nut gates-openwrt-nfc gates-openwrt-upgrade \
         gates-ordem-vlan gateway-metrics gates-crowdsec-metrics inventario-diretorio gates-identidade \
         gates-tailscale gates-vault-local gates-cpu-pinning validate-alloy render-traefik \
@@ -377,8 +378,16 @@ gateway-metrics: ## Confere a coleta de métricas de gateway do OPNsense
 gates-crowdsec-metrics: ## Confere a coleta de métricas do CrowdSec no OPNsense (alerta local x CAPI, null, falha do cscli)
 	@python3 $(ANSIBLE_DIR)/tests/gates_crowdsec_metrics.py
 
-secrets: ## Varre a árvore inteira, não só o índice (o hook cobre o índice)
+secrets: secrets-betterleaks ## Varre a árvore inteira, não só o índice (o hook cobre o índice)
 	@bash .githooks/scan-tree.sh
+
+secrets-betterleaks: ## betterleaks na árvore rastreada e, com BL_RANGE=A..B, nos commits (via docker)
+	@if command -v docker >/dev/null; then BETTERLEAKS_IMAGE=$(BETTERLEAKS_IMAGE) bash .githooks/betterleaks.sh tree; \
+	else echo "– docker ausente, pulado"; fi
+
+secrets-betterleaks-staged: ## betterleaks no que está no índice (usado pelo pre-commit)
+	@if command -v docker >/dev/null; then BETTERLEAKS_IMAGE=$(BETTERLEAKS_IMAGE) bash .githooks/betterleaks.sh staged; \
+	else echo "– docker ausente, pulado"; fi
 
 links: ## Confere links relativos de markdown e stack_compose_path
 	@bash .githooks/scan-refs.sh

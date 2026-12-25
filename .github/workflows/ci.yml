@@ -38,9 +38,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-          # `git ls-files` no Makefile precisa do índice, que o checkout raso
-          # já entrega. Histórico completo não é necessário aqui.
-          fetch-depth: 1
+          # Histórico completo: o `make secrets` varre os commits do PR ou
+          # do push.
+          fetch-depth: 0
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
@@ -80,6 +80,15 @@ jobs:
       # do hook local. Para fechar, guarde os padrões da topologia num secret e
       # escreva o arquivo antes deste passo.
       - name: Varredura de dado sensível na árvore
+        # Commits que o betterleaks varre além da árvore. Branch nova chega com
+        # `before` zerado, e aí só a árvore é varrida.
+        env:
+          BL_RANGE: >-
+            ${{ github.event_name == 'pull_request'
+            && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha)
+            || github.event_name == 'push'
+            && format('{0}..{1}', github.event.before, github.sha)
+            || '' }}
         run: make secrets
 
   commits:
