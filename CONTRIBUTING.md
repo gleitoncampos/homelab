@@ -8,7 +8,7 @@ documentação. Este arquivo cobre o que é específico de quem vem de fora.
 caminhos de volume, gestão de segredo, layout de `IaC/`, e o
 [contrato de contribuição](./CLAUDE.md#-contrato-de-contribuição-obrigatório).
 Este repositório já teve seis cópias divergentes das mesmas regras; a fonte é
-uma só, e `AGENTS.md` é symlink para ela.
+uma só, e `AGENTS.md` é cópia dela, conferida por `make check-common-copies`.
 
 ## Antes do primeiro commit
 
@@ -23,6 +23,8 @@ make hooks                                  # faz os dois passos acima
 
 Sem `core.hooksPath`, os hooks existem no repositório e simplesmente não rodam.
 É o modo de falha mais provável — a CI pega depois, mas você descobre tarde.
+O que cada camada (hook, `make check`, CI) verifica está em
+[`docs/ci-e-travas.md`](./docs/ci-e-travas.md).
 
 > `make bootstrap` é para quem vai **operar** um homelab a partir deste
 > repositório: gera vault, inventário e `tfvars`. Para contribuir com código não

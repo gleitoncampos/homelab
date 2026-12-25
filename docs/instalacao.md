@@ -1,6 +1,7 @@
 # Instalação
 
-Do hardware vazio às stacks no ar, em 15 passos, e como operar depois. As
+Do hardware vazio às stacks no ar, em 15 passos, os hosts opcionais (Orca,
+Hermes, GPU) e como operar depois. As
 premissas de arquitetura estão em [`CLAUDE.md`](../CLAUDE.md).
 
 **Só contribuir com código?** `make hooks` uma vez, depois
@@ -460,6 +461,46 @@ Conferência:
 ssh <no-primario> /usr/local/bin/upsc nobreak@localhost
 ```
 
+## Hosts opcionais, depois do passo 15
+
+Os três ficam fora de `site.yml` e não estão no grupo `homelab`. Antes de cada
+um, preencha o `group_vars/<grupo>/99-local.yml` do host e declare o grupo no
+`hosts.ini`; os defaults versionados são `TROCAR`.
+
+### CT do Orca
+
+Num CT novo, depois do `terraform apply`, grave as features do CT (nesting e
+keyctl exigem root; o token do Terraform não pode):
+
+```bash
+ansible-playbook playbooks/00-proxmox-setup.yml --tags docker_ct
+ansible-playbook playbooks/09-orca-host.yml --tags base,ferramentas,orca,observabilidade,nas
+```
+
+⚠️ O link de pareamento do Orca é segredo e só aparece no journal do
+`orca-serve`, no host. Nenhuma task o lê.
+
+### CT do Hermes
+
+Depois do `terraform apply`. Os segredos vêm do vault:
+
+```bash
+ansible-playbook playbooks/10-hermes-host.yml --tags base,hermes,orca_cli,observabilidade
+```
+
+### Host de GPU
+
+Máquina física, fora do Terraform:
+
+```bash
+ansible-playbook playbooks/08-gpu-host.yml --limit gpu,homelab_managers
+```
+
+Roda em duas fases: primeiro com o endereço do DHCP (`gpu_rede_estatica:
+false`), depois com `gpu_rede_estatica: true`, que grava o netplan **sem
+aplicar**. A troca de VLAN na porta do switch e o reboot são manuais. Sem
+`gpu_mac` no `99-local.yml`, o play aborta.
+
 ## Conferência
 
 ```bash
@@ -488,6 +529,9 @@ isso restringe o **passo**. `--limit` restringe **hosts**, nunca playbooks:
 | stacks de gestão | `ansible-playbook playbooks/04-stack-management.yml` | `homelab_managers` |
 | stacks de utilitários | `ansible-playbook playbooks/05-stack-utilities.yml` | `homelab_managers` |
 | backup dos convidados | `ansible-playbook playbooks/06-backup.yml` | `proxmox` |
+| host de GPU | `ansible-playbook playbooks/08-gpu-host.yml --limit gpu,homelab_managers` | `gpu` |
+| CT do Orca | `ansible-playbook playbooks/09-orca-host.yml` | `orca` |
+| CT do Hermes | `ansible-playbook playbooks/10-hermes-host.yml` | `hermes` |
 | firewall | `ansible-playbook playbooks/network/01-opnsense-setup.yml` | `opnsense` |
 | access point | `ansible-playbook playbooks/network/02-openwrt-setup.yml` | `openwrt` |
 | exportador do AP | `ansible-playbook playbooks/network/02-openwrt-exporter.yml` | `openwrt` |
@@ -522,7 +566,8 @@ storage pendentes (as duas passadas, acima), e o único aviso é o resumo final.
 
 Ficam **fora** de `site.yml`, disparados à mão: `00-node-bootstrap.yml`,
 `00-proxmox-api-token.yml`, `04-stack-management.yml`, `05-stack-utilities.yml`,
-`06-backup.yml`, `07-nut-ups.yml` e os de `playbooks/network/`. O `04` e o `05`
+`06-backup.yml`, `07-nut-ups.yml`, `08-gpu-host.yml`, `09-orca-host.yml`,
+`10-hermes-host.yml` e os de `playbooks/network/`. O `04` e o `05`
 estão fora porque o catálogo deles ainda sobe serviço sem autenticação: rodar só
 depois de revisá-lo.
 
