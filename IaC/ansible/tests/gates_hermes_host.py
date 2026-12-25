@@ -5,7 +5,7 @@ Trava o que o playbook do Hermes consome: o CT do Hermes fica FORA do grupo
 `homelab` (01-bootstrap-os e Swarm nunca o tocam), os defaults `hermes_*` existem
 sem dado real e sem segredo, e o `99-local.yml` dele aparece no clone do Orca.
 No playbook 10: usuário sem privilégio, instalador com sha256, segredos só no
-`.env`, Webapp aberto só aos nós do Swarm e a mesma observabilidade do 09.
+`.env`, Webapp aberto só aos managers do Swarm (onde roda o Traefik) e a mesma observabilidade do 09.
 CLI do Orca: só cliente, na versão do grupo `orca`, com a skill do Hermes sem
 pareamento nem dado real.
 """
@@ -139,9 +139,9 @@ checar(len(r22) == 1 and r22[0][1].get("loop") == "{{ traefik_admin_cidrs }}"
        "UFW 22: origens gerência + MAIN (traefik_admin_cidrs)")
 checar(bool(r22) and bool(enable) and r22[0][0] < enable[0][0], "UFW: regra da 22 ANTES do enable")
 r_web = regras("{{ hermes_porta }}")
-checar(len(r_web) == 1 and r_web[0][1].get("loop") == "{{ groups['homelab'] }}"
+checar(len(r_web) == 1 and r_web[0][1].get("loop") == "{{ groups['homelab_managers'] }}"
        and r_web[0][1]["community.general.ufw"].get("src") == "{{ hostvars[item].ansible_host }}",
-       "UFW da porta do Webapp: só os nós do Swarm (src = ansible_host)")
+       "UFW da porta do Webapp: só os managers do Swarm (src = ansible_host)")
 checar(bool(r_web) and not re.search(r"0\.0\.0\.0|\bany\b", str(r_web)), "UFW do Webapp: nada de 0.0.0.0 nem any")
 checar({str(t["community.general.ufw"].get("port")) for _, t in ufw if t["community.general.ufw"].get("rule") == "allow"}
        == {"22", "{{ hermes_porta }}", "9100"}, "UFW: só 22, porta do Webapp e 9100")
@@ -218,7 +218,7 @@ from jinja2 import Environment, StrictUndefined  # noqa: E402
 
 fx = {
     "ansible_host": "192.0.2.50",
-    "groups": {"homelab": ["no-um", "no-dois"]},
+    "groups": {"homelab": ["no-um", "no-dois"], "homelab_managers": ["no-um"]},
     "hostvars": {"no-um": {"ansible_host": "192.0.2.10"}, "no-dois": {"ansible_host": "192.0.2.11"}},
     "hermes_porta": comum.get("hermes_porta"),
     "hermes_hostname": "hermes-um",
@@ -235,7 +235,7 @@ web = conf.get("webapp") or {}
 dash = conf.get("dashboard") or {}
 checar(web.get("enabled") is True and (web.get("host"), web.get("port")) == ("192.0.2.50", 9120),
        "config: Webapp em 192.0.2.50:9120")
-checar(dash.get("trusted_proxies") == ["192.0.2.10", "192.0.2.11"], "config: trusted_proxies = nós do Swarm")
+checar(dash.get("trusted_proxies") == ["192.0.2.10"], "config: trusted_proxies = managers do Swarm")
 checar(web.get("public_url") == "https://hermes-um.homelab.example", "config: public_url")
 checar(dash.get("basic_auth") == {"username": "operador"}, "config: basic_auth só com o username")
 checar(conf.get("model") == {"provider": "openrouter", "default": "fornecedor/modelo"}, "config: provedor e modelo")

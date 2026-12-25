@@ -14,7 +14,7 @@ webapp:
   public_url: "https://{{ hermes_hostname }}.{{ homelab_domain }}"
 dashboard:
   trusted_proxies:
-{% for no in groups['homelab'] %}
+{% for no in groups['homelab_managers'] %}
     - "{{ hostvars[no].ansible_host }}"
 {% endfor %}
   basic_auth:

@@ -126,14 +126,14 @@
       loop: "{{ traefik_admin_cidrs }}"
       tags: [base]
 
-    # O Webapp não vai à internet: só o Traefik (nos nós do Swarm) chega nele.
-    - name: Liberar a porta do Webapp só para os nós do Swarm
+    # O Webapp não vai à internet: só o Traefik (nos managers do Swarm) chega nele.
+    - name: Liberar a porta do Webapp só para os managers do Swarm (onde roda o Traefik)
       community.general.ufw:
         rule: allow
         port: "{{ hermes_porta }}"
         proto: tcp
         src: "{{ hostvars[item].ansible_host }}"
-      loop: "{{ groups['homelab'] }}"
+      loop: "{{ groups['homelab_managers'] }}"
       tags: [base]
 
     - name: Ativar o UFW negando entrada por padrão
