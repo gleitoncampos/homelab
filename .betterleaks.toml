@@ -1,15 +1,15 @@
-# Betterleaks — estende o config padrão e só isenta caminhos.
+# Betterleaks — estende o config padrão com isenções de caminho e de valor.
 #
 # Falso positivo pontual NÃO entra aqui: vai com `betterleaks:allow` na própria
 # linha, para a isenção não valer para o resto do arquivo. A exceção é o
-# `filter` abaixo, para linha que não aceita comentário.
+# `filter` abaixo, para linha que não aceita comentário e para o placeholder dos
+# arquivos .example.
 
 # Avaliado somado ao `prefilter` do config padrão, não no lugar dele. Os
 # caminhos são relativos à raiz do repositório (a varredura da árvore os
 # entrega com `./` na frente).
 prefilter = '''
 matchesAny(attributes["path"], [
-  `\.example$`,
   `^(\./)?IaC/ansible/tests/(baseline|fixtures)/`,
   `^(\./)?\.githooks/secret-patterns(\.local)?\.samples`,
 ])
@@ -18,11 +18,19 @@ matchesAny(attributes["path"], [
 # As chaves 'password' do playbook recebem uma variável dentro de um `{{ }}`
 # aberto em várias linhas, onde o Jinja não aceita comentário. A isenção vale só
 # para estes nomes de variável, neste arquivo: um valor literal continua barrado.
+#
+# Nos .example só o placeholder `TROCAR-...` passa: o caminho não é isento, e um
+# segredo real colado neles continua barrado.
 filter = '''
-matchesAny(attributes["path"], [`^(\./)?IaC/ansible/playbooks/00-omv-setup\.yml$`])
-&& matchesAny(finding["secret"], [
-  `^(proxmox_backup_share|homelab_local_smb|omv_admin)_password$`,
-])
+(
+  matchesAny(attributes["path"], [`^(\./)?IaC/ansible/playbooks/00-omv-setup\.yml$`])
+  && matchesAny(finding["secret"], [
+    `^(proxmox_backup_share|homelab_local_smb|omv_admin)_password$`,
+  ])
+) || (
+  matchesAny(attributes["path"], [`\.example$`])
+  && matchesAny(finding["secret"], [`^TROCAR-[a-z0-9-]+$`])
+)
 '''
 
 [extend]

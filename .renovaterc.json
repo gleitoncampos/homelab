@@ -31,6 +31,7 @@
     {
       "description": "GHCR e Quay não informam data de publicação: sem isto, o minimumReleaseAge segura essas imagens para sempre, inclusive atualização de digest.",
       "matchDatasources": ["docker"],
+      "matchFileNames": ["Makefile"],
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {

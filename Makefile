@@ -111,13 +111,15 @@ validate-tf: ## terraform validate e tflint nos arquivos rastreados (imagem pina
 
 # Sem GH_TOKEN o zizmor roda offline e sem rede; com ele, liga as auditorias
 # online. `-e GH_TOKEN` sem valor: o token não aparece na linha de comando.
+# Só o .github é montado: a raiz guarda arquivo local com segredo.
 lint-workflows: ## actionlint e zizmor nos workflows (imagens pinadas, via docker)
 	@if command -v docker >/dev/null; then \
-	  run=(docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/repo:ro" -w /repo); \
+	  run=(docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR)/.github:/repo/.github:ro" -w /repo); \
+	  shopt -s nullglob; wf=(.github/workflows/*.yml .github/workflows/*.yaml); \
 	  if [ -n "$${GH_TOKEN:-}" ]; then rede=(-e GH_TOKEN); modo=(); \
 	  else rede=(--network none); modo=(--offline); fi; \
-	  "$${run[@]}" --network none $(ACTIONLINT_IMAGE) -no-color && echo "✓ actionlint" && \
-	  "$${run[@]}" "$${rede[@]}" $(ZIZMOR_IMAGE) "$${modo[@]}" --no-progress .github/workflows/ && echo "✓ zizmor"; \
+	  "$${run[@]}" --network none $(ACTIONLINT_IMAGE) -no-color "$${wf[@]}" && echo "✓ actionlint" && \
+	  "$${run[@]}" -e HOME=/tmp "$${rede[@]}" $(ZIZMOR_IMAGE) "$${modo[@]}" --no-progress .github/workflows/ && echo "✓ zizmor"; \
 	else echo "– docker ausente, pulado"; fi
 
 validate-compose: ## docker stack config nas stacks no ar

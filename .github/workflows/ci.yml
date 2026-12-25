@@ -17,11 +17,12 @@ on:
     branches: [main, development]
   workflow_dispatch:
 
-# Um push novo cancela a execução anterior do mesmo ref: PR em sequência não
-# fica com dez jobs na fila validando commit já superado.
+# Um push novo num PR cancela a execução anterior do mesmo ref: PR em sequência
+# não fica com dez jobs na fila validando commit já superado. Fora de PR cada
+# execução tem grupo próprio e nenhuma é cancelada.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Nada por padrão: cada job pede o que precisa, e nenhum passa de leitura. A CI
 # valida; ela não escreve no repositório nem publica nada.
@@ -62,6 +63,15 @@ jobs:
           # desenho (ver comentário em Makefile:58-62). Antecipado da Task 3.
           sudo apt-get update && sudo apt-get install -y shellcheck libxml2-utils
 
+      # O `make` pula com aviso a ferramenta ausente; na CI, ausência reprova.
+      # Uma por vez: `command -v a b c` passa se qualquer uma existir.
+      - name: Conferir ferramentas
+        run: |
+          for f in docker terraform shellcheck yamllint ansible-lint \
+            ansible-playbook ansible-vault ansible-inventory xmllint; do
+            command -v "$f" >/dev/null || { echo "::error::ferramenta ausente: $f"; exit 1; }
+          done
+
       - name: Lint e validação
         env:
           ANSIBLE_VAULT_PASSWORD_FILE: ${{ runner.temp }}/vault-pass
@@ -80,6 +90,8 @@ jobs:
       # do hook local. Para fechar, guarde os padrões da topologia num secret e
       # escreva o arquivo antes deste passo.
       - name: Varredura de dado sensível na árvore
+        # Roda mesmo com o `make check` reprovado.
+        if: ${{ !cancelled() }}
         # Commits que o betterleaks varre além da árvore. Branch nova chega com
         # `before` zerado, e aí só a árvore é varrida.
         env:
