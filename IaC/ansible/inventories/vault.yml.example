@@ -212,6 +212,13 @@ homelab_local_smb_password: "TROCAR-senha-do-usuario-smb-homelab-local"
 # usuário com ela; o 09 a grava em /root/.smb-homelab-local (root, 0600) no
 # CT do Orca. Sem ela os dois playbooks abortam no início.
 
+# --- CT do Hermes (Hermes Agent) --------------------------------------------
+# Só o vault de prod. Como gerar cada uma:
+# inventories/prod/group_vars/hermes/10-defaults.yml.
+hermes_api_key: "TROCAR-chave-do-provedor-openrouter"
+hermes_webapp_senha_hash: 'TROCAR-hash-scrypt-da-senha-do-webapp'
+hermes_webapp_segredo: "TROCAR-segredo-de-sessao-do-webapp"
+
 # Exporter do Proxmox: usuário DEDICADO só leitura (role PVEAuditor), criado nos
 # dois hosts pelo playbooks/00-proxmox-api-token.yml com esta senha. O
 # `make bootstrap` gera os dois. Senha e não token: os hosts não são cluster, e

@@ -28,7 +28,7 @@ PLAYBOOKS   := $(wildcard $(ANSIBLE_DIR)/playbooks/*.yml $(ANSIBLE_DIR)/playbook
         render-proxmox-ifaces render-openwrt-led render-openwrt-network render-openwrt-wifi-neighbors render-opnsense-kea render-opnsense-wan6 render-opnsense-dnsbl render-opnsense-pf-estados render-opnsense-dns-bypass gates-unbound-overrides render-opnsense-antiportscan render-opnsense-ipv6 render-opnsense-ssh render-opnsense-syslog gates-node-bootstrap gates-swarm-ct gates-pve-exporter gates-monitoring gates-statuspage-promql gates-alertas gates-alertas-log gates-notificacao gates-nut gates-openwrt-nfc gates-openwrt-upgrade \
         gates-ordem-vlan gateway-metrics gates-crowdsec-metrics inventario-diretorio gates-identidade \
         gates-tailscale gates-vault-local gates-cpu-pinning validate-alloy render-traefik \
-        gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-openipmi gates-gpu-host gates-orca-host gates-securo
+        gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-securo
 
 help: ## Lista os alvos
 	@echo "Alvos disponíveis:"
@@ -62,7 +62,7 @@ ssh-keys: ## Instala a chave gerada pelo bootstrap em todo host do inventário (
 test-bootstrap: ## Testa os renderizadores do bootstrap contra os consumidores reais
 	@python3 IaC/bootstrap/test_render.py
 
-check: lint validate-compose validate-ansible validate-patterns check-common-copies links test-bootstrap render-opnsense render-monitoring render-proxmox-ifaces render-openwrt-led render-openwrt-network render-openwrt-wifi-neighbors render-opnsense-kea render-opnsense-wan6 render-opnsense-dnsbl render-opnsense-pf-estados render-opnsense-dns-bypass gates-unbound-overrides render-opnsense-antiportscan render-opnsense-ipv6 render-opnsense-ssh render-opnsense-syslog gates-node-bootstrap gates-swarm-ct gates-pve-exporter gates-monitoring gates-statuspage-promql gates-alertas gates-alertas-log gates-notificacao gates-nut gates-openwrt-nfc gates-openwrt-upgrade gates-ordem-vlan gateway-metrics gates-crowdsec-metrics inventario-diretorio gates-identidade gates-tailscale gates-vault-local gates-cpu-pinning validate-alloy render-traefik gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-openipmi gates-gpu-host gates-orca-host gates-securo ## Tudo que a CI roda
+check: lint validate-compose validate-ansible validate-patterns check-common-copies links test-bootstrap render-opnsense render-monitoring render-proxmox-ifaces render-openwrt-led render-openwrt-network render-openwrt-wifi-neighbors render-opnsense-kea render-opnsense-wan6 render-opnsense-dnsbl render-opnsense-pf-estados render-opnsense-dns-bypass gates-unbound-overrides render-opnsense-antiportscan render-opnsense-ipv6 render-opnsense-ssh render-opnsense-syslog gates-node-bootstrap gates-swarm-ct gates-pve-exporter gates-monitoring gates-statuspage-promql gates-alertas gates-alertas-log gates-notificacao gates-nut gates-openwrt-nfc gates-openwrt-upgrade gates-ordem-vlan gateway-metrics gates-crowdsec-metrics inventario-diretorio gates-identidade gates-tailscale gates-vault-local gates-cpu-pinning validate-alloy render-traefik gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-securo ## Tudo que a CI roda
 	@echo
 	@echo "✓ check completo"
 
@@ -322,6 +322,9 @@ gates-gpu-host: ## Confere o hulk: fora do grupo homelab, rede só gravada, 30 a
 
 gates-orca-host: ## Confere o CT do Orca: fora do grupo homelab, defaults orca_* e a lista de arquivos locais
 	@python3 $(ANSIBLE_DIR)/tests/gates_orca_host.py
+
+gates-hermes-host: ## Confere o CT do Hermes: fora do grupo homelab, defaults hermes_* e segredos só no vault
+	@python3 $(ANSIBLE_DIR)/tests/gates_hermes_host.py
 
 gates-securo: ## Confere o Securo: tag fixa, sem porta, rotas atrás de rede-admin, plugins isolados, dados em /srv/containers/securo
 	@python3 $(ANSIBLE_DIR)/tests/gates_securo.py

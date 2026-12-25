@@ -58,6 +58,7 @@ orca_arquivos_locais:
   - IaC/ansible/inventories/prod/group_vars/all/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/all/vault.yml
   - IaC/ansible/inventories/prod/group_vars/gpu/99-local.yml
+  - IaC/ansible/inventories/prod/group_vars/hermes/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/network/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/omv/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/orca/99-local.yml
