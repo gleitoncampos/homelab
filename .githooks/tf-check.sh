@@ -13,6 +13,10 @@ set -euo pipefail
 
 : "${TFLINT_IMAGE:?TFLINT_IMAGE não definida — rode 'make validate-tf'}"
 
+# Em worktree vinculada o git exporta GIT_DIR ao hook; sem GIT_WORK_TREE, o
+# diretório corrente viraria a raiz e o `ls-files` devolveria caminhos errados.
+# GIT_INDEX_FILE fica: é o índice do commit em andamento.
+unset GIT_DIR GIT_WORK_TREE
 REPO="$(git rev-parse --show-toplevel)"
 STACK="IaC/terraform/proxmox"
 
