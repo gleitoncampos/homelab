@@ -66,6 +66,12 @@
         'url': 'http://' ~ hostvars[h].ansible_host ~ ':' ~ traefik_porta_omv,
         'inseguro': false}) %}
 {% endfor %}
+{% for h in groups['hermes'] | default([]) %}
+{%   set _ = rotas.append({
+        'nome': hostvars[h].hermes_hostname | default(h),
+        'url': 'http://' ~ hostvars[h].ansible_host ~ ':' ~ hermes_porta,
+        'inseguro': false}) %}
+{% endfor %}
 {% set rotas = rotas + (traefik_rotas_extra | default([])) %}
 {#- A chave do router não aceita ponto com o mesmo sentido que o Host(): um
     nome com subdomínio (`sync.<maquina>`) troca o ponto por hífen no

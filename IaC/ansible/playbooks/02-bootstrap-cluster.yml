@@ -196,6 +196,16 @@
           ({{ hostvars[item].openwrt_hostname | default('(indefinido)') }}).
       loop: "{{ groups['openwrt'] | default([]) }}"
 
+    - name: Recusar identidade de exemplo no CT do Hermes
+      ansible.builtin.assert:
+        that:
+          - (hostvars[item].hermes_hostname | default('TROCAR')) != 'TROCAR'
+        fail_msg: >-
+          {{ item }} está sem hermes_hostname (indefinido ou TROCAR): a rota do
+          Traefik sairia como TROCAR.<domínio>. Defina em
+          group_vars/hermes/99-local.yml.
+      loop: "{{ groups['hermes'] | default([]) }}"
+
     - name: Renderizar as rotas do Traefik para back-ends fora do Swarm
       ansible.builtin.template:
         src: "{{ docker_dir }}/traefik/swarm/{{ item.src }}"
