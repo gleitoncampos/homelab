@@ -35,6 +35,7 @@ GRUPOS = {
     "proxmox": ["hv-um", "hv-dois"],
     "gpu": ["gpu-um"],
     "orca": ["orca-um"],
+    "hermes": ["hermes-um"],
 }
 ENDERECOS = {
     "mgr-um": "192.0.2.10", "mgr-dois": "192.0.2.11",
@@ -44,6 +45,7 @@ ENDERECOS = {
     "hv-um": "192.0.2.40", "hv-dois": "192.0.2.41",
     "gpu-um": "192.0.2.50",
     "orca-um": "192.0.2.60",
+    "hermes-um": "192.0.2.70",
 }
 # O AP saiu para a VLAN de gerência e o inventário segue no endereço antigo:
 # o alvo tem de vir de `openwrt_mgmt_ip` (13/10/2026, alvo `down` por timeout).
@@ -183,6 +185,10 @@ if prom:
     checar(f"{ENDERECOS['orca-um']}:9100" in node_alvos, "orca-um é alvo do job node_exporter")
     checar(papel.get(f"{re.escape(ENDERECOS['orca-um'])}:9100") == "orca", "orca-um sai com role=orca")
     checar(nome_gpu.get(f"{re.escape(ENDERECOS['orca-um'])}:9100") == "ORCA-UM", "orca-um sai com instance em maiúsculas (hostname real)")
+    # CT do Hermes (grupo hermes): idem.
+    checar(f"{ENDERECOS['hermes-um']}:9100" in node_alvos, "hermes-um é alvo do job node_exporter")
+    checar(papel.get(f"{re.escape(ENDERECOS['hermes-um'])}:9100") == "hermes", "hermes-um sai com role=hermes")
+    checar(nome_gpu.get(f"{re.escape(ENDERECOS['hermes-um'])}:9100") == "HERMES-UM", "hermes-um sai com instance em maiúsculas")
     hulk_dash = json.loads((SWARM / "dashboards" / "hulk.json").read_text(encoding="utf-8"))
     exprs = [t["expr"] for pn in hulk_dash["panels"] for t in pn.get("targets", [])]
     checar(hulk_dash["uid"] == "homelab-hulk" and len(exprs) >= 15, f"dashboard do hulk com uid e painéis ({len(exprs)} queries)")

@@ -1,0 +1,45 @@
+# CT do Hermes — Hermes Agent (CT LXC). CAMADA VERSIONADA.
+#
+# ⚠️ Sem dado real neste arquivo (repo público): o hostname, o VMID, o modelo e
+# o usuário do Webapp vivem no `99-local.yml` ao lado (gitignorado), que carrega
+# depois e sobrescreve.
+#
+# O CT do Hermes fica FORA do grupo `homelab` de propósito: o 01-bootstrap-os (UFW
+# do Swarm, Syncthing, pastas das stacks) e o 02 (cluster) não se aplicam a ele.
+#
+# A porta do Webapp (`hermes_porta`) mora em `_common/all.yml`: a rota do Traefik
+# é renderizada no manager, que não enxerga este group_vars.
+
+# Hostname do CT: o mesmo `hermes_hostname` do terraform.tfvars.
+hermes_hostname: TROCAR
+# VMID igual ao `hermes_vm_id` do terraform.tfvars.
+hermes_vmid: TROCAR
+hermes_usuario: hermes
+
+# Versão fixa (tag v1.1.1). O instalador vem da URL do commit, não da `main`
+# (que muda), e o sha256 é o desse arquivo. Trocar a versão troca os três.
+hermes_versao: "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec"
+hermes_instalador_url: "https://raw.githubusercontent.com/NousResearch/hermes-agent/4f19896848cf7d09d934ec99c12f1c2e6c7de6ec/scripts/install.sh"
+hermes_instalador_sha256: "4ce214a9ab9b862c1c950f2fa7fc5cb7d8da4e62fae82e3f775e82ce8ed0265c"
+
+hermes_provedor: openrouter
+hermes_modelo: TROCAR
+hermes_webapp_usuario: TROCAR
+
+# Segredos: só no vault (`ansible-vault edit` do vault de prod), nunca aqui.
+# Modelo em inventories/vault.yml.example.
+# ⚠️ Os dois comandos abaixo usam a área de transferência: depois de colar no
+# vault, limpe o histórico do Klipper (ele guarda o valor copiado).
+#
+# hermes_api_key — chave do provedor (OPENROUTER_API_KEY), criada no painel do
+#   OpenRouter.
+# hermes_webapp_senha_hash — hash scrypt da senha do Webapp. Pede a senha duas
+#   vezes, sem argv nem eco, e manda o hash para a área de transferência:
+#
+#   python3 -I -c 'import base64,getpass,hashlib,os,sys; p=getpass.getpass("Senha: "); p == getpass.getpass("Repita: ") or sys.exit("senhas diferentes"); s=os.urandom(16); d=hashlib.scrypt(p.encode(),salt=s,n=16384,r=8,p=1,dklen=32); b=lambda x: base64.b64encode(x).decode(); sys.stdout.write(f"scrypt$16384$8$1${b(s)}${b(d)}")' | wl-copy
+#
+#   No vault, entre aspas simples (o hash tem `$`).
+# hermes_webapp_segredo — segredo de sessão, fixo (sem ele a sessão cai a cada
+#   restart):
+#
+#   python3 -I -c 'import secrets,sys; sys.stdout.write(secrets.token_urlsafe(32))' | wl-copy

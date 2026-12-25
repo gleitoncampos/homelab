@@ -27,6 +27,11 @@ hulk ansible_host=<IP-DO-HULK> ansible_user=<USUARIO-DO-INSTALADOR>
 [orca]
 orca-server ansible_host=<IP-DO-CT-DO-ORCA> ansible_user=root
 
+# Hermes Agent (CT LXC). FORA de [homelab:children] de propósito:
+# o 01-bootstrap-os e o Swarm não se aplicam a ele.
+[hermes]
+hermes-server ansible_host=<IP-DO-CT-DO-HERMES> ansible_user=root
+
 [homelab:children]
 homelab_managers
 homelab_workers

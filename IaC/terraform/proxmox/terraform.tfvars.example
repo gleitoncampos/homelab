@@ -40,4 +40,8 @@ orca_node_ip            = "198.51.100.13/24"
 # CT do Orca: VMID e hostname reais só no terraform.tfvars (repo público).
 orca_vm_id              = 0 # TROCAR: VMID real (>= 100)
 orca_hostname           = "TROCAR-hostname"
+hermes_node_ip          = "198.51.100.14/24"
+# CT do Hermes: VMID e hostname reais só no terraform.tfvars (repo público).
+hermes_vm_id            = 0 # TROCAR: VMID real (>= 100)
+hermes_hostname         = "TROCAR-hostname"
 swarm_gateway           = "198.51.100.1"

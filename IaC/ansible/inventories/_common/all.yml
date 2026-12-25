@@ -545,6 +545,8 @@ traefik_certresolver: "cloudflare"
 traefik_porta_proxmox: 8006
 traefik_porta_omv: 80
 traefik_porta_openwrt: 80
+# Aqui, e não no group_vars/hermes, porque o rotas.yml.j2 renderiza no manager.
+hermes_porta: 9120
 
 # Hostname do NAS. O Samba do OMV recusa ligar com hostname acima de 15
 # caracteres (limite de nome NetBIOS), e o que a VM recebe do cloud-init é o

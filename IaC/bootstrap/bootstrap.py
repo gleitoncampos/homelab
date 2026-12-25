@@ -158,6 +158,9 @@ GENERATED = [
     ("securo_agents_mcp_jwt_secret", "hex", False, ""),
     ("securo_plugins_runner_token", "hex", False, ""),
     ("securo_plugins_egress_secret", "hex", False, ""),
+    # Segredo de sessão do Webapp do Hermes: fixo (sem ele a sessão cai a cada
+    # restart do serviço).
+    ("hermes_webapp_segredo", "hex", False, ""),
 ]
 
 # Impossíveis de gerar: vêm do console de um terceiro. O valor está em imprimir
@@ -226,6 +229,19 @@ EXTERNAL = [
         "Senha SMTP do Securo (opcional, vazio desativa o e-mail)",
         "",
         "",
+    ),
+    # Hermes: sem eles o 10-hermes-host.yml aborta no gate do vault.
+    (
+        "hermes_api_key",
+        "Chave do OpenRouter para o Hermes (vazio se não usar o Hermes)",
+        "https://openrouter.ai/settings/keys",
+        "",
+    ),
+    (
+        "hermes_webapp_senha_hash",
+        "Hash scrypt da senha do Webapp do Hermes (vazio se não usar o Hermes)",
+        "",
+        "Cole o HASH, nunca a senha: comando em group_vars/hermes/10-defaults.yml",
     ),
 ]
 
@@ -1217,6 +1233,7 @@ def render_tfvars(resp: dict, seg: dict, ssh_pub: str) -> str:
         return f"{v}/{cidr}" if v else ""
 
     orca = resp.get("orca") or {}
+    hermes = resp.get("hermes") or {}
 
     return f"""\
 # Gerado por IaC/bootstrap/bootstrap.py em {date.today().isoformat()}
@@ -1253,6 +1270,10 @@ orca_node_ip           = "{ip("orca")}"
 # grupo orca). Sem resposta, 0 e "" falham na validation do variables.tf.
 orca_vm_id             = {orca.get("vmid", 0)}
 orca_hostname          = "{orca.get("hostname", "")}"
+hermes_node_ip         = "{ip("hermes")}"
+# CT do Hermes: mesma regra do Orca.
+hermes_vm_id           = {hermes.get("vmid", 0)}
+hermes_hostname        = "{hermes.get("hostname", "")}"
 swarm_gateway          = "{alvo["gateway"]}"
 """
 

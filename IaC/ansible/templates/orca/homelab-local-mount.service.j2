@@ -10,12 +10,17 @@
 Description=Share homelab-local do NAS para o CT {{ orca_vmid }} (monta com retentativa)
 Wants=network-online.target
 After=network-online.target
+# Sem limite de partidas: NAS fora por horas segue em retentativa (RestartSec).
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-# Já montado: não faz nada (e não entra em laço de "already mounted").
-ExecCondition=/bin/sh -c '! /usr/bin/mountpoint -q {{ orca_pve_nas_dir }}'
-ExecStart=/usr/bin/mount {{ orca_pve_nas_dir }}
+# Já montado: não faz nada (e não entra em laço de "already mounted"). findmnt
+# lê só o mountinfo; mountpoint faz stat e trava num CIFS pendurado.
+ExecCondition=/bin/sh -c '! /usr/bin/findmnt -rn --mountpoint {{ orca_pve_nas_dir }} >/dev/null'
+# `nofail` (fstab) faz o `mount` sair 0 mesmo falhando: quem decide o
+# Restart=on-failure é o findmnt logo depois.
+ExecStart=/bin/sh -c '/usr/bin/mount {{ orca_pve_nas_dir }}; /usr/bin/findmnt -rn --mountpoint {{ orca_pve_nas_dir }} >/dev/null'
 Restart=on-failure
 RestartSec=15
 

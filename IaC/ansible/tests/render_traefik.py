@@ -36,13 +36,16 @@ GRUPOS = {
     "openwrt": ["ap-um"],
     "proxmox": ["hv-um", "hv-dois"],
     "omv": ["nas-um"],
+    "hermes": ["hermes-um"],
 }
 # ⚠️ O nome de inventário e o `*_hostname` são DE PROPÓSITO diferentes.
-IDENTIDADE = {"fw-um": "firewall-renomeado", "ap-um": "ponto-de-acesso", "nas-um": "nas-renomeado"}
+IDENTIDADE = {"fw-um": "firewall-renomeado", "ap-um": "ponto-de-acesso", "nas-um": "nas-renomeado",
+              "hermes-um": "agente-renomeado"}
 ENDERECOS = {
     "fw-um": "192.0.2.1", "ap-um": "192.0.2.2",
     "hv-um": "192.0.2.40", "hv-dois": "192.0.2.41",
     "nas-um": "192.0.2.20",
+    "hermes-um": "192.0.2.50",
 }
 # O AP é alcançado pela gerência, não pelo `ansible_host` (endereço antigo).
 GERENCIA_AP = "192.0.2.3"
@@ -58,12 +61,15 @@ CONTEXTO = {
         "hv-dois": {"ansible_host": ENDERECOS["hv-dois"]},
         "nas-um": {"ansible_host": ENDERECOS["nas-um"],
                    "omv_hostname": IDENTIDADE["nas-um"]},
+        "hermes-um": {"ansible_host": ENDERECOS["hermes-um"],
+                      "hermes_hostname": IDENTIDADE["hermes-um"]},
     },
     "homelab_domain": "casa.example",
     "traefik_certresolver": "cloudflare",
     "traefik_porta_proxmox": 8006,
     "traefik_porta_omv": 80,
     "traefik_porta_openwrt": 80,
+    "hermes_porta": 9120,
     "traefik_admin_cidrs": ["192.0.2.0/24", "198.51.100.0/24"],
     # DIFERENTE da lista de admin, de propósito: se `rede-ntfy` voltasse a ler
     # traefik_admin_cidrs, o check abaixo ficaria vermelho.
@@ -116,15 +122,16 @@ checar("serversTransports" not in doc,
 
 esperados = {
     IDENTIDADE["fw-um"], IDENTIDADE["ap-um"], "hv-um", "hv-dois", IDENTIDADE["nas-um"],
+    IDENTIDADE["hermes-um"],
 }
 checar(set(routers) == esperados,
-       f"uma rota por equipamento dos quatro grupos ({len(esperados)})")
+       f"uma rota por equipamento dos cinco grupos ({len(esperados)})")
 if set(routers) != esperados:
     print(f"     obtido: {sorted(routers)}")
 
 # O CONTROLE NEGATIVO. Se o template voltar a usar o nome de inventário, estes
-# dois nomes aparecem no render e o gate fica vermelho.
-for inventario in ("fw-um", "ap-um", "nas-um"):
+# nomes aparecem no render e o gate fica vermelho.
+for inventario in ("fw-um", "ap-um", "nas-um", "hermes-um"):
     checar(inventario not in texto,
            f"o nome de inventário '{inventario}' NÃO aparece no render "
            f"(a rota segue *_hostname, não o inventário)")
@@ -165,6 +172,10 @@ _ap = ((services.get(IDENTIDADE["ap-um"]) or {}).get("loadBalancer") or {}).get(
 checar(_ap[0].get("url") == f"http://{GERENCIA_AP}:80",
        "a rota do AP aponta para openwrt_mgmt_ip")
 
+_hermes = ((services.get(IDENTIDADE["hermes-um"]) or {}).get("loadBalancer") or {}).get("servers") or [{}]
+checar(_hermes[0].get("url") == f"http://{ENDERECOS['hermes-um']}:9120",
+       "a rota do Hermes aponta para o CT na porta hermes_porta")
+
 # ⚠️ Hipervisor e firewall apresentam certificado autoassinado; NAS e AP são
 # HTTP puro. Um `insecureSkipVerify` sobrando é confiança concedida sem
 # necessidade, e é o tipo de coisa que ninguém revisa depois.
@@ -196,13 +207,22 @@ try:
     vazio = render(groups={}, hostvars={})
     doc_vazio = yaml.safe_load(vazio) or {}
     checar(not ((doc_vazio.get("http") or {}).get("routers")),
-           "inventário sem nenhum dos quatro grupos rende arquivo sem rota, e não erro")
+           "inventário sem nenhum dos cinco grupos rende arquivo sem rota, e não erro")
     # O Portainer usa `rede-admin@file` por label: sem a middleware, o router
     # dele não sobe, mesmo sem equipamento nenhum no inventário.
     checar("rede-admin" in ((doc_vazio.get("http") or {}).get("middlewares") or {}),
            "rede-admin existe mesmo sem rota de equipamento")
 except Exception as exc:  # noqa: BLE001 - o ponto do teste é não estourar
     checar(False, f"inventário vazio rende sem erro ({exc})")
+
+# O CT do Hermes é descartável: sem o grupo no inventário, o resto das rotas
+# tem de continuar saindo.
+try:
+    sem = yaml.safe_load(render(groups={k: v for k, v in GRUPOS.items() if k != "hermes"})) or {}
+    checar(set((sem.get("http") or {}).get("routers") or {}) == esperados - {IDENTIDADE["hermes-um"]},
+           "inventário sem o grupo hermes rende as demais rotas, sem a do Hermes")
+except Exception as exc:  # noqa: BLE001 - o ponto do teste é não estourar
+    checar(False, f"inventário sem o grupo hermes rende sem erro ({exc})")
 
 print("\n== mode: host e Portainer ==")
 # Sem `mode: host` as portas vão pela malha ingress e o Traefik vê o IP dela,
@@ -231,6 +251,22 @@ for var in ("opnsense_hostname", "openwrt_hostname"):
         and f"hostvars[item].{var}" in playbook_txt,
         f"o playbook recusa {var} terminado em .example",
     )
+
+# Assert do CT do Hermes, AVALIADO: o default versionado é `TROCAR`, e sem o
+# gate a rota sairia como `TROCAR.<domínio>`.
+_recusa = [t for play in yaml.safe_load(playbook_txt) for t in play.get("tasks") or []
+           if t.get("loop") == "{{ groups['hermes'] | default([]) }}" and "ansible.builtin.assert" in t]
+checar(len(_recusa) == 1, "o playbook tem um assert em loop sobre o grupo hermes")
+if len(_recusa) == 1:
+    _jinja = Environment()
+    # `match` é teste do Ansible, não do Jinja.
+    _jinja.tests["match"] = lambda valor, padrao: re.match(padrao, str(valor)) is not None
+    _condicoes = [_jinja.compile_expression(c) for c in _recusa[0]["ansible.builtin.assert"]["that"]]
+    for _vars, _passa in (({"hermes_hostname": "TROCAR"}, False), ({}, False),
+                          ({"hermes_hostname": ""}, False), ({"hermes_hostname": "TROCAR-hostname"}, False),
+                          ({"hermes_hostname": "agente"}, True)):
+        checar(all(c(hostvars={"h": _vars}, item="h") for c in _condicoes) is _passa,
+               f"assert do Hermes {'aceita' if _passa else 'recusa'} {_vars}")
 
 checar("traefik_sidecar_files" in playbook_txt,
        "o playbook renderiza a partir de traefik_sidecar_files")
