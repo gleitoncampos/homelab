@@ -4,7 +4,7 @@ Aqui vive a **definição** de cada stack. `docker/` vs. `docker/_catalog/` não
 "implantado" vs. "não implantado": é "convenção de Swarm ok para promover" vs.
 "ainda precisa adequação" — ver [`docker/README.md`](../README.md). Os
 playbooks `02-` a `05-` do Ansible já implantam Traefik, Portainer e Monitoring
-direto de `docker/`, e 11 das stacks abaixo direto deste diretório, sem passar
+direto de `docker/`, e 6 das stacks abaixo direto deste diretório, sem passar
 por `docker/`. As demais são só definição — sem playbook, sem deploy —
 mantidas aqui para que a árvore não misture o que roda com o que ainda não
 roda.

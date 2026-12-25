@@ -24,17 +24,17 @@ A árvore comentada, com o papel de cada diretório e a regra de onde cada coisa
 | diretório | o que guarda |
 |---|---|
 | `IaC/` | **toda** ferramenta de infraestrutura como código: `bootstrap/` (gera as entradas das outras duas), `ansible/` (sistema, cluster e stacks), `terraform/` (VMs e CTs no Proxmox). Ferramenta nova entra como subdiretório, nunca solta na raiz |
-| `docker/` | as stacks de serviço. `docker/_catalog/` guarda a **definição** das demais — o que está lá não é sinônimo de não implantado: 11 dessas stacks sobem por playbook direto de `_catalog/`. Ver [`docker/_catalog/README.md`](./docker/_catalog/README.md) |
+| `docker/` | as stacks de serviço. `docker/_catalog/` guarda a **definição** das demais — o que está lá não é sinônimo de não implantado: 6 dessas stacks sobem por playbook direto de `_catalog/`. Ver [`docker/_catalog/README.md`](./docker/_catalog/README.md) |
 | `prod-snapshot/` | scripts que coletam o estado real da produção para comparar com o descrito aqui |
-| `docs/` | [`instalacao.md`](./docs/instalacao.md) e runbooks operacionais. ⚠️ Documento que enumera fraqueza ainda não corrigida — backlog de segurança, lista de pendências, plano de hardening — **não** entra aqui: vive fora do versionamento. Ver [`CLAUDE.md`](./CLAUDE.md#regra-documento-de-trabalho-vive-em-local) |
+| `docs/` | [`instalacao.md`](./docs/instalacao.md), [`visao-geral.md`](./docs/visao-geral.md) (o que roda onde), [`arquitetura.md`](./docs/arquitetura.md) (diagramas), [`ci-e-travas.md`](./docs/ci-e-travas.md) (o que barra uma mudança) e runbooks operacionais. ⚠️ Documento que enumera fraqueza ainda não corrigida — backlog de segurança, lista de pendências, plano de hardening — **não** entra aqui: vive fora do versionamento. Ver [`CLAUDE.md`](./CLAUDE.md#regra-documento-de-trabalho-vive-em-local) |
 
 ---
 
 ## 🌐 Serviços
 
-São 26 stacks definidas: 4 em [`docker/`](./docker) e 22 em `docker/_catalog/`. Dessas, **14 são implantadas por
-automação** — Portainer e Traefik pelo playbook `02`, e mais 12 pelos playbooks `03` a `05`, das quais 11 saem
-direto de `_catalog/`. As 12 restantes não têm playbook: o deploy, quando existe, é manual, pelo formulário de
+São 27 stacks definidas: 4 em [`docker/`](./docker) e 23 em `docker/_catalog/`. Dessas, **9 são implantadas por
+automação** — Portainer e Traefik pelo playbook `02`, e mais 7 pelos playbooks `03` a `05`, das quais 6 saem
+direto de `_catalog/`. As 18 restantes não têm playbook: o deploy, quando existe, é manual, pelo formulário de
 Stacks do Portainer. A tabela completa, com categoria, caminho e descrição, está em
 [`docker/README.md`](./docker/README.md).
 

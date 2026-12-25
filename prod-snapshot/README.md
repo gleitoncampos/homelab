@@ -6,12 +6,13 @@ Aqui ficam só os **scripts**, versionados. O que eles coletam vai para
 Existem para uma coisa: comparar o que **de fato roda** nos hosts com o que está
 descrito no repositório.
 
-O motivo: os arquivos de config em `docker/monitoring/swarm/` nunca foram
-implantados por automação nenhuma. O `docker/monitoring/swarm/prometheus.yml`
-do repo contém sintaxe **Alloy River**, não YAML do Prometheus — `scrape_configs`
-no repositório inteiro: zero. Logo o arquivo que o Prometheus lê hoje no host é
-outro, e não existe no git. Templatar a partir da cópia do repo seria templatar
-ficção.
+O motivo, quando o diretório nasceu: os arquivos de config em
+`docker/monitoring/swarm/` nunca tinham sido implantados por automação, e o
+`prometheus.yml` do repo continha sintaxe **Alloy River**, não YAML do
+Prometheus — o que rodava no host era outro arquivo, fora do git. Hoje o
+`03-stack-monitoring.yml` entrega essas configs (ver
+[`docker/monitoring/README.md`](../docker/monitoring/README.md)); a coleta
+continua servindo para achar divergência entre o host e o repositório.
 
 **Nada do que é coletado deve ser commitado.** Se um arquivo for interessante
 como referência, ele entra no repositório já **sanitizado** e por caminho normal,

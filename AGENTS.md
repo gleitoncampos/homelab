@@ -438,12 +438,14 @@ make hooks     # core.hooksPath = .githooks; cria o secret-patterns.local.txt
 make check     # o mesmo conjunto que a CI roda
 ```
 
-`make check` encadeia, nesta ordem: `lint` (yamllint, `ansible-lint`,
-`shellcheck`, `terraform fmt`), `validate-compose`, `validate-ansible`,
+A lista exata e a ordem de `make check` são as dependências do alvo `check` no
+[`Makefile`](./Makefile) (cada alvo tem descrição no comentário `##` da própria linha); abaixo, só os
+que precisam do motivo escrito. Começa por `lint` (yamllint, `ansible-lint`,
+`shellcheck`, `terraform fmt`, actionlint e zizmor), `validate-tf`, `validate-compose`, `validate-ansible`,
 `validate-patterns` (a forma dos dois arquivos de padrões),
 `check-common-copies` (as cópias de `00-common.yml` em `prod/` e `dev/` não
-divergiram de `_common/all.yml`), `links`, `test-bootstrap` e os três renders de
-template fora da caixa: `render-opnsense` (contra o baseline congelado da fase 0),
+divergiram de `_common/all.yml`), `links`, `test-bootstrap` e os renders de
+template fora da caixa, entre eles: `render-opnsense` (contra o baseline congelado da fase 0),
 `render-monitoring` (render da stack de monitoramento com 2 hosts por grupo) e
 `render-traefik` (as rotas do Traefik para back-ends fora do Swarm) e
 `render-proxmox-ifaces` (afirma que o assert de sub-rede do
@@ -451,14 +453,14 @@ template fora da caixa: `render-opnsense` (contra o baseline congelado da fase 0
 assert deixa o `make check` vermelho — e renderiza `proxmox_interfaces.j2`; o
 gate EFETIVO é o assert do playbook, este teste prova que ele está lá).
 
-Fecha com `gates-ordem-vlan`, que é da mesma família e protege a ORDEM DE
+`gates-ordem-vlan` é da mesma família e protege a ORDEM DE
 APLICAÇÃO da migração de VLANs: afirma que os três asserts de ordem continuam
 em `01-opnsense-setup.yml` e `02-openwrt-setup.yml` com a forma certa, e
 renderiza o config do OPNsense para provar que o template cria de fato uma
 interface por VLAN — sem essa segunda camada o asserto do playbook compararia
 contra `vlans` e passaria a mentir no dia em que o template parasse de emitir.
 
-Depois vem `gates-cpu-pinning`, que protege a VM do firewall e o CT 200 do
+`gates-cpu-pinning` protege a VM do firewall e o CT 200 do
 pinning de CPU que nunca funcionou: o playbook do Proxmox escrevia
 `affinity: 0` na VM, e o PVE 9.2 só monta o `taskset` quando o valor é
 verdadeiro — a string "0" é falsa em Perl —, então a VM sempre rodou solta e o
@@ -468,7 +470,7 @@ IaC descrevia um efeito inexistente. Em LXC, `cores` vira cpuset: com 1, o CT
 ausência de `affinity` (playbook e VM 100) e de cpuset fixo (CT 200), e reprova
 os casos sintéticos que a reintroduzem.
 
-Depois `render-traefik`, que fecha o mesmo tipo de buraco por outro lado: o
+`render-traefik` fecha o mesmo tipo de buraco por outro lado: o
 bind mount das rotas de arquivo do Traefik existia no compose, o conteúdo
 nunca existiu no repositório. O gate renderiza o template e prova o vínculo
 que sustenta tudo: **o nome da rota sai da mesma variável que renomeia o
@@ -478,7 +480,7 @@ vermelho. Sem isso, renomear o firewall pelo IaC deixaria a rota apontando
 para um `Host()` que ninguém atende, e o Traefik não reclama: regra que não
 casa nada é regra válida.
 
-E `validate-alloy`, que fecha um buraco de categoria: **a configuração do
+`validate-alloy` fecha um buraco de categoria: **a configuração do
 Alloy não é YAML**, então nenhum linter deste repositório a enxergava. O
 arquivo versionado carregava um erro de sintaxe — uma vírgula faltando num
 mapa — que faz o Alloy recusar o arquivo inteiro na subida. Passou despercebido
@@ -497,7 +499,7 @@ ntfy vive em casa e o celular o alcança pela rota de sub-rede do Tailscale via
 firewall — alerta sobre o firewall ou o link de casa caindo não chega; heartbeat
 externo é passo futuro. O `Watchdog` vai para um receptor nulo de propósito.
 
-⚠️ Por último vem `inventario-diretorio`, que não é sobre template: prova que
+⚠️ `inventario-diretorio` não é sobre template: prova que
 `-i <diretório>` lê o inventário REAL. O Ansible traz `.ini` na lista de
 extensões que ignora ao varrer um diretório, então a forma diretório pulava o
 `hosts.ini` e parseava o `hosts.ini.example` — o playbook do firewall casava

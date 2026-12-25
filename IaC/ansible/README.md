@@ -6,6 +6,8 @@ Este diretório centraliza toda a automação de **Infraestrutura como Código (
 
 ## 📂 Estrutura Modular: Inventários, Playbooks & Tasks
 
+Árvore resumida: `tasks/`, `templates/`, `tests/` e `group_vars/` têm mais arquivos do que os listados; os de `tests/` são chamados pelos alvos do `make help`.
+
 ```text
 ansible/
 ├── README.md                  # Este arquivo (Guia de uso e comandos)
@@ -42,7 +44,7 @@ ansible/
 ├── tasks/
 │   ├── docker_user_rules.yml  # Regras na chain DOCKER-USER: publish de porta ignora o UFW
 │   ├── portainer_login.yml    # Task reutilizável de Login & Token JWT na API do Portainer
-│   ├── portainer_stack.yml    # Create-or-update de stack via API (usada por 02, 04 e 05)
+│   ├── portainer_stack.yml    # Create-or-update de stack via API (usada por 02, 03, 04 e 05)
 │   └── validate_vault.yml     # Exige que os segredos existam antes de provisionar
 ├── templates/
 │   ├── network/
@@ -61,22 +63,26 @@ ansible/
 │   └── expected/               # Diff aprovado por fase, comparado byte a byte (ver expected/README.md)
 └── playbooks/
     ├── 00-node-bootstrap.yml     # Ponte root -> usuário de automação, contra CT recém-criado
+    ├── 00-proxmox-api-token.yml  # Usuário, role e token de API do Terraform, em cada nó
     ├── 00-proxmox-setup.yml      # Setup do host Proxmox VE
     ├── 00-omv-setup.yml          # Setup do NAS OpenMediaVault
     ├── 01-bootstrap-os.yml       # Setup do SO, Docker CE, UFW, Fail2ban e diretórios /srv
     ├── 02-bootstrap-cluster.yml  # Swarm + Portainer Native + Traefik Ingress (Bootstrap Base)
-    ├── 03-stack-monitoring.yml   # Deploy de Observabilidade (Grafana/Loki/Prometheus/Alloy/Statping)
+    ├── 03-stack-monitoring.yml   # Deploy de Observabilidade (Grafana/Loki/Prometheus/Alloy/Alertmanager/ntfy)
     ├── 04-stack-management.yml  # Deploy de Gestão & Finanças (Securo)
     ├── 05-stack-utilities.yml   # Deploy de Utilitários (Cronicle/Linkwarden/Stirling-PDF/ByteStash/IT-Tools)
     ├── 06-backup.yml            # Backup agendado dos convidados do Proxmox que sustentam o Swarm
+    ├── 07-nut-ups.yml           # Nobreak (NUT): driver no nó com o cabo USB, upsmon nos demais
+    ├── 08-gpu-host.yml          # Host de GPU sob demanda (fora do site.yml)
+    ├── 09-orca-host.yml         # CT do Orca (fora do site.yml)
+    ├── 10-hermes-host.yml       # CT do Hermes (fora do site.yml)
     └── network/
-        ├── 01-opnsense-setup.yml # Provisionamento do firewall (só roda contra o inventário de prod)
-        └── 02-openwrt-setup.yml  # Provisionamento do AP/roteador Wi-Fi
+        ├── 01-opnsense-setup.yml   # Provisionamento do firewall (só roda contra o inventário de prod)
+        ├── 02-openwrt-setup.yml    # Provisionamento do AP/roteador Wi-Fi
+        ├── 02-openwrt-exporter.yml # Exportador de métricas do AP
+        ├── 02-openwrt-nfc.yml      # NFC da rede de visitantes
+        └── 02-openwrt-upgrade.yml  # Upgrade do firmware do AP (owut)
 ```
-
-> `03-stack-monitoring.yml` ainda não foi migrado para `tasks/portainer_stack.yml` — continua
-> com os blocos antigos de `POST .../create/swarm/repository` aceitando `[200, 409, 500]` como
-> sucesso. A migração é acompanhada no backlog de hardening, mantido fora do versionamento.
 
 ### Por que `group_vars/` vive dentro do inventário
 
