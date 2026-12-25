@@ -39,7 +39,7 @@ Varre a mensagem pelos padrões sensíveis e exige Conventional Commits: `feat`,
 | `render-*` | renderiza templates de OPNsense, OpenWrt, Proxmox, Traefik e monitoramento e confere o resultado |
 | `gates-*` | invariantes por sistema: ordem de aplicação, identidade dos equipamentos, VPN, alertas, hosts fora do Swarm, higiene |
 
-Cada alvo tem descrição em `make help`. Na máquina local, parte das verificações é pulada com aviso quando a ferramenta não está instalada; `render-opnsense` exige `xmllint`.
+Cada alvo tem descrição no comentário `##` da própria linha no `Makefile`; `make help` lista os que não têm dígito no nome. Na máquina local, parte das verificações é pulada com aviso quando a ferramenta não está instalada; `render-opnsense` exige `xmllint`.
 
 `make secrets` roda betterleaks e `.githooks/scan-tree.sh`. Não faz parte do `make check`.
 
@@ -51,4 +51,4 @@ Cada alvo tem descrição em `make help`. Na máquina local, parte das verifica�
 | `commits` | somente em PR; aplica o `commit-msg` a cada commit |
 | `conclusion` | agrega o resultado em um único check |
 
-O workflow começa com `permissions: {}`. As imagens das ferramentas usadas pelo `Makefile` são fixadas por digest.
+O workflow começa com `permissions: {}`. As imagens de betterleaks, actionlint, zizmor e tflint usadas pelo `Makefile` são fixadas por digest; `validate-alloy` usa a imagem do Alloy com a tag do compose.

@@ -439,7 +439,7 @@ make check     # o mesmo conjunto que a CI roda
 ```
 
 A lista exata e a ordem de `make check` são as dependências do alvo `check` no
-[`Makefile`](./Makefile) (cada alvo tem descrição em `make help`); abaixo, só os
+[`Makefile`](./Makefile) (cada alvo tem descrição no comentário `##` da própria linha); abaixo, só os
 que precisam do motivo escrito. Começa por `lint` (yamllint, `ansible-lint`,
 `shellcheck`, `terraform fmt`, actionlint e zizmor), `validate-tf`, `validate-compose`, `validate-ansible`,
 `validate-patterns` (a forma dos dois arquivos de padrões),

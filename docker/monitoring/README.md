@@ -104,7 +104,7 @@ coleta, guarda ou desenha.
 | `grafana` | desenha | não |
 | `alertmanager` | agrupa e roteia os alertas do Prometheus para o ntfy | não |
 | `ntfy` | entrega a notificação ao celular (atrás do Traefik, só para `traefik_ntfy_cidrs`) | não |
-| `loki` | guarda log | não |
+| `loki` | guarda log | de si mesmo |
 | `alloy` | coleta log e empurra para o Loki | não |
 | `cadvisor` | métrica de contêiner do nó do Swarm | **sim** |
 | `node_exporter` | sistema operacional do nó do Swarm (contêiner) | **sim** |

@@ -465,7 +465,8 @@ ssh <no-primario> /usr/local/bin/upsc nobreak@localhost
 
 Os três ficam fora de `site.yml` e não estão no grupo `homelab`. Antes de cada
 um, preencha o `group_vars/<grupo>/99-local.yml` do host e declare o grupo no
-`hosts.ini`; os defaults versionados são `TROCAR`.
+`hosts.ini`. No Orca e no Hermes os defaults versionados são `TROCAR`; na GPU
+são valores de exemplo, e `gpu_mac` não tem default.
 
 ### CT do Orca
 

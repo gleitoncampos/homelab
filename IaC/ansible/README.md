@@ -63,6 +63,7 @@ ansible/
 │   └── expected/               # Diff aprovado por fase, comparado byte a byte (ver expected/README.md)
 └── playbooks/
     ├── 00-node-bootstrap.yml     # Ponte root -> usuário de automação, contra CT recém-criado
+    ├── 00-proxmox-api-token.yml  # Usuário, role e token de API do Terraform, em cada nó
     ├── 00-proxmox-setup.yml      # Setup do host Proxmox VE
     ├── 00-omv-setup.yml          # Setup do NAS OpenMediaVault
     ├── 01-bootstrap-os.yml       # Setup do SO, Docker CE, UFW, Fail2ban e diretórios /srv
