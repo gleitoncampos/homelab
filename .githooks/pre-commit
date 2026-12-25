@@ -22,7 +22,8 @@ skip()  { printf '  \033[90m–\033[0m %s\n' "$1"; }
 
 # Só arquivos adicionados/copiados/modificados/renomeados no índice.
 mapfile -t STAGED < <(git diff --cached --name-only --diff-filter=ACMR)
-[[ ${#STAGED[@]} -eq 0 ]] && exit 0
+# Commit só com remoção não lista nada acima, mas na main continua barrado.
+[[ ${#STAGED[@]} -eq 0 ]] && exec bash .githooks/higiene.sh --staged
 
 staged_matching() { # staged_matching <regex-de-caminho>
   printf '%s\n' "${STAGED[@]}" | grep -E "$1" || true
@@ -72,6 +73,13 @@ if forb="$(staged_matching "$FORBIDDEN")" && [[ -n "$forb" ]]; then
   bad "arquivo proibido no índice:"; printf '%s\n' "$forb" | sed 's/^/      /'
 else
   ok "nenhum arquivo proibido"
+fi
+
+# Chave privada pelo conteúdo, arquivo grande, marcador de conflito e branch.
+if out="$(bash "$REPO/.githooks/higiene.sh" --staged 2>&1)"; then
+  ok "higiene: sem chave privada, arquivo grande, conflito nem commit na main"
+else
+  bad "higiene:"; printf '%s\n' "$out" | head -20 | sed 's/^/      /'
 fi
 
 # Regras genéricas (token e chave de provedor) que os padrões acima não cobrem.
