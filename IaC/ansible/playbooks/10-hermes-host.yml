@@ -171,9 +171,10 @@
         mode: "0755"
       tags: [hermes]
 
-    # Marcador da versão instalada, gravado só DEPOIS do instalador: versão
-    # diferente (ou instalação que falhou) tira o launcher e o `creates:` deixa
-    # o instalador rodar de novo.
+    # Reinstala (tira o launcher e o `creates:` deixa o instalador rodar) quando
+    # o HEAD real do checkout sai do commit fixado (`hermes update`, app, agente)
+    # ou o marcador, gravado só DEPOIS do instalador, não bate (instalação que
+    # falhou). Tudo sob o home é do agente: roda como ele, nunca como root.
     - name: Ler a versão do Hermes já instalada
       ansible.builtin.slurp:
         src: "{{ hermes_iac_dir }}/versao"
@@ -181,11 +182,26 @@
       failed_when: false
       tags: [hermes]
 
+    - name: Ler o commit do checkout do Hermes  # noqa: command-instead-of-module
+      ansible.builtin.command:
+        cmd: git -C {{ hermes_home }}/.hermes/hermes-agent rev-parse HEAD
+      register: _hermes_head
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      become: true
+      become_user: "{{ hermes_usuario }}"
+      tags: [hermes]
+
     - name: Remover o launcher quando a versão muda
       ansible.builtin.file:
         path: "{{ hermes_home }}/.local/bin/hermes"
         state: absent
-      when: (_hermes_marcador.content | default('') | b64decode | trim) != hermes_versao
+      when: >-
+        _hermes_head.stdout | default('') != hermes_versao
+        or (_hermes_marcador.content | default('') | b64decode | trim) != hermes_versao
+      become: true
+      become_user: "{{ hermes_usuario }}"
       tags: [hermes]
 
     - name: Instalar o Hermes como o usuário do Hermes
@@ -217,6 +233,8 @@
         owner: "{{ hermes_usuario }}"
         group: "{{ hermes_usuario }}"
         mode: "0600"
+      become: true
+      become_user: "{{ hermes_usuario }}"
       notify: Reiniciar o hermes
       tags: [hermes]
 
@@ -232,6 +250,8 @@
         owner: "{{ hermes_usuario }}"
         group: "{{ hermes_usuario }}"
         mode: "0600"
+      become: true
+      become_user: "{{ hermes_usuario }}"
       no_log: true
       diff: false
       notify: Reiniciar o hermes
@@ -323,8 +343,8 @@
         mode: "0755"
       tags: [orca_cli]
 
-    # ~/.hermes/skills é do agente: como root, um symlink plantado ali daria ao
-    # usuário do Hermes o alvo (ex.: /etc). As duas rodam como ele.
+    # Como as demais tasks sob o home: como root, um symlink plantado num
+    # diretório pai daria ao usuário do Hermes o alvo (ex.: /etc).
     - name: Criar a pasta da skill do Orca no Hermes
       ansible.builtin.file:
         path: "{{ hermes_home }}/.hermes/skills/orca"

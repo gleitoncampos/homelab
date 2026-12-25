@@ -258,8 +258,12 @@ _recusa = [t for play in yaml.safe_load(playbook_txt) for t in play.get("tasks")
            if t.get("loop") == "{{ groups['hermes'] | default([]) }}" and "ansible.builtin.assert" in t]
 checar(len(_recusa) == 1, "o playbook tem um assert em loop sobre o grupo hermes")
 if len(_recusa) == 1:
-    _condicoes = [Environment().compile_expression(c) for c in _recusa[0]["ansible.builtin.assert"]["that"]]
+    _jinja = Environment()
+    # `match` é teste do Ansible, não do Jinja.
+    _jinja.tests["match"] = lambda valor, padrao: re.match(padrao, str(valor)) is not None
+    _condicoes = [_jinja.compile_expression(c) for c in _recusa[0]["ansible.builtin.assert"]["that"]]
     for _vars, _passa in (({"hermes_hostname": "TROCAR"}, False), ({}, False),
+                          ({"hermes_hostname": ""}, False), ({"hermes_hostname": "TROCAR-hostname"}, False),
                           ({"hermes_hostname": "agente"}, True)):
         checar(all(c(hostvars={"h": _vars}, item="h") for c in _condicoes) is _passa,
                f"assert do Hermes {'aceita' if _passa else 'recusa'} {_vars}")

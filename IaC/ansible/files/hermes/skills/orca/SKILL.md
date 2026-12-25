@@ -6,7 +6,8 @@ description: Criar agentes e espaços no Orca e ler as respostas
 # Orca
 
 O Orca roda em outra máquina. Daqui se usa só o cliente, o comando `orca`,
-sempre com `--environment orca` nas operações remotas. Peça `--json` e leia os
+sempre com `--environment orca` nas operações remotas (exceção:
+`orchestration send`, que usa `--on orca`). Peça `--json` e leia os
 campos indicados. O ambiente `orca` é configurado pelo operador: se ele não
 existir ou não responder, avise e pare.
 

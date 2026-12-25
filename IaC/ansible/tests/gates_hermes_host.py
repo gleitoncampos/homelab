@@ -46,6 +46,9 @@ for k in ("hermes_hostname", "hermes_vmid", "hermes_modelo", "hermes_webapp_usua
 checar(d.get("hermes_usuario") == "hermes", "hermes_usuario: hermes")
 checar(re.fullmatch(r"[0-9a-f]{64}", str(d.get("hermes_instalador_sha256", ""))) is not None,
        "sha256 do instalador fixo")
+checar(bool(d.get("hermes_versao")) and str(d.get("hermes_versao")) in str(d.get("hermes_instalador_url", "")),
+       "URL do instalador aponta para o commit fixado (hermes_versao)")
+checar("hermes_webapp_senha" not in d, "defaults sem hermes_webapp_senha em claro")
 segredos = ("hermes_api_key", "hermes_webapp_senha_hash", "hermes_webapp_segredo")
 checar(not any(k in d for k in segredos), "segredos fora dos defaults (só no vault)")
 exemplo_vault = ler("inventories/vault.yml.example")
@@ -169,6 +172,20 @@ if run:
     checar("--commit {{ hermes_versao }} --non-interactive --skip-browser --skip-computer-use --no-gateway-service"
            in str(cmd.get("cmd", "")), "instalador com o commit fixo e as flags")
     checar(str(cmd.get("creates", "")).endswith("/.local/bin/hermes"), "instalador idempotente (creates: launcher)")
+
+# A versão fixada é conferida contra o checkout real, não só contra o marcador.
+rp = [t for t in tasks if "rev-parse HEAD" in str(modulo(t, "command"))]
+checar(len(rp) == 1 and modulo(rp[0], "command").get("cmd") == "git -C {{ hermes_home }}/.hermes/hermes-agent rev-parse HEAD"
+       and rp[0].get("become_user") == "{{ hermes_usuario }}" and rp[0].get("changed_when") is False
+       and rp[0].get("check_mode") is False and "hermes" in (rp[0].get("tags") or []),
+       "HEAD do checkout lido como o usuário do Hermes (só leitura)")
+rm = [(i, t) for i, t in enumerate(tasks) if (modulo(t, "file") or {}).get("state") == "absent"
+      and str(modulo(t, "file").get("path", "")).endswith("/.local/bin/hermes")]
+registro = rp[0].get("register") if len(rp) == 1 else None
+checar(len(rm) == 1 and bool(registro)
+       and f"{registro}.stdout | default('') != hermes_versao" in str(rm[0][1].get("when", ""))
+       and tasks.index(rp[0]) < rm[0][0],
+       "remoção do launcher compara o HEAD real com hermes_versao")
 
 # .env
 env = [t for t in tasks if str((modulo(t, "copy") or {}).get("dest", "")).endswith("/.hermes/.env")]
@@ -324,12 +341,13 @@ checar(len(sk) == 1 and modulo(sk[0], "copy").get("dest") == "{{ hermes_home }}/
        and modulo(sk[0], "copy").get("owner") == "{{ hermes_usuario }}" and "orca_cli" in (sk[0].get("tags") or []),
        "skill copiada para ~hermes/.hermes/skills/orca/")
 
-# A pasta de skills é do agente: como root, um symlink plantado ali entregaria o alvo.
-em_skills = [t for t in pre + tasks + list(play.get("handlers") or [])
-             if any(".hermes/skills" in str(a.get(k, "")) for a in t.values() if isinstance(a, dict)
-                    for k in ("path", "dest"))]
-checar(len(em_skills) == 2 and all(t.get("become_user") == "{{ hermes_usuario }}" for t in em_skills),
-       "tasks em .hermes/skills rodam como o usuário do Hermes (become_user)")
+# O home é do agente: como root, um symlink plantado num diretório pai entregaria o alvo.
+em_home = [t for t in pre + tasks + list(play.get("handlers") or [])
+           if any(str(a.get(k, "")).startswith("{{ hermes_home }}") for a in t.values() if isinstance(a, dict)
+                  for k in ("path", "dest", "creates"))]
+como_root = [t.get("name") for t in em_home if t.get("become_user") != "{{ hermes_usuario }}"]
+checar(len(em_home) >= 6 and not como_root,
+       f"tasks sob hermes_home rodam como o usuário do Hermes (become_user); como root: {como_root}")
 
 skill = ler("files/hermes/skills/orca/SKILL.md")
 partes = skill.split("---\n", 2)
