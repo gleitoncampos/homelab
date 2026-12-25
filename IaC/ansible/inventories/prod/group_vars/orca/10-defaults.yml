@@ -12,10 +12,10 @@ orca_usuario: TROCAR
 # pct config do nó).
 orca_hostname: TROCAR
 orca_porta: 6768
-orca_versao: "1.4.295"
+orca_versao: "1.4.322"
 # sha256 do AppImage da versão acima (digest publicado pelo GitHub nos assets
 # da release). Trocar a versão exige trocar o sha256 junto.
-orca_appimage_sha256: "9efae87d29d637f9bd73402bd014f1d2d69a183659a18aafc5fa7601988903dc"
+orca_appimage_sha256: "11fe148ebedfad413bc28fe1a959debd5c369941c6a472a574f313761e2b6082"
 # CLIs dos agentes (npm global, tag ferramentas), versões fixas do registro
 # npm em 10/12/2026. Trocar aqui para atualizar; o login é manual.
 orca_claude_code_versao: "2.1.332"
