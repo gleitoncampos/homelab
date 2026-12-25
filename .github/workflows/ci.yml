@@ -46,6 +46,12 @@ jobs:
         with:
           python-version: '3.12'
 
+      # Sem o wrapper: ele é um script Node que intercepta a saída e o código de
+      # retorno do `terraform` chamado pelo Makefile.
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
       - name: Instalar ferramentas
         run: |
           python -m pip install --upgrade pip

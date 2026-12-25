@@ -204,6 +204,18 @@ if tfs="$(staged_matching '\.tf$')" && [[ -n "$tfs" ]] && command -v terraform >
     && ok "terraform fmt" || bad "terraform fmt — rode 'terraform fmt -recursive'"
 fi
 
+if staged_matching '^IaC/terraform/' | grep -q .; then
+  if command -v terraform >/dev/null && command -v docker >/dev/null; then
+    if out="$(make -s validate-tf 2>&1)"; then
+      ok "terraform validate e tflint limpos"
+    else
+      bad "validate-tf:"; printf '%s\n' "$out" | head -20 | sed 's/^/      /'
+    fi
+  else
+    skip "terraform ou docker ausente; validate e tflint não rodaram"
+  fi
+fi
+
 if staged_matching '^\.github/workflows/' | grep -q .; then
   if command -v docker >/dev/null; then
     if out="$(make -s lint-workflows 2>&1)"; then
