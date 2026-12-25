@@ -23,29 +23,33 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Só leitura. A CI valida; ela não escreve no repositório nem publica nada.
-permissions:
-  contents: read
+# Nada por padrão: cada job pede o que precisa, e nenhum passa de leitura. A CI
+# valida; ela não escreve no repositório nem publica nada.
+permissions: {}
 
 jobs:
   check:
     name: Lint e validação
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           # `git ls-files` no Makefile precisa do índice, que o checkout raso
           # já entrega. Histórico completo não é necessário aqui.
           fetch-depth: 1
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
 
       - name: Instalar ferramentas
         run: |
           python -m pip install --upgrade pip
-          pip install ansible-core ansible-lint yamllint
+          pip install ansible-core ansible-lint yamllint bcrypt
           ansible-galaxy collection install -r IaC/ansible/requirements.yml
           # libxml2-utils: fornece o xmllint que o alvo render-opnsense exige
           # (Makefile) — sem ele, o alvo falha DURO em vez de pular, por
@@ -53,7 +57,14 @@ jobs:
           sudo apt-get update && sudo apt-get install -y shellcheck libxml2-utils
 
       - name: Lint e validação
-        run: make check
+        env:
+          ANSIBLE_VAULT_PASSWORD_FILE: ${{ runner.temp }}/vault-pass
+        # Senha falsa de propósito: nenhum arquivo cifrado é rastreado, o vault
+        # é gitignorado e a senha só satisfaz o `vault_password_file` do
+        # ansible.cfg.
+        run: |
+          printf 'ci-sem-vault\n' > "$RUNNER_TEMP/vault-pass"
+          make check
 
       # Roda por último e separado: é o passo cuja falha exige ação diferente
       # das outras — não é "corrija o estilo", é "isto não pode ser publicado".
@@ -71,12 +82,14 @@ jobs:
     # Só em PR: em push direto os commits já passaram pelo hook local, e aqui
     # não há base estável contra a qual enumerá-los.
     if: github.event_name == 'pull_request'
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Validar mensagem de cada commit do PR
         env:
@@ -94,3 +107,31 @@ jobs:
             fi
           done < <(git rev-list "$BASE..$HEAD")
           exit $fail
+
+  # Check único que resume os demais: é o que a proteção de branch exige, e
+  # assim job novo entra só no `needs` daqui.
+  conclusion:
+    name: conclusion
+    runs-on: ubuntu-latest
+    needs: [check, commits]
+    # Sem `always()`, uma falha no `needs` pularia este job, e check pulado
+    # conta como aprovado.
+    if: always()
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Conferir o resultado dos jobs
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        # `skipped` passa porque o `commits` é pulado fora de PR.
+        run: |
+          echo "resultados: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success | skipped) ;;
+              *)
+                echo "::error::job com resultado $result"
+                exit 1
+                ;;
+            esac
+          done
