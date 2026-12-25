@@ -6,6 +6,7 @@ Trava o que a Tarefa 3 (playbook do Orca) consome: o CT do Orca fica FORA do gru
 sem dado real. `orca_arquivos_locais` lista os arquivos ignorados pelo git que
 viram symlink no worktree; os segredos do repo têm de estar nela.
 """
+import json
 import re
 import sys
 from pathlib import Path
@@ -123,6 +124,19 @@ checar("mnt-homelab" not in unit and "RequiresMountsFor" not in unit, "unit: sem
 # journal (link de pareamento é segredo)
 checar(not re.search(r"journalctl|systemctl\s+status|orca-serve.*(log|journal)", texto_pb),
        "nenhuma task lê o journal do orca-serve")
+
+# Claude Code instalado como root (npm global): o autoupdate do usuário falha
+# sem escrita em /usr/local. Versão só pelo orca_claude_code_versao.
+ms = [t for t in tasks if str((modulo(t, "copy") or {}).get("dest", "")) == "/etc/claude-code/managed-settings.json"]
+checar(len(ms) == 1, "managed-settings.json do Claude Code entregue por task copy")
+if ms:
+    c = modulo(ms[0], "copy")
+    cont = c.get("content")
+    cont = json.loads(cont) if isinstance(cont, str) else cont
+    checar(isinstance(cont, dict) and (cont.get("env") or {}).get("DISABLE_AUTOUPDATER") == "1",
+           "managed-settings: env.DISABLE_AUTOUPDATER = \"1\"")
+    checar("ferramentas" in (ms[0].get("tags") or []), "managed-settings na tag ferramentas")
+    checar(str(c.get("mode", "")) == "0644" and c.get("owner") == "root", "managed-settings root:0644")
 
 # versão fixa e instalação com sha256
 checar(re.search(r"\blatest\b", texto_pb) is None, "playbook sem `latest`")

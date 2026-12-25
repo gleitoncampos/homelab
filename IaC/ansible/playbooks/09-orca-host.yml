@@ -193,6 +193,27 @@
         global: true
       tags: [ferramentas]
 
+    # O npm global é do root: o autoupdate do Claude Code, rodando como o
+    # usuário, falha sem escrita em /usr/local e avisa a cada sessão. A versão
+    # muda só pelo orca_claude_code_versao.
+    - name: Criar o diretório de política do Claude Code
+      ansible.builtin.file:
+        path: /etc/claude-code
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [ferramentas]
+
+    - name: Desligar o autoupdate do Claude Code (versão fixa pelo IaC)
+      ansible.builtin.copy:
+        dest: /etc/claude-code/managed-settings.json
+        content: '{"env": {"DISABLE_AUTOUPDATER": "1"}}'
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [ferramentas]
+
     - name: Instalar o Codex (npm global, versão fixa)
       community.general.npm:
         name: "@openai/codex"
