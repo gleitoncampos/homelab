@@ -389,7 +389,7 @@ if all(_portainer_tasks) and shutil.which("ansible-playbook"):
                 tasks = [{"name": "Canário de rede", "ansible.builtin.uri": {"url": "http://127.0.0.1:9/"},
                           "check_mode": False}]
             jogo = [{"hosts": "localhost", "connection": "local", "gather_facts": False,
-                     "vars": {"portainer_admin_password": "senha-sintetica"}, "tasks": tasks}]
+                     "vars": {"portainer_admin_password": "senha-sintetica"}, "tasks": tasks}]  # betterleaks:allow: valor sintético de teste
             play = pasta / "jogo.yml"
             play.write_text(yaml.safe_dump(jogo, allow_unicode=True), encoding="utf-8")
             env = dict(os.environ, ANSIBLE_CONFIG=str(pasta / "inexistente.cfg"), ANSIBLE_NOCOLOR="1",

@@ -3,7 +3,20 @@
   "extends": [
     "config:recommended",
     ":dependencyDashboard",
-    ":semanticCommits"
+    ":semanticCommits",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "minimumReleaseAge": "7 days",
+  "customManagers": [
+    {
+      "description": "Imagens de ferramenta fixadas no Makefile (X_IMAGE := repo:tag@sha256:...): atualiza tag e digest juntos.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": [
+        "_IMAGE\\s*:=\\s*(?<depName>[^\\s:@]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    }
   ],
   "timezone": "America/Sao_Paulo",
   "schedule": ["* 0-6 * * 6"],
@@ -15,6 +28,11 @@
   "separateMinorPatch": false,
   "rangeStrategy": "pin",
   "packageRules": [
+    {
+      "description": "GHCR e Quay não informam data de publicação: sem isto, o minimumReleaseAge segura essas imagens para sempre, inclusive atualização de digest.",
+      "matchDatasources": ["docker"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
     {
       "description": "Catálogo não está no ar: só vira PR depois de você aprovar no dashboard. São 22 stacks paradas, e PR de serviço que não roda é o ruído que faz a lista inteira ser ignorada.",
       "matchFileNames": ["docker/_catalog/**"],

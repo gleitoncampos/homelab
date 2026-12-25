@@ -20,9 +20,10 @@ ok()    { printf '  \033[32m✓\033[0m %s\n' "$1"; }
 bad()   { printf '  \033[31m✗\033[0m %s\n' "$1"; FAIL=1; }
 skip()  { printf '  \033[90m–\033[0m %s\n' "$1"; }
 
-# Só arquivos adicionados/copiados/modificados/renomeados no índice.
-mapfile -t STAGED < <(git diff --cached --name-only --diff-filter=ACMR)
-[[ ${#STAGED[@]} -eq 0 ]] && exit 0
+# Só arquivos adicionados/copiados/modificados/renomeados ou de tipo trocado no índice.
+mapfile -t STAGED < <(git diff --cached --name-only --diff-filter=ACMRT)
+# Commit só com remoção não lista nada acima, mas na main continua barrado.
+[[ ${#STAGED[@]} -eq 0 ]] && exec bash .githooks/higiene.sh --staged
 
 staged_matching() { # staged_matching <regex-de-caminho>
   printf '%s\n' "${STAGED[@]}" | grep -E "$1" || true
@@ -54,7 +55,7 @@ else
       # próprios padrões. Ver o cabeçalho de secret-patterns.txt.
       [[ -n "${P_EXEMPT// }" ]] && grep -qE "$P_EXEMPT" <<<"$f" && continue
       # Só as linhas ADICIONADAS deste arquivo.
-      hits="$(git diff --cached -U0 --diff-filter=ACMR -- "$f" \
+      hits="$(git diff --cached -U0 --diff-filter=ACMRT -- "$f" \
               | grep -E '^\+[^+]' | grep -iE -e "$P_REGEX" || true)"
       if [[ -n "$hits" ]]; then
         bad "$P_LABEL — em $f"
@@ -72,6 +73,24 @@ if forb="$(staged_matching "$FORBIDDEN")" && [[ -n "$forb" ]]; then
   bad "arquivo proibido no índice:"; printf '%s\n' "$forb" | sed 's/^/      /'
 else
   ok "nenhum arquivo proibido"
+fi
+
+# Chave privada pelo conteúdo, arquivo grande, marcador de conflito e branch.
+if out="$(bash "$REPO/.githooks/higiene.sh" --staged 2>&1)"; then
+  ok "higiene: sem chave privada, arquivo grande, conflito nem commit na main"
+else
+  bad "higiene:"; printf '%s\n' "$out" | head -20 | sed 's/^/      /'
+fi
+
+# Regras genéricas (token e chave de provedor) que os padrões acima não cobrem.
+if command -v docker >/dev/null; then
+  if out="$(make -s secrets-betterleaks-staged 2>&1)"; then
+    ok "betterleaks sem achado no índice"
+  else
+    bad "betterleaks:"; printf '%s\n' "$out" | head -20 | sed 's/^/      /'
+  fi
+else
+  skip "docker ausente; betterleaks não rodou"
 fi
 
 # ---------------------------------------------------------------------------
@@ -202,6 +221,30 @@ fi
 if tfs="$(staged_matching '\.tf$')" && [[ -n "$tfs" ]] && command -v terraform >/dev/null; then
   (cd IaC/terraform/proxmox && terraform fmt -check -recursive >/dev/null 2>&1) \
     && ok "terraform fmt" || bad "terraform fmt — rode 'terraform fmt -recursive'"
+fi
+
+if staged_matching '^IaC/terraform/' | grep -q .; then
+  if command -v terraform >/dev/null && command -v docker >/dev/null; then
+    if out="$(make -s validate-tf 2>&1)"; then
+      ok "terraform validate e tflint limpos"
+    else
+      bad "validate-tf:"; printf '%s\n' "$out" | head -20 | sed 's/^/      /'
+    fi
+  else
+    skip "terraform ou docker ausente; validate e tflint não rodaram"
+  fi
+fi
+
+if staged_matching '^\.github/workflows/' | grep -q .; then
+  if command -v docker >/dev/null; then
+    if out="$(make -s lint-workflows 2>&1)"; then
+      ok "actionlint e zizmor limpos"
+    else
+      bad "lint-workflows:"; printf '%s\n' "$out" | head -20 | sed 's/^/      /'
+    fi
+  else
+    skip "docker ausente; workflows não validados"
+  fi
 fi
 
 # ---------------------------------------------------------------------------

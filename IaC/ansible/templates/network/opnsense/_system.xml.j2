@@ -37,7 +37,7 @@
       <password>{{ opnsense_admin_password_hash }}</password>
 {% elif campo == 'name' and u.uuid == '40e072b0-592e-46ca-ba17-1711e29d8433' %}
       <name>{{ opnsense_admin_username }}</name>
-{% elif campo == 'authorizedkeys' and u.uuid == '40e072b0-592e-46ca-ba17-1711e29d8433' %}
+{% elif campo == 'authorizedkeys' and u.uuid == '40e072b0-592e-46ca-ba17-1711e29d8433' %}{# betterleaks:allow: comparação de uuid, não é chave #}
       <authorizedkeys>{{ opnsense_admin_authorizedkeys_b64 }}</authorizedkeys>
 {% elif campo == 'descr' and u.uuid == '40e072b0-592e-46ca-ba17-1711e29d8433' %}
       <descr>{{ opnsense_admin_fullname | default('Administrator') }}</descr>

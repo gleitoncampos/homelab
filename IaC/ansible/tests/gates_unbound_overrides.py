@@ -11,6 +11,7 @@ task antes de qualquer escrita.
 O teste extrai a task REAL do playbook, pelo nome, e roda com o ansible: quem
 sabotar a condição ou apagar a task faz o teste falhar.
 """
+import os
 import subprocess
 import sys
 import tempfile
@@ -53,7 +54,7 @@ def roda(task, overrides):
         r = subprocess.run(
             ["ansible-playbook", str(pb), "-i", "localhost,"],
             capture_output=True, text=True, cwd=tmp,
-            env={"ANSIBLE_CONFIG": str(cfg), "PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": tmp},
+            env={"ANSIBLE_CONFIG": str(cfg), "PATH": os.environ["PATH"], "HOME": tmp},
         )
         return r.returncode, r.stdout + r.stderr
 
