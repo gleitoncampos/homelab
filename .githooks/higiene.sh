@@ -64,7 +64,7 @@ confere_tamanho() { # confere_tamanho <caminho> <bytes>
 if [[ "$MODO" == --staged ]]; then
   [[ "$(git symbolic-ref --short -q HEAD || true)" != main ]] \
     || falha "commit na main: crie uma branch (git switch -c <nome>)"
-  git diff --cached --name-only --diff-filter=ACMR --ignore-submodules=all -z >"$TMP/lista"
+  git diff --cached --name-only --diff-filter=ACMRT --ignore-submodules=all -z >"$TMP/lista"
 else
   git ls-files -z --deduplicate >"$TMP/lista"
 fi

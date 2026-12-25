@@ -20,8 +20,8 @@ ok()    { printf '  \033[32m✓\033[0m %s\n' "$1"; }
 bad()   { printf '  \033[31m✗\033[0m %s\n' "$1"; FAIL=1; }
 skip()  { printf '  \033[90m–\033[0m %s\n' "$1"; }
 
-# Só arquivos adicionados/copiados/modificados/renomeados no índice.
-mapfile -t STAGED < <(git diff --cached --name-only --diff-filter=ACMR)
+# Só arquivos adicionados/copiados/modificados/renomeados ou de tipo trocado no índice.
+mapfile -t STAGED < <(git diff --cached --name-only --diff-filter=ACMRT)
 # Commit só com remoção não lista nada acima, mas na main continua barrado.
 [[ ${#STAGED[@]} -eq 0 ]] && exec bash .githooks/higiene.sh --staged
 
@@ -55,7 +55,7 @@ else
       # próprios padrões. Ver o cabeçalho de secret-patterns.txt.
       [[ -n "${P_EXEMPT// }" ]] && grep -qE "$P_EXEMPT" <<<"$f" && continue
       # Só as linhas ADICIONADAS deste arquivo.
-      hits="$(git diff --cached -U0 --diff-filter=ACMR -- "$f" \
+      hits="$(git diff --cached -U0 --diff-filter=ACMRT -- "$f" \
               | grep -E '^\+[^+]' | grep -iE -e "$P_REGEX" || true)"
       if [[ -n "$hits" ]]; then
         bad "$P_LABEL — em $f"
