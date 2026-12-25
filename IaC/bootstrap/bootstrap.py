@@ -1217,6 +1217,7 @@ def render_tfvars(resp: dict, seg: dict, ssh_pub: str) -> str:
         return f"{v}/{cidr}" if v else ""
 
     orca = resp.get("orca") or {}
+    hermes = resp.get("hermes") or {}
 
     return f"""\
 # Gerado por IaC/bootstrap/bootstrap.py em {date.today().isoformat()}
@@ -1253,6 +1254,10 @@ orca_node_ip           = "{ip("orca")}"
 # grupo orca). Sem resposta, 0 e "" falham na validation do variables.tf.
 orca_vm_id             = {orca.get("vmid", 0)}
 orca_hostname          = "{orca.get("hostname", "")}"
+hermes_node_ip         = "{ip("hermes")}"
+# CT do Hermes: mesma regra do Orca.
+hermes_vm_id           = {hermes.get("vmid", 0)}
+hermes_hostname        = "{hermes.get("hostname", "")}"
 swarm_gateway          = "{alvo["gateway"]}"
 """
 

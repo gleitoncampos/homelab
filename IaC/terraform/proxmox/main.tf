@@ -790,3 +790,83 @@ resource "proxmox_virtual_environment_container" "orca_node" {
     ignore_changes = [mount_point, hook_script_file_id, features] # features: do Ansible (docker_ct)
   }
 }
+
+# ------------------------------------------------------------------------------
+# CT do Hermes: CT descartável do Hermes Agent, sem Docker, sem bind mount
+# ------------------------------------------------------------------------------
+#
+# Irmão do CT do Orca, no nó secundário. CT NOVO: confirme o VMID com `pvesh get
+# /cluster/resources` antes do primeiro apply. Repo público: VMID e hostname
+# reais só no terraform.tfvars (hermes_vm_id, hermes_hostname).
+resource "proxmox_virtual_environment_container" "hermes_node" {
+  node_name = var.proxmox_node_secondary
+  provider  = proxmox.secondary
+  vm_id     = var.hermes_vm_id
+
+  unprivileged = true
+
+  initialization {
+    hostname = var.hermes_hostname
+
+    ip_config {
+      ipv4 {
+        address = var.hermes_node_ip
+        gateway = var.swarm_gateway
+      }
+    }
+
+    dns {
+      domain  = var.guest_search_domain
+      servers = [var.swarm_gateway]
+    }
+
+    user_account {
+      keys = [var.ssh_public_key]
+    }
+  }
+
+  cpu {
+    cores = var.hermes_node_cores
+  }
+
+  memory {
+    dedicated = var.hermes_node_memory
+    swap      = var.hermes_node_swap
+  }
+
+  # O systemd do Debian 13 em CT não privilegiado precisa de nesting, e o token
+  # aceita `nesting` nesse tipo de CT. Sem keyctl: não há Docker.
+  features {
+    nesting = true
+  }
+
+  network_interface {
+    name    = "eth0"
+    bridge  = var.network_bridge
+    vlan_id = var.vlan_homelab
+  }
+
+  disk {
+    datastore_id = var.vm_datastore_id
+    size         = var.hermes_node_disk_size
+  }
+
+  operating_system {
+    template_file_id = proxmox_download_file.lxc_template_secondary.id
+    type             = "debian"
+  }
+
+  started = true
+
+  # Mesma ordem/tempo de desligamento dos CTs do nó secundário (ver CT 210).
+  startup {
+    order      = 3
+    down_delay = 30
+  }
+
+  # `started` fora do controle do Terraform depois do primeiro apply: um apply
+  # não religa o CT que alguém desligou de propósito.
+  lifecycle {
+    ignore_changes = [started]
+  }
+}

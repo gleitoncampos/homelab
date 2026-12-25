@@ -333,3 +333,62 @@ variable "orca_node_disk_size" {
   description = "Disco (GB) do CT do Orca. Divide o thin pool de ~54 GB do nó secundário."
   default     = 24
 }
+
+# ------------------------------------------------------------------------------
+# CT do Hermes (Hermes Agent)
+# ------------------------------------------------------------------------------
+
+# Repo público: sem default, o valor real vive só no terraform.tfvars.
+variable "hermes_vm_id" {
+  type        = number
+  description = "VMID do CT do Hermes. Sem default: obrigatório no terraform.tfvars."
+
+  validation {
+    condition     = var.hermes_vm_id >= 100 && floor(var.hermes_vm_id) == var.hermes_vm_id
+    error_message = "hermes_vm_id tem de ser o VMID inteiro (>= 100) do CT do Hermes, no terraform.tfvars."
+  }
+}
+
+variable "hermes_hostname" {
+  type        = string
+  description = "Hostname do CT do Hermes. Sem default: obrigatório no terraform.tfvars."
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9-]*$", var.hermes_hostname))
+    error_message = "hermes_hostname tem de ser um hostname (minúsculas, dígitos e hífen), no terraform.tfvars."
+  }
+}
+
+variable "hermes_node_ip" {
+  type        = string
+  description = "IP estático (CIDR) do CT do Hermes na VLAN homelab."
+
+  validation {
+    condition     = can(cidrhost(var.hermes_node_ip, 0))
+    error_message = "hermes_node_ip tem de ser IPv4 em notação CIDR (ex.: 192.0.2.10/24)."
+  }
+}
+
+variable "hermes_node_cores" {
+  type        = number
+  description = "CPU cores do CT do Hermes."
+  default     = 2
+}
+
+variable "hermes_node_memory" {
+  type        = number
+  description = "RAM dedicada (MB) do CT do Hermes."
+  default     = 4096
+}
+
+variable "hermes_node_swap" {
+  type        = number
+  description = "Swap (MB) do CT do Hermes."
+  default     = 1024
+}
+
+variable "hermes_node_disk_size" {
+  type        = number
+  description = "Disco (GB) do CT do Hermes. Divide o thin pool de ~54 GB do nó secundário."
+  default     = 20
+}
