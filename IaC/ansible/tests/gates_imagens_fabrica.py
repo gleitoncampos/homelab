@@ -111,7 +111,7 @@ checar(len(pend) == len(set(pend)), "lista sem item repetido")
 checar(not any("@" in p for p in pend), "lista só com ref sem digest")
 checar(not any(p.startswith(FABRICA) for p in pend), "lista sem imagem da fábrica (essas passam pelo cosign)")
 lista_txt = ler("vars/imagens_pendentes_fabrica.yml")
-checar("ubuntu:24.04" in lista_txt and "08-gpu-host.yml" in lista_txt and "sem linha em branco" in lista_txt,
+checar("ubuntu:24.04" in lista_txt and "08-gpu-host.yml" in lista_txt and "nem comentário" in lista_txt,
        "cabeçalho da lista: exceção da sonda ubuntu:24.04 (08) e onde entra item novo")
 
 # --- Imagens implantadas ---
@@ -153,8 +153,11 @@ stack_txt = ler("tasks/portainer_stack.yml")
 stack = yaml.safe_load(stack_txt) or []
 # test_portainer_stack_le_o_ref_remoto: o que o Portainer sobe é o ref remoto, não o disco.
 leitura = [str(t.get("ansible.builtin.shell", "")) for t in stack]
-checar(any("fetch --quiet" in c and "show FETCH_HEAD:" in c for c in leitura),
-       "portainer_stack.yml lê o compose com fetch + show FETCH_HEAD:")
+# O SHA sai de FETCH_HEAD no MESMO shell do fetch e o show lê por ele: um fetch concorrente
+# no checkout entre duas tasks trocaria o FETCH_HEAD (o SHA não seria o do compose lido).
+checar(any("fetch --quiet" in c and 'sha=$(git -C {{ playbook_dir | quote }} rev-parse FETCH_HEAD)' in c
+           and 'echo "$sha"' in c and 'show "$sha":' in c and "show FETCH_HEAD" not in c for c in leitura),
+       "portainer_stack.yml lê o compose com fetch + rev-parse + show do SHA no mesmo shell")
 # A fonte é a mesma do Portainer (`stack_repo_url`); o `origin` do clone pode ser um fork.
 checar(any("fetch --quiet {{ stack_repo_url | quote }} {{ stack_repo_ref | quote }}" in c for c in leitura)
        and not any(re.search(r"\borigin\b", c) for c in leitura),
@@ -212,21 +215,32 @@ checar(all(x in msg_gitops for x in ("AutoUpdate", "GitOps updates"))
 # commit verificado; ConfigHash da resposta do POST/PUT tem de ser o SHA lido no fetch.
 revparse = [(i, t) for i, t in enumerate(stack)
             if "rev-parse FETCH_HEAD" in str(t.get("ansible.builtin.command") or t.get("ansible.builtin.shell") or "")]
-fetch = [i for i, t in enumerate(stack) if "fetch --quiet" in str(t.get("ansible.builtin.shell", ""))]
-checar(len(revparse) == 1 and bool(fetch) and fetch[0] < revparse[0][0] < min(deploys or [0])
+checar(len(revparse) == 1 and "fetch --quiet" in str(revparse[0][1].get("ansible.builtin.shell", ""))
+       and revparse[0][0] < min(deploys or [0])
        and revparse[0][1].get("delegate_to") == "localhost" and revparse[0][1].get("become") is False
-       and revparse[0][1].get("check_mode") is False and revparse[0][1].get("register") == "_sha_verificado",
-       "portainer_stack.yml captura o SHA de FETCH_HEAD (localhost, sem become, fora do check) antes do POST/PUT")
+       and revparse[0][1].get("check_mode") is False and revparse[0][1].get("register") == "_compose_remoto",
+       "portainer_stack.yml captura o SHA de FETCH_HEAD na task do fetch (localhost, sem become, fora do check)")
+divide = [t.get("ansible.builtin.set_fact") or {} for t in stack if "_sha_verificado" in (t.get("ansible.builtin.set_fact") or {})]
+checar(len(divide) == 1 and divide[0].get("_sha_verificado") == "{{ _compose_remoto.stdout_lines[0] }}"
+       and "_compose_remoto.stdout_lines[1:]" in str(divide[0].get("_compose_verificado", "")),
+       "_sha_verificado é a 1ª linha do fetch e _compose_verificado o resto (o compose do SHA)")
+checar("_compose_remoto.stdout |" not in stack_txt and stack_txt.count("_compose_verificado | from_yaml") == 2,
+       "as imagens saem de _compose_verificado, não da saída crua do fetch")
 hash_ = [(i, t) for i, t in enumerate(stack) if "_hash_implantado" in (t.get("ansible.builtin.set_fact") or {})]
 checar(len(hash_) == 1 and hash_[0][1].get("no_log") is True and bool(deploys) and hash_[0][0] > max(deploys)
        and "ConfigHash" in str(hash_[0][1]),
        "ConfigHash da stack implantada sai da resposta do POST/PUT em task com no_log: true")
 confere = [(i, t) for i, t in enumerate(stack)
-           if "_hash_implantado == _sha_verificado.stdout" in str((t.get("ansible.builtin.assert") or {}).get("that"))]
+           if "_hash_implantado == _sha_verificado" in str((t.get("ansible.builtin.assert") or {}).get("that"))]
 checar(len(confere) == 1 and bool(hash_) and confere[0][0] > hash_[0][0]
        and "_hash_implantado | length > 0" in str(confere[0][1].get("when", ""))
        and not re.search(r"portainer_stack_(create|redeploy)|portainer_stacks_list", str(confere[0][1])),
        "deploy falha se ConfigHash não vazio diferir do SHA verificado, sem tocar no objeto da stack")
+# ConfigHash é o ls-remote da ref depois do deploy, não o commit implantado: a mensagem não afirma o que rodou.
+msg_hash = str(confere[0][1]["ansible.builtin.assert"].get("fail_msg", "")) if confere else ""
+checar("implantada do commit" not in msg_hash
+       and all(x in msg_hash for x in ("aponta para", "pode estar rodando", "antes do PUT")),
+       "fail_msg do TOCTOU: ref aponta para outro commit, stack talvez não verificada, rodar de novo")
 aviso_hash = [t for t in stack if "ansible.builtin.debug" in t and "_hash_implantado | length == 0" in str(t.get("when", ""))]
 checar(len(aviso_hash) == 1, "ConfigHash vazio vira aviso (debug), não falha")
 
@@ -392,7 +406,8 @@ else:
                                 "fabrica_cosign_cmd": ["true"]}}]}]), encoding="utf-8")
         r2 = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", str(play)],
                             capture_output=True, text=True, cwd=d, env=env)
-    checar(r2.returncode != 0 and "fabrica_cosign_cmd" in r2.stdout and "tests/" in r2.stdout,
+    # Trecho só do fail_msg (o nome da task também diz "tests/").
+    checar(r2.returncode != 0 and "troca o cosign por outro comando" in r2.stdout,
            f"gancho fabrica_cosign_cmd fora de tests/ faz o play falhar (rc={r2.returncode})")
 
 sys.exit(1 if falhas else 0)

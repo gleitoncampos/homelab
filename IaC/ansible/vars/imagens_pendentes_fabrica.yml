@@ -13,8 +13,9 @@
 #
 # Fora da verificação por decisão: a sonda `ubuntu:24.04` do 08-gpu-host.yml
 # (efêmera, `docker run --rm`, só lê o nvidia-smi).
-# Item novo entra logo abaixo do comentário `# docker/<dir>/` da seção,
-# sem linha em branco: o regex do Renovate para na primeira linha em branco.
+# Item novo entra logo abaixo do comentário `# docker/<dir>/` da seção, sem
+# linha em branco nem comentário no meio: o regex do Renovate para na
+# primeira linha que não é item.
 imagens_pendentes_fabrica:
   # docker/traefik/swarm/compose.yml (02)
   - traefik:v3.6

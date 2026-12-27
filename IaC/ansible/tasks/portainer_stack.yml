@@ -162,10 +162,16 @@
 # `git -C` no diretório do playbook (dentro do repo); `become: false` para o
 # git não rodar como root no control node.
 # Shell e não o módulo `git`: ele faz clone/checkout; aqui é só fetch + show.
+# O SHA sai de FETCH_HEAD no mesmo shell e o show lê por ele: um fetch
+# concorrente no checkout troca o FETCH_HEAD, e o commit verificado (que o
+# deploy compara com o ConfigHash) tem de ser o do compose lido. A 1ª linha
+# da saída é o SHA, o resto é o compose.
 - name: "Ler o compose no ref remoto :: {{ stack_name }}"  # noqa: command-instead-of-module
   ansible.builtin.shell: >-
     git -C {{ playbook_dir | quote }} fetch --quiet {{ stack_repo_url | quote }} {{ stack_repo_ref | quote }}
-    && git -C {{ playbook_dir | quote }} show FETCH_HEAD:{{ stack_compose_path | quote }}
+    && sha=$(git -C {{ playbook_dir | quote }} rev-parse FETCH_HEAD)
+    && echo "$sha"
+    && git -C {{ playbook_dir | quote }} show "$sha":{{ stack_compose_path | quote }}
   delegate_to: localhost
   become: false
   run_once: true
@@ -175,14 +181,10 @@
 
 # O commit verificado: o Portainer clona a ponta de `stack_repo_ref` na hora do
 # deploy, e a conferência depois do POST/PUT compara com ele.
-- name: "Ler o commit do compose verificado :: {{ stack_name }}"  # noqa: command-instead-of-module
-  ansible.builtin.command: git -C {{ playbook_dir | quote }} rev-parse FETCH_HEAD
-  delegate_to: localhost
-  become: false
-  run_once: true
-  changed_when: false
-  check_mode: false
-  register: _sha_verificado
+- name: "Separar o commit e o compose verificados :: {{ stack_name }}"
+  ansible.builtin.set_fact:
+    _sha_verificado: "{{ _compose_remoto.stdout_lines[0] }}"
+    _compose_verificado: "{{ _compose_remoto.stdout_lines[1:] | join('\n') }}"
 
 - name: "Exigir image em todo serviço do compose :: {{ stack_name }}"
   ansible.builtin.assert:
@@ -194,13 +196,13 @@
     quiet: true
   vars:
     _sem_imagem: >-
-      {{ (_compose_remoto.stdout | from_yaml).services | dict2items
+      {{ (_compose_verificado | from_yaml).services | dict2items
          | rejectattr('value.image', 'defined') | map(attribute='key') | list }}
 
 - name: "Listar as imagens da stack :: {{ stack_name }}"
   ansible.builtin.set_fact:
     _imagens_stack: >-
-      {{ (_compose_remoto.stdout | from_yaml).services | dict2items
+      {{ (_compose_verificado | from_yaml).services | dict2items
          | map(attribute='value.image') | list }}
 
 - name: "Verificar as imagens da stack :: {{ stack_name }}"
@@ -339,11 +341,14 @@
 - name: "Exigir que a stack implantada seja do commit verificado :: {{ stack_name }}"
   ansible.builtin.assert:
     that:
-      - _hash_implantado == _sha_verificado.stdout
+      - _hash_implantado == _sha_verificado
+    # ConfigHash é o ls-remote da ref feito pelo Portainer, não o commit clonado:
+    # a mensagem não afirma o que está rodando.
     fail_msg: >-
-      A stack '{{ stack_name }}' foi implantada do commit {{ _hash_implantado }},
-      diferente do verificado ({{ _sha_verificado.stdout }}): a ref
-      '{{ stack_repo_ref }}' andou durante o deploy. Rode de novo.
+      A ref '{{ stack_repo_ref }}' aponta para {{ _hash_implantado }}, diferente do
+      commit verificado {{ _sha_verificado }}: a stack '{{ stack_name }}' pode estar
+      rodando compose não verificado. Rode de novo; se a verificação da nova ponta
+      reprovar, o play para antes do PUT e a stack atual segue no ar sem verificação.
     quiet: true
   when: _hash_implantado | length > 0
 
@@ -352,5 +357,5 @@
     msg: >-
       A resposta do Portainer não trouxe GitConfig.ConfigHash para a stack
       '{{ stack_name }}': não dá para confirmar que o commit implantado é o
-      verificado ({{ _sha_verificado.stdout }}).
+      verificado ({{ _sha_verificado }}).
   when: _hash_implantado | length == 0
