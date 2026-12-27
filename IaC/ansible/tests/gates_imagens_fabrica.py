@@ -164,6 +164,37 @@ aviso = str(origem[0][1]["ansible.builtin.assert"].get("fail_msg", "")) if orige
 checar(all(x in aviso for x in ("github_repo_url", "stack_compose_path", "⚠️", "APAGA", "copie")),
        "fail_msg da origem traz o caminho não destrutivo e o aviso de perda do env")
 
+# --- 02 (docker_stack do Portainer) e 08 (pull das ferramentas) ---
+def nomes(tarefas):
+    return [t.get("name", "") for t in tarefas]
+
+
+pb02 = yaml.safe_load(ler("playbooks/02-bootstrap-cluster.yml")) or []
+t02 = next((p.get("tasks") or [] for p in pb02 if str(p.get("name", "")).startswith("02.3")), [])
+# test_02_inclui_verificacao: o docker_stack lê o compose do disco do control node.
+v02 = [i for i, t in enumerate(t02)
+       if t.get("ansible.builtin.include_tasks") == "../tasks/verificar_imagens.yml"
+       and "lookup('file', docker_dir ~ '/portainer/swarm/compose.yml') | from_yaml"
+       in str((t.get("vars") or {}).get("imagens_verificar"))]
+sobe02 = "Subir a Stack do Portainer via Docker CLI/Stack Native"
+checar(len(v02) == 1 and sobe02 in nomes(t02) and v02[0] < nomes(t02).index(sobe02),
+       "02 verifica as imagens do compose do Portainer antes do docker_stack")
+
+pb08 = yaml.safe_load(ler("playbooks/08-gpu-host.yml")) or [{}]
+t08 = pb08[0].get("tasks") or []
+v08 = [(i, t) for i, t in enumerate(t08)
+       if str((t.get("ansible.builtin.include_tasks") or {}).get("file", "")).endswith("/../tasks/verificar_imagens.yml")]
+pull08 = "Baixar as imagens das ferramentas"
+# test_08_inclui_verificacao: `apply` leva a tag para dentro do include (sem ele, `--tags tools` pula tudo).
+checar(len(v08) == 1 and pull08 in nomes(t08) and v08[0][0] < nomes(t08).index(pull08)
+       and v08[0][1].get("tags") == ["tools"]
+       and (v08[0][1]["ansible.builtin.include_tasks"].get("apply") or {}).get("tags") == ["tools"],
+       "08 verifica as imagens antes do pull, com a tag tools aplicada às tasks incluídas")
+# test_08_verifica_todas_as_ferramentas: não só as de pre_pull (as outras baixam no compose up).
+checar(bool(v08) and (v08[0][1].get("vars") or {}).get("imagens_verificar")
+       == "{{ gpu_ferramentas | dict2items | map(attribute='value.image') | list }}",
+       "08 verifica todas as ferramentas, não só as de pre_pull")
+
 # --- Teste da task com Ansible (sem rede) ---
 if shutil.which("ansible-playbook") is None:
     if os.environ.get("CI"):

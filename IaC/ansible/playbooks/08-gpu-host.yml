@@ -454,6 +454,18 @@
       changed_when: true
       tags: [tools]
 
+    # Todas as ferramentas, não só as de pre_pull: as outras baixam no primeiro
+    # `compose up`, sem passar por aqui de novo. `apply` leva a tag para dentro
+    # do include (sem ele, `--tags tools` pula a verificação inteira).
+    - name: Verificar as imagens das ferramentas
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../tasks/verificar_imagens.yml"
+        apply:
+          tags: [tools]
+      vars:
+        imagens_verificar: "{{ gpu_ferramentas | dict2items | map(attribute='value.image') | list }}"
+      tags: [tools]
+
     # Sem pré-pull o primeiro `docker compose up` baixa GBs com CPU e GPU
     # ociosas, e o monitor desligaria o hulk no meio. Só as ferramentas com
     # `pre_pull: true`: o disco do hulk (~38 GB) não comporta todas as imagens.

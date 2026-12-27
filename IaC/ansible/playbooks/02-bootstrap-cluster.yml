@@ -138,6 +138,15 @@
         group: root
         mode: "0644"
 
+    # O docker_stack sobe o compose copiado acima do disco do control node:
+    # aqui o disco é a fonte certa (no portainer_stack.yml é o ref remoto).
+    - name: Verificar as imagens da Stack do Portainer
+      ansible.builtin.include_tasks: "../tasks/verificar_imagens.yml"
+      vars:
+        imagens_verificar: >-
+          {{ (lookup('file', docker_dir ~ '/portainer/swarm/compose.yml') | from_yaml).services
+             | dict2items | map(attribute='value.image') | list }}
+
     - name: Subir a Stack do Portainer via Docker CLI/Stack Native
       community.docker.docker_stack:
         name: portainer

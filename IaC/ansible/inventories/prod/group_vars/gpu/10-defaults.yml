@@ -46,8 +46,9 @@ gpu_nas_mountpoint: "/mnt/kamartaj"
 # Tag fixa de propósito: `latest` muda sob o hulk entre um boot e outro. O
 # whisper.cpp publica a `main-cuda` flutuante e uma tag por commit
 # (`main-cuda-<sha de 40>`), que não muda: é a que vale aqui (a mais recente em
-# 15/11/2026, imagem de 14/08/2026, CUDA 13.0.0). Digest não entra: o hook de
-# commit barra hex de 64 caracteres.
+# 15/11/2026, imagem de 14/08/2026, CUDA 13.0.0). Digest entra sem aspas,
+# fechando a linha: o hook de commit só aceita hex de 64 caracteres no fim da
+# linha (imagem da fábrica: `image: ghcr.io/gleitoncampos/<nome>:<tag>@sha256:<64>`).
 #
 # ⚠️ DISCO: o Ubuntu do hulk vive numa partição de ~38 GB (o resto do PC é
 # Windows e discos NTFS). `ollama` (8,5 GB) e `speaches` (11 GB) já ocupam ~20 GB;
