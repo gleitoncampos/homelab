@@ -142,6 +142,20 @@ deploys = [i for i, t in enumerate(stack)
 checar(len(deploys) == 2 and bool(verif) and max(verif) < min(deploys),
        "verificação de imagens vem antes do POST/PUT")
 
+# test_redeploy_confere_origem_gravada: o PUT git/redeploy não manda URL nem caminho;
+# o Portainer usa GitConfig.URL e EntryPoint (+ AdditionalFiles) gravados na stack.
+origem = [(i, t) for i, t in enumerate(stack)
+          if "_stack_url == stack_repo_url" in ((t.get("ansible.builtin.assert") or {}).get("that") or [])]
+checar(len(origem) == 1, "portainer_stack.yml exige GitConfig.URL igual a stack_repo_url")
+condicoes = origem[0][1]["ansible.builtin.assert"]["that"] if origem else []
+checar("_stack_entrypoint == stack_compose_path" in condicoes,
+       "portainer_stack.yml exige EntryPoint igual a stack_compose_path")
+checar("_stack_extras | length == 0" in condicoes, "portainer_stack.yml recusa AdditionalFiles")
+put = [i for i, t in enumerate(stack) if (t.get("ansible.builtin.uri") or {}).get("method") == "PUT"]
+checar(bool(origem) and bool(put) and origem[0][0] < put[0], "origem gravada é conferida antes do PUT")
+checar(bool(origem) and "Env" not in str(origem[0][1]) and "portainer_stacks_list" not in str(origem[0][1]),
+       "assert da origem não toca no objeto da stack (Env)")
+
 # --- Teste da task com Ansible (sem rede) ---
 if shutil.which("ansible-playbook") is None:
     if os.environ.get("CI"):
