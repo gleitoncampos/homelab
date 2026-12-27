@@ -99,6 +99,47 @@
       playbook chamador.
     quiet: true
 
+# Só sobe stack com imagem verificada. O Portainer lê o compose do git remoto
+# (`stack_repo_url` + `stack_repo_ref`), então a verificação lê da mesma fonte,
+# nunca do disco nem do `origin` do clone (que pode ser um fork).
+# `git -C` no diretório do playbook (dentro do repo); `become: false` para o
+# git não rodar como root no control node.
+# Shell e não o módulo `git`: ele faz clone/checkout; aqui é só fetch + show.
+- name: "Ler o compose no ref remoto :: {{ stack_name }}"  # noqa: command-instead-of-module
+  ansible.builtin.shell: >-
+    git -C {{ playbook_dir | quote }} fetch --quiet {{ stack_repo_url | quote }} {{ stack_repo_ref | quote }}
+    && git -C {{ playbook_dir | quote }} show FETCH_HEAD:{{ stack_compose_path | quote }}
+  delegate_to: localhost
+  become: false
+  run_once: true
+  changed_when: false
+  check_mode: false
+  register: _compose_remoto
+
+- name: "Exigir image em todo serviço do compose :: {{ stack_name }}"
+  ansible.builtin.assert:
+    that:
+      - _sem_imagem | length == 0
+    fail_msg: >-
+      A stack '{{ stack_name }}' tem serviço sem `image:` ({{ _sem_imagem | join(', ') }}):
+      só `build:` não há o que verificar.
+    quiet: true
+  vars:
+    _sem_imagem: >-
+      {{ (_compose_remoto.stdout | from_yaml).services | dict2items
+         | rejectattr('value.image', 'defined') | map(attribute='key') | list }}
+
+- name: "Listar as imagens da stack :: {{ stack_name }}"
+  ansible.builtin.set_fact:
+    _imagens_stack: >-
+      {{ (_compose_remoto.stdout | from_yaml).services | dict2items
+         | map(attribute='value.image') | list }}
+
+- name: "Verificar as imagens da stack :: {{ stack_name }}"
+  ansible.builtin.include_tasks: verificar_imagens.yml
+  vars:
+    imagens_verificar: "{{ _imagens_stack }}"
+
 # O PUT de redeploy SUBSTITUI o env inteiro (o Portainer faz stack.Env =
 # payload.Env, sem merge). Mandar só o que o vault conhece apagaria toda chave
 # que hoje só existe no BoltDB, digitada no formulário da stack — e essas chaves

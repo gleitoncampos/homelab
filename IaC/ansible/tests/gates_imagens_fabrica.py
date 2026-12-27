@@ -118,6 +118,30 @@ em_uso = {sem_digest(r) for r in usadas}
 for p in pend:
     checar(p in em_uso, f"{p}: item da lista em uso (não órfão)")
 
+# --- portainer_stack.yml: verifica o compose do ref remoto antes do deploy ---
+stack_txt = ler("tasks/portainer_stack.yml")
+stack = yaml.safe_load(stack_txt) or []
+# test_portainer_stack_le_o_ref_remoto: o que o Portainer sobe é o ref remoto, não o disco.
+leitura = [str(t.get("ansible.builtin.shell", "")) for t in stack]
+checar(any("fetch --quiet" in c and "show FETCH_HEAD:" in c for c in leitura),
+       "portainer_stack.yml lê o compose com fetch + show FETCH_HEAD:")
+# A fonte é a mesma do Portainer (`stack_repo_url`); o `origin` do clone pode ser um fork.
+checar(any("fetch --quiet {{ stack_repo_url | quote }} {{ stack_repo_ref | quote }}" in c for c in leitura)
+       and not any(re.search(r"\borigin\b", c) for c in leitura),
+       "portainer_stack.yml faz fetch de stack_repo_url, não de origin")
+checar(re.search(r"lookup\(\s*['\"](ansible\.builtin\.)?file['\"]", stack_txt) is None,
+       "portainer_stack.yml não lê o compose do disco (lookup file)")
+# test_portainer_stack_inclui_verificacao (primeiro dos três caminhos de deploy).
+verif = [i for i, t in enumerate(stack)
+         if t.get("ansible.builtin.include_tasks") == "verificar_imagens.yml"
+         and (t.get("vars") or {}).get("imagens_verificar") == "{{ _imagens_stack }}"]
+checar(len(verif) == 1, "portainer_stack.yml inclui verificar_imagens.yml com _imagens_stack")
+# test_verificacao_antes_do_post
+deploys = [i for i, t in enumerate(stack)
+           if (t.get("ansible.builtin.uri") or {}).get("method") in ("POST", "PUT")]
+checar(len(deploys) == 2 and bool(verif) and max(verif) < min(deploys),
+       "verificação de imagens vem antes do POST/PUT")
+
 # --- Teste da task com Ansible (sem rede) ---
 if shutil.which("ansible-playbook") is None:
     if os.environ.get("CI"):
