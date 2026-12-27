@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Gate da verificação de imagens da fábrica (tasks/verificar_imagens.yml).
+
+O deploy só aceita imagem da fábrica (`ghcr.io/gleitoncampos/*`) consumida por
+digest e assinada pela cadeia; imagem de terceiro passa só se estiver em
+`vars/imagens_pendentes_fabrica.yml`. Este gate confere, no repositório:
+  - toda `image:` dos compose implantados (os `stack_compose_path` dos
+    playbooks + o compose do Portainer) e todo `gpu_ferramentas.*.image` é da
+    fábrica com digest ou está na lista;
+  - nenhum item da lista está órfão (sem uso em lugar nenhum);
+  - os valores `fabrica_*` do _common/all.yml (identidade exata, cosign v3).
+E roda tests/verificar_imagens_teste.yml (sem rede: o cosign é um comando falso).
+O caso com rede (cosign real contra imagem publicada) é o alvo
+`make gates-imagens-fabrica-rede`, fora do `check`.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+RAIZ = Path(__file__).resolve().parents[1]
+REPO = RAIZ.parents[1]
+falhas = []
+
+# A mesma forma que a task exige (tasks/verificar_imagens.yml).
+FABRICA = "ghcr.io/gleitoncampos/"
+FABRICA_COM_DIGEST = re.compile(
+    r"^ghcr\.io/gleitoncampos/[a-z0-9._-]+(/[a-z0-9._-]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}$")
+IDENTIDADE = "https://github.com/gleitoncampos/homelab-images/.github/workflows/cadeia.yml@refs/heads/main"
+EMISSOR = "https://token.actions.githubusercontent.com"
+
+
+def checar(condicao, msg):
+    print(f"  {'OK' if condicao else 'FALHOU'} {msg}")
+    if not condicao:
+        falhas.append(msg)
+
+
+def ler(rel):
+    caminho = RAIZ / rel
+    checar(caminho.is_file(), f"existe {rel}")
+    return caminho.read_text(encoding="utf-8") if caminho.is_file() else ""
+
+
+def imagens(no):
+    """Todo valor de chave `image` (anchors e `x-*` incluídos)."""
+    if isinstance(no, dict):
+        for k, v in no.items():
+            if k == "image" and isinstance(v, str):
+                yield v
+            else:
+                yield from imagens(v)
+    elif isinstance(no, list):
+        for x in no:
+            yield from imagens(x)
+
+
+def sem_digest(ref):
+    return re.sub(r"@sha256:[0-9a-f]{64}$", "", ref)
+
+
+# --- Variáveis da fábrica ---
+comum = yaml.safe_load(ler("inventories/_common/all.yml")) or {}
+checar(comum.get("fabrica_identidade") == IDENTIDADE, "fabrica_identidade exata (sem regexp) em _common/all.yml")
+checar(comum.get("fabrica_emissor") == EMISSOR, "fabrica_emissor em _common/all.yml")
+checar(re.fullmatch(r"ghcr\.io/sigstore/cosign/cosign:v3\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}",
+                    str(comum.get("fabrica_cosign_image", ""))) is not None,
+       "fabrica_cosign_image: cosign v3 por tag e digest")
+checar(re.search(r"^fabrica_cosign_image: ghcr\.io/\S+@sha256:[0-9a-f]{64}$",
+                 ler("inventories/_common/all.yml"), re.M) is not None,
+       "fabrica_cosign_image sem aspas, digest fechando a linha (hook do hex de 64)")
+
+# --- Lista de pendências ---
+pend = (yaml.safe_load(ler("vars/imagens_pendentes_fabrica.yml")) or {}).get("imagens_pendentes_fabrica")
+checar(isinstance(pend, list) and len(pend) > 0 and all(isinstance(p, str) for p in pend),
+       "imagens_pendentes_fabrica é lista de strings, não vazia")
+pend = pend if isinstance(pend, list) else []
+checar(len(pend) == len(set(pend)), "lista sem item repetido")
+checar(not any("@" in p for p in pend), "lista só com ref sem digest")
+checar(not any(p.startswith(FABRICA) for p in pend), "lista sem imagem da fábrica (essas passam pelo cosign)")
+
+# --- Imagens implantadas ---
+composes = sorted({m for pb in sorted((RAIZ / "playbooks").glob("*.yml"))
+                   for m in re.findall(r"^\s*stack_compose_path:\s*\"([^\"]+)\"", pb.read_text(encoding="utf-8"), re.M)}
+                  | {"docker/portainer/swarm/compose.yml"})
+# Sonda da própria busca: um regex quebrado devolveria zero compose e o gate passaria.
+checar({"docker/traefik/swarm/compose.yml", "docker/monitoring/swarm/compose.yml",
+        "docker/portainer/swarm/compose.yml"} <= set(composes) and len(composes) >= 9,
+       f"compose implantados encontrados ({len(composes)})")
+usadas = {}
+for rel in composes:
+    caminho = REPO / rel
+    checar(caminho.is_file(), f"existe {rel}")
+    if caminho.is_file():
+        for ref in imagens(yaml.safe_load(caminho.read_text(encoding="utf-8"))):
+            usadas.setdefault(ref, set()).add(rel)
+gpu = yaml.safe_load(ler("inventories/prod/group_vars/gpu/10-defaults.yml")) or {}
+ferramentas = gpu.get("gpu_ferramentas") or {}
+checar(len(ferramentas) > 0, "gpu_ferramentas encontrado")
+for nome, f in ferramentas.items():
+    usadas.setdefault(str((f or {}).get("image")), set()).add(f"gpu_ferramentas.{nome}")
+
+for ref, onde in sorted(usadas.items()):
+    if "${" in ref or "{{" in ref:
+        ok = False
+    elif ref.startswith(FABRICA):
+        ok = FABRICA_COM_DIGEST.match(ref) is not None
+    else:
+        ok = sem_digest(ref) in pend
+    checar(ok, f"{ref} ({', '.join(sorted(onde))}): da fábrica com digest ou na lista")
+
+em_uso = {sem_digest(r) for r in usadas}
+for p in pend:
+    checar(p in em_uso, f"{p}: item da lista em uso (não órfão)")
+
+# --- Teste da task com Ansible (sem rede) ---
+if shutil.which("ansible-playbook") is None:
+    if os.environ.get("CI"):
+        sys.exit("✗ ansible-playbook ausente no CI — verificar_imagens_teste.yml não pode ficar sem execução")
+    print("  ! ansible-playbook ausente — verificar_imagens_teste.yml não executado (localmente; no CI falha)")
+else:
+    with tempfile.TemporaryDirectory() as d:
+        env = dict(os.environ, ANSIBLE_CONFIG=str(Path(d) / "inexistente.cfg"), ANSIBLE_NOCOLOR="1",
+                   ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_UNPARSED_WARNING="False")
+        r = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local",
+                            str(RAIZ / "tests" / "verificar_imagens_teste.yml")],
+                           capture_output=True, text=True, cwd=d, env=env)
+    if r.returncode != 0:
+        print(r.stdout[-4000:] + r.stderr[-2000:])
+    checar(r.returncode == 0, "verificar_imagens_teste.yml (casos a, b, c, d e d2) passa")
+
+sys.exit(1 if falhas else 0)

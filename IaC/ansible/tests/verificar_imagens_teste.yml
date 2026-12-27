@@ -1,0 +1,189 @@
+---
+# Teste da task reutilizável tasks/verificar_imagens.yml.
+#
+# Sem rede (roda no `make gates-imagens-fabrica`): o cosign é trocado por um
+# comando falso via `fabrica_cosign_cmd`, que só registra os argumentos.
+#   (a) ref com variável não resolvida falha;
+#   (b) ref de terceiro fora da lista falha;
+#   (c) ref da fábrica sem digest falha;
+#   (d) ref da lista passa sem chamar o cosign;
+#   (d2) o comando montado para ref da fábrica tem a identidade, o emissor e o
+#        ref com digest exatos.
+# Com rede (tag `rede`, só no `make gates-imagens-fabrica-rede`): o cosign real
+# contra uma imagem pública já publicada pela fábrica.
+#   (e) identidade trocada faz o cosign sair ≠ 0; o controle positivo, com a
+#       identidade certa, passa.
+#
+#   ansible-playbook -i localhost, -c local tests/verificar_imagens_teste.yml [--tags rede]
+- name: Testar a verificação de imagens da fábrica
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../inventories/_common/all.yml
+  vars:
+    ref_fabrica_falsa: ghcr.io/gleitoncampos/exemplo:v1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    ref_fabrica_publicada: ghcr.io/gleitoncampos/hermes:v1.1.1@sha256:62452859a74466cadaa457e27a1e9d2a4bbbda02b4f7581a45044288524bf4da
+  tasks:
+    - name: Ler a lista de pendências
+      ansible.builtin.include_vars:
+        file: ../vars/imagens_pendentes_fabrica.yml
+
+    - name: Criar o arquivo onde o cosign falso registra os argumentos
+      ansible.builtin.tempfile:
+        suffix: .cosign
+      register: _registro
+
+    - name: Montar o cosign falso
+      ansible.builtin.set_fact:
+        _cosign_falso: ["/bin/sh", "-c", 'printf "%s\n" "$@" > "$0"', "{{ _registro.path }}"]
+
+    # Cada caso de falha: o `fail` depois do include só roda se a task não
+    # falhou, e o rescue confere que a falha nomeia a imagem e o motivo certos.
+    - name: Caso (a) ref com variável não resolvida
+      block:
+        - name: Verificar ref com variável
+          ansible.builtin.include_tasks: ../tasks/verificar_imagens.yml
+          vars:
+            imagens_verificar:
+              - "ghcr.io/gleitoncampos/exemplo:${TAG}"
+              - !unsafe "ghcr.io/gleitoncampos/exemplo:{{ tag }}"
+            fabrica_cosign_cmd: "{{ _cosign_falso }}"
+        - name: Falhar se a verificação passou
+          ansible.builtin.fail:
+            msg: NAO_FALHOU
+      rescue:
+        - name: Conferir que a falha nomeia as duas imagens e o motivo
+          ansible.builtin.assert:
+            that:
+              - "'NAO_FALHOU' not in _saida"
+              - >-
+                "Imagem 'ghcr.io/gleitoncampos/exemplo:${TAG}' tem variável não resolvida" in _saida
+              - >-
+                "Imagem 'ghcr.io/gleitoncampos/exemplo:{" ~ "{ tag }}' tem variável não resolvida" in _saida
+          vars:
+            _saida: "{{ ansible_failed_result | to_json(ensure_ascii=False) }}"
+
+    - name: Caso (b) ref de terceiro fora da lista
+      block:
+        - name: Verificar ref de terceiro fora da lista
+          ansible.builtin.include_tasks: ../tasks/verificar_imagens.yml
+          vars:
+            imagens_verificar: ["exemplo.invalid/fora-da-lista:1.0"]
+            fabrica_cosign_cmd: "{{ _cosign_falso }}"
+        - name: Falhar se a verificação passou
+          ansible.builtin.fail:
+            msg: NAO_FALHOU
+      rescue:
+        - name: Conferir que a falha nomeia a imagem e a lista
+          ansible.builtin.assert:
+            that:
+              - "'NAO_FALHOU' not in _saida"
+              - >-
+                "Imagem 'exemplo.invalid/fora-da-lista:1.0' não é da fábrica e não está em " ~
+                "imagens_pendentes_fabrica" in _saida
+          vars:
+            _saida: "{{ ansible_failed_result | to_json(ensure_ascii=False) }}"
+
+    - name: Caso (c) ref da fábrica sem digest
+      block:
+        - name: Verificar ref da fábrica sem digest
+          ansible.builtin.include_tasks: ../tasks/verificar_imagens.yml
+          vars:
+            imagens_verificar: ["ghcr.io/gleitoncampos/exemplo:v1"]
+            fabrica_cosign_cmd: "{{ _cosign_falso }}"
+        - name: Falhar se a verificação passou
+          ansible.builtin.fail:
+            msg: NAO_FALHOU
+      rescue:
+        - name: Conferir que a falha nomeia a imagem e pede o digest
+          ansible.builtin.assert:
+            that:
+              - "'NAO_FALHOU' not in _saida"
+              - >-
+                "Imagem da fábrica 'ghcr.io/gleitoncampos/exemplo:v1' sem digest" in _saida
+          vars:
+            _saida: "{{ ansible_failed_result | to_json(ensure_ascii=False) }}"
+
+    - name: Ler o registro do cosign falso depois de (a) a (c)
+      ansible.builtin.stat:
+        path: "{{ _registro.path }}"
+      register: _antes
+
+    - name: Caso (d) ref da lista passa
+      ansible.builtin.include_tasks: ../tasks/verificar_imagens.yml
+      vars:
+        imagens_verificar: ["{{ imagens_pendentes_fabrica[0] }}"]
+        fabrica_cosign_cmd: "{{ _cosign_falso }}"
+
+    - name: Ler o registro do cosign falso depois de (a) a (d)
+      ansible.builtin.stat:
+        path: "{{ _registro.path }}"
+      register: _depois_d
+
+    - name: Conferir que (a) a (d) não chamaram o cosign
+      ansible.builtin.assert:
+        that:
+          - _antes.stat.size == 0
+          - _depois_d.stat.size == 0
+
+    - name: Caso (d2) ref da fábrica chama o cosign
+      ansible.builtin.include_tasks: ../tasks/verificar_imagens.yml
+      vars:
+        imagens_verificar: ["{{ ref_fabrica_falsa }}"]
+        fabrica_cosign_cmd: "{{ _cosign_falso }}"
+
+    - name: Ler os argumentos que o cosign falso recebeu
+      ansible.builtin.slurp:
+        src: "{{ _registro.path }}"
+      register: _argumentos
+
+    - name: Conferir o comando montado (identidade e emissor exatos, ref com digest)
+      ansible.builtin.assert:
+        that:
+          - >-
+            (_argumentos.content | b64decode).splitlines() ==
+            ['verify', '--certificate-identity', fabrica_identidade,
+             '--certificate-oidc-issuer', fabrica_emissor, ref_fabrica_falsa]
+
+    - name: Apagar o registro do cosign falso
+      ansible.builtin.file:
+        path: "{{ _registro.path }}"
+        state: absent
+
+    # --- Com rede: cosign real ---
+    - name: Caso (e) controle positivo, identidade certa
+      ansible.builtin.include_tasks:
+        file: ../tasks/verificar_imagens.yml
+        apply:
+          tags: [rede]
+      vars:
+        imagens_verificar: ["{{ ref_fabrica_publicada }}"]
+      tags: [rede, never]
+
+    - name: Caso (e) identidade trocada
+      tags: [rede, never]
+      block:
+        - name: Verificar com a identidade de outra branch
+          ansible.builtin.include_tasks:
+            file: ../tasks/verificar_imagens.yml
+            apply:
+              tags: [rede]
+          vars:
+            imagens_verificar: ["{{ ref_fabrica_publicada }}"]
+            fabrica_identidade: >-
+              https://github.com/gleitoncampos/homelab-images/.github/workflows/cadeia.yml@refs/heads/outra
+        - name: Falhar se a verificação passou
+          ansible.builtin.fail:
+            msg: NAO_FALHOU
+      rescue:
+        - name: Conferir que quem falhou foi o cosign, com saída ≠ 0
+          ansible.builtin.assert:
+            that:
+              - "'NAO_FALHOU' not in _saida"
+              - >-
+                ansible_failed_result.results | selectattr('rc', 'defined')
+                | rejectattr('rc', 'equalto', 0) | list | length == 1
+          vars:
+            _saida: "{{ ansible_failed_result | to_json(ensure_ascii=False) }}"
