@@ -156,6 +156,14 @@ checar(bool(origem) and bool(put) and origem[0][0] < put[0], "origem gravada é 
 checar(bool(origem) and "Env" not in str(origem[0][1]) and "portainer_stacks_list" not in str(origem[0][1]),
        "assert da origem não toca no objeto da stack (Env)")
 
+extrai = [t for t in stack if "_stack_url" in (t.get("ansible.builtin.set_fact") or {})]
+checar(len(extrai) == 1 and extrai[0].get("no_log") is True,
+       "task que extrai a origem do objeto da stack tem no_log: true")
+# A recriação apaga o env digitado no Portainer: a mensagem tem de avisar antes.
+aviso = str(origem[0][1]["ansible.builtin.assert"].get("fail_msg", "")) if origem else ""
+checar(all(x in aviso for x in ("github_repo_url", "stack_compose_path", "⚠️", "APAGA", "copie")),
+       "fail_msg da origem traz o caminho não destrutivo e o aviso de perda do env")
+
 # --- Teste da task com Ansible (sem rede) ---
 if shutil.which("ansible-playbook") is None:
     if os.environ.get("CI"):

@@ -120,12 +120,19 @@
       - _stack_entrypoint == stack_compose_path
       - _stack_extras | length == 0
     fail_msg: >-
-      A stack '{{ stack_name }}' está gravada no Portainer com outra origem:
-      URL '{{ _stack_url | regex_replace('//[^/@]*@', '//***@') }}' (esperada '{{ stack_repo_url }}'),
-      compose '{{ _stack_entrypoint }}' (esperado '{{ stack_compose_path }}'),
-      arquivos extras {{ _stack_extras }} (esperado nenhum).
-      O redeploy subiria o que não foi verificado: remova a stack no Portainer
-      e rode o playbook de novo.
+      A stack '{{ stack_name }}' está gravada no Portainer com outra origem, e o
+      redeploy subiria o que não foi verificado.
+      URL gravada '{{ _stack_url | regex_replace('//[^/@]*@', '//***@') }}', esperada '{{ stack_repo_url }}'.
+      Compose gravado '{{ _stack_entrypoint }}', esperado '{{ stack_compose_path }}'.
+      Arquivos extras gravados {{ _stack_extras }}, esperado nenhum.
+      1) Sem apagar nada: se a stack já aponta para o lugar certo, iguale ao
+      gravado o `github_repo_url` do inventário ou o `stack_compose_path` do
+      playbook chamador. O Portainer não deixa editar URL nem caminho de uma
+      stack Git.
+      2) Se for preciso recriar: ⚠️ remover a stack APAGA as variáveis de ambiente
+      digitadas no Portainer (não estão no git) e derruba os serviços até o novo
+      deploy. Antes, copie o env na tela da stack; depois de o playbook recriar,
+      devolva as variáveis que faltarem.
     quiet: true
   when: stack_id | string | length > 0
 
