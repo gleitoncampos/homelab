@@ -13,6 +13,8 @@ E roda tests/verificar_imagens_teste.yml (sem rede: o cosign é um comando falso
 O caso com rede (cosign real contra imagem publicada) é o alvo
 `make gates-imagens-fabrica-rede`, fora do `check`.
 """
+import fnmatch
+import json
 import os
 import re
 import shutil
@@ -194,6 +196,104 @@ checar(len(v08) == 1 and pull08 in nomes(t08) and v08[0][0] < nomes(t08).index(p
 checar(bool(v08) and (v08[0][1].get("vars") or {}).get("imagens_verificar")
        == "{{ gpu_ferramentas | dict2items | map(attribute='value.image') | list }}",
        "08 verifica todas as ferramentas, não só as de pre_pull")
+
+# --- Renovate (.renovaterc.json) ---
+reno = json.loads((REPO / ".renovaterc.json").read_text(encoding="utf-8"))
+regras = reno.get("packageRules") or []
+
+
+def regex_reno(s):
+    """Regex do Renovate (`(?<nome>`) no dialeto do Python."""
+    return re.compile(s.replace("(?<", "(?P<"))
+
+
+def casa_arquivo(manager, rel):
+    return any(re.search(p.strip("/"), rel) for p in manager.get("managerFilePatterns") or [])
+
+
+# test_renovate_fabrica_sem_espera: a regra posterior vence; a da fábrica é a última.
+ultima = regras[-1] if regras else {}
+checar(ultima.get("matchPackageNames") == ["ghcr.io/gleitoncampos/**"]
+       and ultima.get("minimumReleaseAge") == "0 days"
+       and ultima.get("dependencyDashboardApproval") is False
+       and not ultima.get("automerge")
+       and "fabrica" in (ultima.get("labels") or []),
+       "Renovate: regra da fábrica é a última, sem espera, sem aprovação, sem automerge, label fabrica")
+
+# test_renovate_cobre_cosign: o regex da fábrica no gpu e o do cosign nas três cópias do group_vars/all.
+DIG = "sha256:" + "a" * 64
+gv = [m for m in reno.get("customManagers") or []
+      if casa_arquivo(m, "IaC/ansible/inventories/prod/group_vars/gpu/10-defaults.yml")]
+copias = ["IaC/ansible/inventories/_common/all.yml", "IaC/ansible/inventories/prod/group_vars/all/00-common.yml",
+          "IaC/ansible/inventories/dev/group_vars/all/00-common.yml"]
+
+
+def extrai(manager, texto):
+    return [x.groupdict() for s in manager.get("matchStrings") or [] for x in regex_reno(s).finditer(texto)]
+
+
+checar(len(gv) == 1 and gv[0].get("datasourceTemplate") == "docker"
+       and all(casa_arquivo(gv[0], c) for c in copias),
+       "Renovate: customManager docker cobre group_vars/gpu/10-defaults.yml e as três cópias do group_vars/all")
+achou_gpu = extrai(gv[0], f"    image: ghcr.io/gleitoncampos/hermes:v1.1.1@{DIG}\n") if gv else []
+checar([(d.get("depName"), d.get("currentValue"), d.get("currentDigest")) for d in achou_gpu]
+       == [("ghcr.io/gleitoncampos/hermes", "v1.1.1", DIG)], "Renovate: regex casa imagem da fábrica no gpu_ferramentas")
+cos = re.search(r"^fabrica_cosign_image: ghcr\.io/sigstore/cosign/cosign:(\S+)@(sha256:[0-9a-f]{64})$",
+                ler("inventories/_common/all.yml"), re.M)
+achou_cos = extrai(gv[0], ler("inventories/_common/all.yml")) if gv else []
+checar(cos is not None and [(d.get("depName"), d.get("currentValue"), d.get("currentDigest")) for d in achou_cos]
+       == [("ghcr.io/sigstore/cosign/cosign", cos.group(1), cos.group(2))],
+       "Renovate: regex casa fabrica_cosign_image (depName do cosign) e nada mais no _common/all.yml")
+
+# test_renovate_cobre_lista_pendentes: o PR que sobe a tag no compose sobe a mesma na lista,
+# no MESMO branch. Branch = grupo; o grupo do compose vem do diretório (matchFileNames).
+LISTA = "IaC/ansible/vars/imagens_pendentes_fabrica.yml"
+lm = [m for m in reno.get("customManagers") or [] if casa_arquivo(m, LISTA)]
+checar(len(lm) == 1 and lm[0].get("datasourceTemplate") == "docker" and lm[0].get("matchStringsStrategy") == "recursive",
+       "Renovate: customManager docker (recursive) cobre a lista de pendências")
+
+
+def recursivo(padroes, texto, grupos=None):
+    if not padroes:
+        return [grupos or {}]
+    return [r for x in regex_reno(padroes[0]).finditer(texto)
+            for r in recursivo(padroes[1:], x.group(0), {**(grupos or {}), **x.groupdict()})]
+
+
+extraidas = {f"{d['depName']}:{d['currentValue']}": d.get("depType")
+             for d in (recursivo(lm[0].get("matchStrings") or [], ler("vars/imagens_pendentes_fabrica.yml")) if lm else [])}
+diretorios = {sem_digest(r): {o.split("/")[1] for o in onde if o.startswith("docker/")} for r, onde in usadas.items()}
+esperado = {p: d for p in pend for d in diretorios.get(p, set())}
+checar(extraidas == esperado and len({len(diretorios.get(p, set())) for p in esperado} - {1}) == 0,
+       f"Renovate: extrai da lista toda imagem de compose, com depType = diretório (achado: "
+       f"{sorted(set(extraidas.items()) ^ set(esperado.items()))})")
+
+
+def efeito(rel, dep_type, chave):
+    """Valor de `chave` para uma dep, aplicando as regras em ordem (a posterior vence)."""
+    valor = None
+    for r in regras:
+        arqs = r.get("matchFileNames")
+        tipos = r.get("matchDepTypes")
+        if set(r) - {"description", "matchFileNames", "matchDepTypes", "groupName", "dependencyDashboardApproval", "labels"}:
+            continue  # regra por pacote, datasource ou update type: vale igual para compose e lista
+        if arqs and not any(fnmatch.fnmatch(rel, a) for a in arqs):
+            continue
+        if tipos and dep_type not in tipos:
+            continue
+        if chave in r:
+            valor = r[chave]
+    return valor
+
+
+for d in sorted(set(esperado.values())):
+    compose = f"docker/{d}/swarm/compose.yml"
+    for chave in ("groupName", "dependencyDashboardApproval"):
+        checar(efeito(compose, None, chave) == efeito(LISTA, d, chave),
+               f"Renovate: {chave} da lista ({d}) igual ao do compose ({efeito(compose, None, chave)!r})")
+major = [r for r in regras if r.get("matchUpdateTypes") == ["major"] and "docker/**" in (r.get("matchFileNames") or [])]
+checar(len(major) == 1 and LISTA in major[0]["matchFileNames"],
+       "Renovate: a regra de major (sem grupo) vale também para a lista")
 
 # --- Teste da task com Ansible (sem rede) ---
 if shutil.which("ansible-playbook") is None:
