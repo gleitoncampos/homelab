@@ -35,6 +35,7 @@ FABRICA_COM_DIGEST = re.compile(
     r"^ghcr\.io/gleitoncampos/[a-z0-9._-]+(/[a-z0-9._-]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}$")
 IDENTIDADE = "https://github.com/gleitoncampos/homelab-images/.github/workflows/cadeia.yml@refs/heads/main"
 EMISSOR = "https://token.actions.githubusercontent.com"
+REPOSITORIO = "gleitoncampos/homelab-images"
 
 
 def checar(condicao, msg):
@@ -70,6 +71,30 @@ def sem_digest(ref):
 comum = yaml.safe_load(ler("inventories/_common/all.yml")) or {}
 checar(comum.get("fabrica_identidade") == IDENTIDADE, "fabrica_identidade exata (sem regexp) em _common/all.yml")
 checar(comum.get("fabrica_emissor") == EMISSOR, "fabrica_emissor em _common/all.yml")
+# O repositório da cadeia fixo no verify, além da identidade (Minor 1 do Hades no H1).
+for copia in ("inventories/_common/all.yml", "inventories/prod/group_vars/all/00-common.yml",
+              "inventories/dev/group_vars/all/00-common.yml"):
+    checar((yaml.safe_load(ler(copia)) or {}).get("fabrica_repositorio") == REPOSITORIO,
+           f"fabrica_repositorio = {REPOSITORIO} em {copia}")
+verif_tarefas = yaml.safe_load(ler("tasks/verificar_imagens.yml")) or []
+cosign = [i for i, t in enumerate(verif_tarefas) if "ansible.builtin.command" in t]
+argv = str(((verif_tarefas[cosign[0]].get("ansible.builtin.command") or {}).get("argv")) if cosign else "")
+checar(len(cosign) == 1 and "'--certificate-github-workflow-repository', fabrica_repositorio" in argv,
+       "verify do cosign passa --certificate-github-workflow-repository fabrica_repositorio")
+
+# test_gancho_cosign_so_em_tests: `fabrica_cosign_cmd` troca o cosign por comando arbitrário.
+trava = [i for i, t in enumerate(verif_tarefas)
+         if "fabrica_cosign_cmd is not defined or playbook_dir | basename == 'tests'"
+         in ((t.get("ansible.builtin.assert") or {}).get("that") or [])]
+checar(len(trava) == 1 and bool(cosign) and trava[0] < cosign[0]
+       and "tests/" in str(verif_tarefas[trava[0]]["ansible.builtin.assert"].get("fail_msg", "")),
+       "verificar_imagens.yml recusa fabrica_cosign_cmd fora de tests/, antes do verify")
+versionados = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"], capture_output=True, text=True).stdout.split("\0")
+checar(len(versionados) > 100, f"git ls-files lista o repositório ({len(versionados)})")
+fora = [f for f in versionados if f and not f.startswith("IaC/ansible/tests/")
+        and f != "IaC/ansible/tasks/verificar_imagens.yml" and (REPO / f).is_file()
+        and "fabrica_cosign_cmd" in (REPO / f).read_text(encoding="utf-8", errors="ignore")]
+checar(not fora, f"nenhum arquivo versionado fora de tests/ define fabrica_cosign_cmd ({fora})")
 checar(re.fullmatch(r"ghcr\.io/sigstore/cosign/cosign:v3\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}",
                     str(comum.get("fabrica_cosign_image", ""))) is not None,
        "fabrica_cosign_image: cosign v3 por tag e digest")
@@ -85,6 +110,9 @@ pend = pend if isinstance(pend, list) else []
 checar(len(pend) == len(set(pend)), "lista sem item repetido")
 checar(not any("@" in p for p in pend), "lista só com ref sem digest")
 checar(not any(p.startswith(FABRICA) for p in pend), "lista sem imagem da fábrica (essas passam pelo cosign)")
+lista_txt = ler("vars/imagens_pendentes_fabrica.yml")
+checar("ubuntu:24.04" in lista_txt and "08-gpu-host.yml" in lista_txt and "sem linha em branco" in lista_txt,
+       "cabeçalho da lista: exceção da sonda ubuntu:24.04 (08) e onde entra item novo")
 
 # --- Imagens implantadas ---
 composes = sorted({m for pb in sorted((RAIZ / "playbooks").glob("*.yml"))
@@ -166,6 +194,42 @@ aviso = str(origem[0][1]["ansible.builtin.assert"].get("fail_msg", "")) if orige
 checar(all(x in aviso for x in ("github_repo_url", "stack_compose_path", "⚠️", "APAGA", "copie")),
        "fail_msg da origem traz o caminho não destrutivo e o aviso de perda do env")
 
+# test_redeploy_recusa_autoupdate: GitOps automático do Portainer reimplanta sem verificação.
+gitops = [(i, t) for i, t in enumerate(stack)
+          if "not _stack_gitops" in ((t.get("ansible.builtin.assert") or {}).get("that") or [])]
+expr_gitops = str((extrai[0].get("ansible.builtin.set_fact") or {}).get("_stack_gitops", "")) if extrai else ""
+checar(all(x in expr_gitops for x in ("AutoUpdate", "Interval", "Webhook")),
+       "a extração (no_log) calcula _stack_gitops de AutoUpdate.Interval/Webhook")
+checar(len(gitops) == 1 and bool(put) and gitops[0][0] < put[0]
+       and "stack_id" in str(gitops[0][1].get("when", "")),
+       "portainer_stack.yml recusa stack com AutoUpdate antes do PUT")
+msg_gitops = str(gitops[0][1]["ansible.builtin.assert"].get("fail_msg", "")) if gitops else ""
+checar(all(x in msg_gitops for x in ("AutoUpdate", "GitOps updates"))
+       and "Env" not in str(gitops[0][1]) and "portainer_stacks_list" not in str(gitops[0][1]),
+       "fail_msg do AutoUpdate diz o que desligar e o assert não toca no objeto da stack")
+
+# test_deploy_confere_commit_implantado: o Portainer clona a ponta de stack_repo_ref, não o
+# commit verificado; ConfigHash da resposta do POST/PUT tem de ser o SHA lido no fetch.
+revparse = [(i, t) for i, t in enumerate(stack)
+            if "rev-parse FETCH_HEAD" in str(t.get("ansible.builtin.command") or t.get("ansible.builtin.shell") or "")]
+fetch = [i for i, t in enumerate(stack) if "fetch --quiet" in str(t.get("ansible.builtin.shell", ""))]
+checar(len(revparse) == 1 and bool(fetch) and fetch[0] < revparse[0][0] < min(deploys or [0])
+       and revparse[0][1].get("delegate_to") == "localhost" and revparse[0][1].get("become") is False
+       and revparse[0][1].get("check_mode") is False and revparse[0][1].get("register") == "_sha_verificado",
+       "portainer_stack.yml captura o SHA de FETCH_HEAD (localhost, sem become, fora do check) antes do POST/PUT")
+hash_ = [(i, t) for i, t in enumerate(stack) if "_hash_implantado" in (t.get("ansible.builtin.set_fact") or {})]
+checar(len(hash_) == 1 and hash_[0][1].get("no_log") is True and bool(deploys) and hash_[0][0] > max(deploys)
+       and "ConfigHash" in str(hash_[0][1]),
+       "ConfigHash da stack implantada sai da resposta do POST/PUT em task com no_log: true")
+confere = [(i, t) for i, t in enumerate(stack)
+           if "_hash_implantado == _sha_verificado.stdout" in str((t.get("ansible.builtin.assert") or {}).get("that"))]
+checar(len(confere) == 1 and bool(hash_) and confere[0][0] > hash_[0][0]
+       and "_hash_implantado | length > 0" in str(confere[0][1].get("when", ""))
+       and not re.search(r"portainer_stack_(create|redeploy)|portainer_stacks_list", str(confere[0][1])),
+       "deploy falha se ConfigHash não vazio diferir do SHA verificado, sem tocar no objeto da stack")
+aviso_hash = [t for t in stack if "ansible.builtin.debug" in t and "_hash_implantado | length == 0" in str(t.get("when", ""))]
+checar(len(aviso_hash) == 1, "ConfigHash vazio vira aviso (debug), não falha")
+
 # --- 02 (docker_stack do Portainer) e 08 (pull das ferramentas) ---
 def nomes(tarefas):
     return [t.get("name", "") for t in tarefas]
@@ -222,6 +286,10 @@ checar(ultima.get("matchPackageNames") == ["ghcr.io/gleitoncampos/**"]
        and not ultima.get("automerge")
        and "fabrica" in (ultima.get("labels") or []),
        "Renovate: regra da fábrica é a última, sem espera, sem aprovação, sem automerge, label fabrica")
+desc_fabrica = " ".join(ultima.get("description") or []) if isinstance(ultima.get("description"), list) \
+    else str(ultima.get("description", ""))
+checar(all(x in desc_fabrica for x in ("3 dias", "merge humano")),
+       "Renovate: description da regra da fábrica explica a espera 0 (fábrica espera 3 dias, merge humano)")
 
 # test_renovate_cobre_cosign: o regex da fábrica no gpu e o do cosign nas três cópias do group_vars/all.
 DIG = "sha256:" + "a" * 64
@@ -313,5 +381,18 @@ else:
     if r.returncode != 0:
         print(r.stdout[-4000:] + r.stderr[-2000:])
     checar(r.returncode == 0, "verificar_imagens_teste.yml (casos a, b, c, d e d2) passa")
+    # test_gancho_cosign_recusado_fora_de_tests: play fora de tests/ com o gancho definido para.
+    with tempfile.TemporaryDirectory() as d:
+        play = Path(d) / "fora.yml"
+        play.write_text(yaml.safe_dump([{
+            "name": "Gancho fora de tests", "hosts": "localhost", "connection": "local", "gather_facts": False,
+            "vars_files": [str(RAIZ / "inventories/_common/all.yml")],
+            "tasks": [{"name": "Verificar com o gancho", "ansible.builtin.include_tasks": str(RAIZ / "tasks/verificar_imagens.yml"),
+                       "vars": {"imagens_verificar": ["ghcr.io/gleitoncampos/exemplo:v1@sha256:" + "0" * 64],
+                                "fabrica_cosign_cmd": ["true"]}}]}]), encoding="utf-8")
+        r2 = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", str(play)],
+                            capture_output=True, text=True, cwd=d, env=env)
+    checar(r2.returncode != 0 and "fabrica_cosign_cmd" in r2.stdout and "tests/" in r2.stdout,
+           f"gancho fabrica_cosign_cmd fora de tests/ faz o play falhar (rc={r2.returncode})")
 
 sys.exit(1 if falhas else 0)

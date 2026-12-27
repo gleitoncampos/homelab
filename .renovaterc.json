@@ -132,7 +132,10 @@
       "groupName": "github actions"
     },
     {
-      "description": "Fábrica (homelab-images): a imagem já passou pela cadeia e é consumida por digest assinado; esperar 7 dias ou aprovar no dashboard só atrasa o deploy. Por último: no Renovate a regra posterior vence a do catálogo e a de major.",
+      "description": [
+        "Fábrica (homelab-images): a imagem já passou pela cadeia e é consumida por digest assinado; esperar 7 dias ou aprovar no dashboard só atrasa o deploy. Por último: no Renovate a regra posterior vence a do catálogo e a de major.",
+        "Espera de 0 dias porque a fábrica já espera 3 dias pela imagem de origem; o controle contra comprometimento upstream é o merge humano nos dois repos (o da fábrica e este)."
+      ],
       "matchPackageNames": ["ghcr.io/gleitoncampos/**"],
       "minimumReleaseAge": "0 days",
       "dependencyDashboardApproval": false,
