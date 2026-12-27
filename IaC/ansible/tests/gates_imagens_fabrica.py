@@ -178,20 +178,23 @@ v02 = [i for i, t in enumerate(t02)
        if t.get("ansible.builtin.include_tasks") == "../tasks/verificar_imagens.yml"
        and "lookup('file', docker_dir ~ '/portainer/swarm/compose.yml') | from_yaml"
        in str((t.get("vars") or {}).get("imagens_verificar"))]
+copia02 = "Publicar o compose do Portainer no nó Manager"
 sobe02 = "Subir a Stack do Portainer via Docker CLI/Stack Native"
-checar(len(v02) == 1 and sobe02 in nomes(t02) and v02[0] < nomes(t02).index(sobe02),
-       "02 verifica as imagens do compose do Portainer antes do docker_stack")
+checar(len(v02) == 1 and all(n in nomes(t02) and v02[0] < nomes(t02).index(n) for n in (copia02, sobe02)),
+       "02 verifica as imagens do compose do Portainer antes de copiá-lo e do docker_stack")
 
 pb08 = yaml.safe_load(ler("playbooks/08-gpu-host.yml")) or [{}]
 t08 = pb08[0].get("tasks") or []
 v08 = [(i, t) for i, t in enumerate(t08)
        if str((t.get("ansible.builtin.include_tasks") or {}).get("file", "")).endswith("/../tasks/verificar_imagens.yml")]
-pull08 = "Baixar as imagens das ferramentas"
+antes08 = ("Remover a pasta da ferramenta antiga (whisper, hoje speaches)",
+           "Copiar o compose de cada ferramenta para gpu_dir",
+           "Baixar as imagens das ferramentas")
 # test_08_inclui_verificacao: `apply` leva a tag para dentro do include (sem ele, `--tags tools` pula tudo).
-checar(len(v08) == 1 and pull08 in nomes(t08) and v08[0][0] < nomes(t08).index(pull08)
+checar(len(v08) == 1 and all(n in nomes(t08) and v08[0][0] < nomes(t08).index(n) for n in antes08)
        and v08[0][1].get("tags") == ["tools"]
        and (v08[0][1]["ansible.builtin.include_tasks"].get("apply") or {}).get("tags") == ["tools"],
-       "08 verifica as imagens antes do pull, com a tag tools aplicada às tasks incluídas")
+       "08 verifica as imagens antes de mexer nas ferramentas no host, com a tag tools aplicada às tasks incluídas")
 # test_08_verifica_todas_as_ferramentas: não só as de pre_pull (as outras baixam no compose up).
 checar(bool(v08) and (v08[0][1].get("vars") or {}).get("imagens_verificar")
        == "{{ gpu_ferramentas | dict2items | map(attribute='value.image') | list }}",

@@ -129,6 +129,9 @@
       gravado o `github_repo_url` do inventário ou o `stack_compose_path` do
       playbook chamador. O Portainer não deixa editar URL nem caminho de uma
       stack Git.
+      O `github_repo_url` é global (vale para todas as stacks): alinhá-lo afeta
+      todas. Se só uma stack diverge, use o `stack_compose_path` dela ou
+      recrie só aquela.
       2) Se for preciso recriar: ⚠️ remover a stack APAGA as variáveis de ambiente
       digitadas no Portainer (não estão no git) e derruba os serviços até o novo
       deploy. Antes, copie o env na tela da stack; depois de o playbook recriar,
