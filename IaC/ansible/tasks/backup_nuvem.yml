@@ -11,10 +11,19 @@
     update_cache: true
     cache_valid_time: 3600
 
+# Fora de /var/cache/apt/archives: o `apt clean` apagaria e o rerun baixaria de novo.
+- name: Criar a pasta do .deb do rclone
+  ansible.builtin.file:
+    path: /var/cache/backup-nuvem
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Baixar o .deb do rclone com hash fixado
   ansible.builtin.get_url:
     url: "https://downloads.rclone.org/v{{ backup_nuvem_rclone_deb_versao }}/{{ _bn_deb_nome }}"
-    dest: "/var/cache/apt/archives/{{ _bn_deb_nome }}"
+    dest: "/var/cache/backup-nuvem/{{ _bn_deb_nome }}"
     checksum: "sha256:{{ backup_nuvem_rclone_deb_sha256 }}"
     mode: "0644"
   vars:
@@ -24,7 +33,7 @@
 # Em --check o .deb não foi baixado; o apt deb= falharia.
 - name: Instalar o rclone do .deb
   ansible.builtin.apt:
-    deb: "/var/cache/apt/archives/{{ _bn_deb_nome }}"
+    deb: "/var/cache/backup-nuvem/{{ _bn_deb_nome }}"
   vars:
     _bn_deb_nome: "rclone-v{{ backup_nuvem_rclone_deb_versao }}-linux-amd64.deb"
   when: not (ansible_check_mode and _bn_deb is changed)

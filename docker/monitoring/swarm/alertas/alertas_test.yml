@@ -1750,6 +1750,27 @@ tests:
               summary: "Backup na nuvem atrasado: node1"
               description: "O snapshot restic mais novo de node1 no Google Drive tem mais de 30 horas. Veja `journalctl -u backup-nuvem` em node1."
 
+  # Host esperado que nunca gravou snapshot sai com 0 (1970) no textfile: o
+  # atraso dispara por ele, em vez de o SemMetrica calar porque outro host existe.
+  - name: BackupNuvemAtrasado dispara para host esperado sem snapshot (valor 0)
+    interval: 1m
+    input_series:
+      - series: 'homelab_backup_nuvem_ultimo_snapshot_timestamp{job="node_exporter",instance="NAS",role="nas",host="node1"}'
+        values: "0x1900"
+    alert_rule_test:
+      - eval_time: 30h20m
+        alertname: BackupNuvemAtrasado
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: node_exporter
+              instance: NAS
+              role: nas
+              host: node1
+            exp_annotations:
+              summary: "Backup na nuvem atrasado: node1"
+              description: "O snapshot restic mais novo de node1 no Google Drive tem mais de 30 horas. Veja `journalctl -u backup-nuvem` em node1."
+
   - name: BackupNuvemSemMetrica dispara com o node_exporter do NAS de pé e sem a métrica
     interval: 1m
     input_series:

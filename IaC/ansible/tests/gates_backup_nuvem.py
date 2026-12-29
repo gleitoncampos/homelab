@@ -39,13 +39,14 @@ def checar(condicao, msg):
 FALSO_RESTIC = r"""#!/bin/bash
 echo "restic $*" >> "$LOG"
 case " $* " in
-  *" snapshots "*) printf '%s' "$FAKE_SNAPSHOTS"; exit 0 ;;
+  *" snapshots "*) printf '%s' "$FAKE_SNAPSHOTS"; exit "${FAKE_SNAPSHOTS_RC:-0}" ;;
+  *" forget "*) exit "${FAKE_FORGET_RC:-0}" ;;
   *" --stdin-from-command "*)
     while [ "$1" != "--" ]; do shift; done; shift
     "$@" > /dev/null || exit 1
     echo snapshot-gravado >> "$LOG"; exit 0 ;;
   *" --stdin "*) cat > /dev/null; echo snapshot-gravado >> "$LOG"; exit 0 ;;
-  *" backup "*) echo snapshot-gravado >> "$LOG"; exit 0 ;;
+  *" backup "*) echo snapshot-gravado >> "$LOG"; exit "${FAKE_BACKUP_RC:-0}" ;;
 esac
 exit 0
 """
@@ -62,11 +63,12 @@ SNAPSHOTS = json.dumps([
     {"hostname": "omv", "time": "2026-12-27T03:30:00.5-03:00"},
     {"hostname": "omv", "time": "2026-12-28T03:30:12.123456789-03:00"},
     {"hostname": "node1", "time": "2026-12-28T02:30:00Z"},
+    {"hostname": "saiu-do-inventario", "time": "2026-01-01T00:00:00Z"},
 ])
 
 
 def rodar(modo, script=SCRIPT, **env_extra):
-    """Roda o script num tmp com os falsos; devolve (rc, stderr, linhas do log, texto do .prom)."""
+    """Roda o script num tmp com os falsos; devolve (rc, stderr, linhas do log, texto do .prom, sobras do mktemp)."""
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         bin_ = d / "bin"
@@ -82,14 +84,16 @@ def rodar(modo, script=SCRIPT, **env_extra):
             f"RESTIC_REPOSITORY=rclone:teste:repo\nRESTIC_PASSWORD_FILE={d}/senha\nRCLONE_CONFIG={d}/rclone.conf\n"
             f"BACKUP_HOST={'omv' if modo == 'arquivos' else 'node1'}\n"
             f"BACKUP_ORIGEM={d / 'origem' if modo == 'arquivos' else 'securo_db'}\n"
-            f"BACKUP_MOUNTPOINT={d}\nBACKUP_TEXTFILE={prom}\n")
+            f"BACKUP_MOUNTPOINT={d}\nBACKUP_TEXTFILE={prom}\n"
+            f"BACKUP_HOSTS_ESPERADOS=\"{env_extra.pop('ESPERADOS', 'omv node1')}\"\n")
         log = d / "chamadas.log"
         log.touch()
         env = {"PATH": f"{bin_}:/usr/bin:/bin", "LOG": str(log), "BACKUP_ENV": str(envf),
                "FAKE_SNAPSHOTS": SNAPSHOTS, "FAKE_DOCKER_ID": "abc123", **env_extra}
         r = subprocess.run(["bash", str(script), modo], env=env, capture_output=True, text=True, timeout=60)
         texto_prom = prom.read_text() if prom.exists() else ""
-        return r.returncode, r.stderr, log.read_text().splitlines(), texto_prom
+        sobras = [x.name for x in d.iterdir() if x.name.startswith("backup_nuvem.prom.")]
+        return r.returncode, r.stderr, log.read_text().splitlines(), texto_prom, sobras
 
 
 def subcomandos(linhas):
@@ -100,20 +104,43 @@ print("comportamento do script:")
 if not SCRIPT.exists():
     checar(False, f"script existe em {SCRIPT.relative_to(RAIZ)}")
 else:
-    rc, err, log, _ = rodar("arquivos", FAKE_MOUNT_RC="1")
+    rc, err, log, _, _ = rodar("arquivos", FAKE_MOUNT_RC="1")
     checar(rc == 2 and not any(l.startswith("restic") for l in log),
            f"test_nas_sem_mountpoint_aborta (rc={rc}, restic chamado={any(l.startswith('restic') for l in log)})")
 
-    rc, err, log, prom = rodar("arquivos")
-    checar(rc == 0 and subcomandos(log) == ["backup", "unlock", "forget", "snapshots"],
-           f"test_nas_unlock_antes_do_forget (rc={rc}, ordem={subcomandos(log)}, stderr={err.strip()[-200:]})")
+    rc, err, log, prom, _ = rodar("arquivos")
+    checar(rc == 0 and subcomandos(log) == ["unlock", "backup", "forget", "snapshots"],
+           f"test_nas_unlock_antes_do_backup (rc={rc}, ordem={subcomandos(log)}, stderr={err.strip()[-200:]})")
+    com_lock = [l for l in log if l.startswith(("restic backup", "restic forget"))]
+    checar(len(com_lock) == 2 and all("--retry-lock 30m" in l for l in com_lock),
+           f"test_nas_retry_lock ({com_lock})")
     forget = [l for l in log if l.startswith("restic forget")]
     checar(bool(forget) and "--keep-daily 7 --keep-weekly 4 --keep-monthly 6 --group-by host --prune" in forget[0],
            f"test_nas_retencao ({forget[:1]})")
     linhas_prom = [l for l in prom.splitlines() if l and not l.startswith("#")]
     esperado = {'homelab_backup_nuvem_ultimo_snapshot_timestamp{host="omv"} 1798439412',
                 'homelab_backup_nuvem_ultimo_snapshot_timestamp{host="node1"} 1798425000'}
-    checar(set(linhas_prom) == esperado, f"test_nas_metrica_por_host ({linhas_prom})")
+    checar(set(linhas_prom) == esperado, f"test_nas_metrica_por_host (só os esperados: {linhas_prom})")
+
+    rc, err, log, prom, _ = rodar("arquivos", ESPERADOS="omv node1 node2")
+    checar(rc == 0 and 'homelab_backup_nuvem_ultimo_snapshot_timestamp{host="node2"} 0' in prom,
+           f"test_nas_host_esperado_sem_snapshot_vale_zero ({[l for l in prom.splitlines() if 'node2' in l]})")
+
+    rc, err, log, prom, _ = rodar("arquivos", FAKE_BACKUP_RC="3")
+    checar(rc == 0 and "forget" in subcomandos(log) and 'host="omv"' in prom and err.strip(),
+           f"test_nas_rc3_e_aviso (rc={rc}, forget={'forget' in subcomandos(log)}, stderr={err.strip()[-120:]})")
+
+    rc, err, log, prom, _ = rodar("arquivos", FAKE_BACKUP_RC="1")
+    checar(rc != 0 and "forget" not in subcomandos(log) and not prom,
+           f"test_nas_backup_falha_para (rc={rc}, ordem={subcomandos(log)})")
+
+    rc, err, log, prom, _ = rodar("arquivos", FAKE_FORGET_RC="1")
+    checar(rc != 0 and 'host="omv"' in prom,
+           f"test_nas_forget_falha_mas_grava_metrica (rc={rc}, prom={bool(prom)})")
+
+    rc, err, log, prom, sobras = rodar("arquivos", FAKE_SNAPSHOTS_RC="1")
+    checar(rc != 0 and not prom and not sobras,
+           f"test_nas_snapshots_falha_sem_sobra (rc={rc}, sobras={sobras})")
     # Mesma imagem do Prometheus que o compose fixa (uma fonte, dois consumidores).
     _img = re.search(r"quay\.io/prometheus/prometheus:v[0-9.]+",
                      (RAIZ.parent.parent / "docker/monitoring/swarm/compose.yml").read_text(encoding="utf-8"))
@@ -126,7 +153,7 @@ else:
     else:
         print("  ! docker ausente — promtool check metrics pulado (localmente; no CI falha)")
 
-    rc, err, log, _ = rodar("securo")
+    rc, err, log, _, _ = rodar("securo")
     restic_l = [l for l in log if l.startswith("restic backup")]
     checar(rc == 0 and bool(restic_l)
            and "--stdin-from-command" in restic_l[0] and "--stdin-filename securo.dump" in restic_l[0]
@@ -135,11 +162,15 @@ else:
            and "snapshot-gravado" in log,
            f"test_securo_comando (rc={rc}, {restic_l[:1]}, stderr={err.strip()[-200:]})")
     checar(not any(l.startswith(("restic forget", "restic unlock")) for l in log), "test_securo_nao_faz_forget")
+    ps = [l for l in log if l.startswith("docker ps")]
+    checar(bool(ps) and "label=com.docker.swarm.service.name=securo_db" in ps[0] and "name=securo_db" not in ps[0].replace("service.name=", ""),
+           f"test_securo_container_por_label ({ps[:1]})")
+    checar("--retry-lock 30m" in restic_l[0] if restic_l else False, "test_securo_retry_lock")
 
-    rc, err, log, _ = rodar("securo", FAKE_DUMP_RC="1")
+    rc, err, log, _, _ = rodar("securo", FAKE_DUMP_RC="1")
     checar(rc != 0 and "snapshot-gravado" not in log, f"test_securo_pg_dump_falha_rc (rc={rc})")
 
-    rc, err, log, _ = rodar("securo", FAKE_DOCKER_ID="")
+    rc, err, log, _, _ = rodar("securo", FAKE_DOCKER_ID="")
     checar(rc == 2 and not any(l.startswith("restic") for l in log) and "securo_db" in err,
            f"test_securo_sem_container_aborta (rc={rc}, stderr={err.strip()[-200:]})")
 
@@ -153,7 +184,7 @@ else:
             m.group(0),
             'docker exec "$id" pg_dump -Fc -U postgres securo | restic backup --stdin '
             '--stdin-filename securo.dump --host "$BACKUP_HOST"') if m else texto)
-        rc, _, log, _ = rodar("securo", script=sabotado, FAKE_DUMP_RC="1")
+        rc, _, log, _, _ = rodar("securo", script=sabotado, FAKE_DUMP_RC="1")
     checar(m is not None and "snapshot-gravado" in log,
            "controle negativo: com pipe, o falso grava snapshot truncado (a sonda enxerga o defeito)")
 
@@ -198,6 +229,12 @@ else:
     checar(horarios == {"omv": "03:30", "homelab_managers": "02:30"}, f"horários dos plays ({horarios})")
     timer = (TPL / "backup-nuvem.timer.j2").read_text()
     checar("Persistent=true" in timer and "RandomizedDelaySec=10min" in timer, "timer com Persistent e atraso de 10 min")
+
+    env_tpl = (TPL / "env.j2").read_text()
+    checar("BACKUP_HOSTS_ESPERADOS=" in env_tpl and "groups['omv']" in env_tpl and "groups['homelab_managers']" in env_tpl,
+           "env.j2 publica os hosts esperados dos dois grupos (sem eles a métrica sai vazia)")
+    unit = (TPL / "backup-nuvem.service.j2").read_text()
+    checar("TimeoutStartSec=" in unit and "RequiresMountsFor=" in unit, "unit com timeout e espera do pool")
 
     exemplo = (RAIZ / "inventories" / "vault.yml.example").read_text(encoding="utf-8")
     checar(all(re.search(rf"^{s}:", exemplo, re.M) for s in SEGREDOS), "vault.yml.example tem as duas chaves")
