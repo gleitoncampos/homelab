@@ -28,7 +28,7 @@
 # abaixo são anteriores a essa data. Voltar ao Galaxy só depois do aviso oficial.
 #
 # Com `--no-deps` o ansible-galaxy não resolve dependência: toda transitiva
-# precisa estar listada aqui (community.docker exige
+# precisa estar listada aqui (community.docker e community.general exigem
 # community.library_inventory_filtering_v1).
 # =============================================================================
 collections:
