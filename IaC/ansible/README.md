@@ -248,7 +248,7 @@ ambiente**. Não existe valor default: playbook sem vault falha na largada, de p
 
 ```bash
 cd IaC/ansible/
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install --no-deps -r requirements.yml
 ```
 
 ### Caminho curto: `make bootstrap`

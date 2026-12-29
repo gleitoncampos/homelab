@@ -200,7 +200,7 @@ como "o único que basta guardar".
 ## 5. Hipervisor, primeira passada
 
 ```bash
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install --no-deps -r requirements.yml
 ansible-playbook playbooks/00-proxmox-setup.yml --check --diff
 ansible-playbook playbooks/00-proxmox-setup.yml
 ```
