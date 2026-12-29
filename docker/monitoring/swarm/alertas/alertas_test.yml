@@ -1723,3 +1723,99 @@ tests:
       - eval_time: 10m
         alertname: CrowdSecTextfileParado
         exp_alerts: []
+
+  # ------------------------------------------------- Backup C1 na nuvem (restic)
+  # Série por host: o host parado alerta sozinho, o outro segue calado.
+  - name: BackupNuvemAtrasado dispara só para o host com snapshot de mais de 30 h
+    interval: 1m
+    input_series:
+      - series: 'homelab_backup_nuvem_ultimo_snapshot_timestamp{job="node_exporter",instance="NAS",role="nas",host="node1"}'
+        values: "-110000+0x60"
+      - series: 'homelab_backup_nuvem_ultimo_snapshot_timestamp{job="node_exporter",instance="NAS",role="nas",host="omv"}'
+        values: "0+0x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BackupNuvemAtrasado
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: BackupNuvemAtrasado
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: node_exporter
+              instance: NAS
+              role: nas
+              host: node1
+            exp_annotations:
+              summary: "Backup na nuvem atrasado: node1"
+              description: "O snapshot restic mais novo de node1 no Google Drive tem mais de 30 horas. Veja `journalctl -u backup-nuvem` em node1."
+
+  - name: BackupNuvemSemMetrica dispara com o node_exporter do NAS de pé e sem a métrica
+    interval: 1m
+    input_series:
+      - series: 'up{job="node_exporter",instance="NAS",role="nas"}'
+        values: "1x200"
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: BackupNuvemSemMetrica
+        exp_alerts: []
+      - eval_time: 2h10m
+        alertname: BackupNuvemSemMetrica
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: node_exporter
+              instance: NAS
+              role: nas
+            exp_annotations:
+              summary: "Backup na nuvem sem métrica em NAS"
+              description: "O NAS responde, mas não publica homelab_backup_nuvem_ultimo_snapshot_timestamp há 2 horas: o backup-nuvem nunca rodou no NAS ou o textfile sumiu, e o BackupNuvemAtrasado está cego."
+
+  - name: BackupNuvemSemMetrica NÃO dispara com a métrica presente nem com o NAS fora (é do AlvoFora)
+    interval: 1m
+    input_series:
+      - series: 'up{job="node_exporter",instance="NAS",role="nas"}'
+        values: "1x200"
+      - series: 'homelab_backup_nuvem_ultimo_snapshot_timestamp{job="node_exporter",instance="NAS",role="nas",host="omv"}'
+        values: "0+0x200"
+      - series: 'up{job="node_exporter",instance="NAS2",role="nas"}'
+        values: "0x200"
+    alert_rule_test:
+      - eval_time: 2h10m
+        alertname: BackupNuvemSemMetrica
+        exp_alerts: []
+
+  - name: NasPoolAusente dispara com o node_exporter do NAS de pé e sem o pool montado
+    interval: 15s
+    input_series:
+      - series: 'up{job="node_exporter",instance="NAS",role="nas"}'
+        values: "1x60"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: NasPoolAusente
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: NasPoolAusente
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              job: node_exporter
+              instance: NAS
+              role: nas
+            exp_annotations:
+              summary: "Pool do NAS desmontado em NAS"
+              description: "O node_exporter de NAS responde, mas não há filesystem montado em /srv/mergerfs/DATA_NOCACHE: os shares e o backup do Proxmox gravam fora do pool ou falham."
+
+  - name: NasPoolAusente NÃO dispara com o pool montado nem com o NAS fora (é do AlvoFora)
+    interval: 15s
+    input_series:
+      - series: 'up{job="node_exporter",instance="NAS",role="nas"}'
+        values: "1x60"
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="NAS",role="nas",mountpoint="/srv/mergerfs/DATA_NOCACHE",fstype="fuse.mergerfs"}'
+        values: "1e13x60"
+      - series: 'up{job="node_exporter",instance="NAS2",role="nas"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: NasPoolAusente
+        exp_alerts: []
