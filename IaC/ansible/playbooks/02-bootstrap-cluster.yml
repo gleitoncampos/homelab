@@ -130,6 +130,31 @@
         group: root
         mode: "0755"
 
+    # Portainer e Traefik da fábrica rodam como 65532 e quem acerta o dono do
+    # /data é o 01. Sem ele o Portainer entra em crash loop ("permission
+    # denied" no portainer.db) e a gerência fica fora: parar antes de trocar.
+    - name: Ler o dono dos dados do Portainer e do Traefik
+      ansible.builtin.stat:
+        path: "{{ containers_base_dir }}/{{ item }}"
+      register: dono_dados
+      loop:
+        - portainer
+        - traefik/data
+        - traefik/data/acme.json
+
+    # O acme.json não existe em host novo: o Traefik o cria no primeiro ACME.
+    - name: Exigir dados do Portainer e do Traefik com dono 65532
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists or item.item == 'traefik/data/acme.json'
+          - not item.stat.exists or item.stat.uid == 65532
+        fail_msg: >-
+          {{ containers_base_dir }}/{{ item.item }} não existe ou não é do uid
+          65532. Rode o 01-bootstrap-os.yml antes deste playbook.
+      loop: "{{ dono_dados.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
     # O docker_stack sobe a cópia do compose do disco do control node: aqui o
     # disco é a fonte certa (no portainer_stack.yml é o ref remoto). Vem antes
     # da cópia para o nó não receber compose com imagem recusada.
