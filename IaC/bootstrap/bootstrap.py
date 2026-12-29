@@ -161,6 +161,9 @@ GENERATED = [
     # Segredo de sessão do Webapp do Hermes: fixo (sem ele a sessão cai a cada
     # restart do serviço).
     ("hermes_webapp_segredo", "hex", False, ""),
+    # Senha do repositório restic do backup na nuvem (11-backup-nuvem.yml).
+    # Sem ela o repositório é ilegível: guardar uma cópia FORA do homelab.
+    ("backup_nuvem_restic_password", "hex", False, ""),
 ]
 
 # Impossíveis de gerar: vêm do console de um terceiro. O valor está em imprimir
@@ -242,6 +245,13 @@ EXTERNAL = [
         "Hash scrypt da senha do Webapp do Hermes (vazio se não usar o Hermes)",
         "",
         "Cole o HASH, nunca a senha: comando em group_vars/hermes/10-defaults.yml",
+    ),
+    # Backup na nuvem: sem ele o 11-backup-nuvem.yml aborta no gate do vault.
+    (
+        "backup_nuvem_rclone_conf",
+        "Bloco [backup-nuvem] do rclone config (vazio agora; colar depois com ansible-vault edit)",
+        "https://rclone.org/drive/",
+        "Google Drive, escopo drive.file, conta separada, app OAuth em In production",
     ),
 ]
 

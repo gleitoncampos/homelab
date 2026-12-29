@@ -1,0 +1,11 @@
+---
+# Backup C1 na nuvem (playbooks/11-backup-nuvem.yml): comum ao NAS e ao manager
+# do Swarm. Um repositório restic só, no remote `backup-nuvem` do rclone.
+backup_nuvem_repositorio: "rclone:backup-nuvem:homelab-restic"
+backup_nuvem_textfile: /var/lib/prometheus/node-exporter/backup_nuvem.prom
+
+# .deb do rclone (o do Debian é antigo para o backend do Drive). sha256
+# conferido contra o SHA256SUMS de downloads.rclone.org e contra o .deb baixado.
+# Trocar a versão exige trocar o sha256 junto.
+backup_nuvem_rclone_deb_versao: "1.76.1"
+backup_nuvem_rclone_deb_sha256: "4518e2fe43af85d241153f03e85e0fc16f52d89c07425fc500cfa23b8b59d108"

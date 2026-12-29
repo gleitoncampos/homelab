@@ -220,6 +220,14 @@ hermes_api_key: "TROCAR-chave-do-provedor-openrouter"
 hermes_webapp_senha_hash: 'TROCAR-hash-scrypt-da-senha-do-webapp'
 hermes_webapp_segredo: "TROCAR-segredo-de-sessao-do-webapp"
 
+# --- Backup C1 na nuvem (playbooks/11-backup-nuvem.yml) ---------------------
+# Só o vault de prod. backup_nuvem_rclone_conf: o bloco [backup-nuvem] inteiro
+# do `rclone config` (Google Drive, escopo drive.file, conta separada, app OAuth
+# "In production"). A senha do restic o `make bootstrap` gera (hex); guardar
+# uma cópia FORA do homelab — sem ela o repositório é ilegível.
+backup_nuvem_rclone_conf: "TROCAR-bloco-do-rclone-config"
+backup_nuvem_restic_password: "TROCAR-senha-do-repositorio-restic"
+
 # Exporter do Proxmox: usuário DEDICADO só leitura (role PVEAuditor), criado nos
 # dois hosts pelo playbooks/00-proxmox-api-token.yml com esta senha. O
 # `make bootstrap` gera os dois. Senha e não token: os hosts não são cluster, e

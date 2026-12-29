@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Backup C1 na nuvem (restic, modo {{ backup_nuvem_modo }})
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/backup-nuvem {{ backup_nuvem_modo }}
+Nice=10
+IOSchedulingClass=idle

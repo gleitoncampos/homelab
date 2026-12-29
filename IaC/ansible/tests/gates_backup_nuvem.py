@@ -157,6 +157,57 @@ else:
     checar(m is not None and "snapshot-gravado" in log,
            "controle negativo: com pipe, o falso grava snapshot truncado (a sonda enxerga o defeito)")
 
+# ------------------------------------------------------------------ forma --
+print("forma do playbook:")
+PLAY = RAIZ / "playbooks" / "11-backup-nuvem.yml"
+TASKS = RAIZ / "tasks" / "backup_nuvem.yml"
+TPL = RAIZ / "templates" / "backup-nuvem"
+SEGREDOS = {"backup_nuvem_rclone_conf", "backup_nuvem_restic_password"}
+
+if not (PLAY.exists() and TASKS.exists() and TPL.is_dir()):
+    checar(False, "playbook, tasks e templates do backup-nuvem existem")
+else:
+    plays = yaml.safe_load(PLAY.read_text(encoding="utf-8"))
+    tarefas = yaml.safe_load(TASKS.read_text(encoding="utf-8"))
+
+    def achatar(lista):
+        for t in lista or []:
+            yield t
+            for chave in ("block", "rescue", "always"):
+                yield from achatar(t.get(chave))
+
+    todas = list(achatar(tarefas)) + [t for p in plays for t in achatar(p.get("tasks", []) + p.get("pre_tasks", []))]
+    com_segredo = [t for t in todas if any(s in json.dumps(t, default=str) for s in SEGREDOS)
+                   and "validate_vault" not in json.dumps(t, default=str)]
+    checar(bool(com_segredo) and all(t.get("no_log") is True for t in com_segredo),
+           f"toda task com segredo tem no_log: true ({[t.get('name') for t in com_segredo if t.get('no_log') is not True]})")
+
+    em_etc = [t for t in todas for m in ("ansible.builtin.copy", "ansible.builtin.template")
+              if m in t and str(t[m].get("dest", "")).startswith("/etc/backup-nuvem/")]
+    checar(bool(em_etc) and all(str(t[m]["mode"]) == "0600" and t[m].get("owner") == "root"
+                                for t in em_etc for m in ("ansible.builtin.copy", "ansible.builtin.template") if m in t),
+           f"arquivos de /etc/backup-nuvem/ com 0600 e root ({len(em_etc)} tasks)")
+
+    for p in plays:
+        pre = json.dumps(p.get("pre_tasks", []))
+        vv = [t for t in p.get("pre_tasks", []) if "validate_vault" in json.dumps(t)]
+        checar(bool(vv) and set(vv[0].get("vars", {}).get("required_secrets", [])) == SEGREDOS,
+               f"play {p.get('hosts')}: validate_vault com os dois segredos")
+
+    horarios = {p.get("hosts"): p.get("vars", {}).get("backup_nuvem_horario") for p in plays}
+    checar(horarios == {"omv": "03:30", "homelab_managers": "02:30"}, f"horários dos plays ({horarios})")
+    timer = (TPL / "backup-nuvem.timer.j2").read_text()
+    checar("Persistent=true" in timer and "RandomizedDelaySec=10min" in timer, "timer com Persistent e atraso de 10 min")
+
+    exemplo = (RAIZ / "inventories" / "vault.yml.example").read_text(encoding="utf-8")
+    checar(all(re.search(rf"^{s}:", exemplo, re.M) for s in SEGREDOS), "vault.yml.example tem as duas chaves")
+
+    ip = re.compile(r"\b(?!192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|127\.)\d{1,3}(\.\d{1,3}){3}\b")
+    email = re.compile(r"\S+@\S+\.\w+")
+    for arq in [PLAY, TASKS, SCRIPT, *TPL.iterdir()]:
+        texto = arq.read_text(encoding="utf-8")
+        checar(not ip.search(texto) and not email.search(texto), f"sem IP nem e-mail literal em {arq.name}")
+
 if falhas:
     sys.exit(f"\n✗ gates-backup-nuvem: {len(falhas)} falha(s)")
 print("\n✓ gates-backup-nuvem")
