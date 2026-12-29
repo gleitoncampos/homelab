@@ -227,6 +227,20 @@
       loop_control:
         label: "{{ item.dest }}"
 
+    # O Traefik roda como 65532 no grupo docker do nó; o GID varia por host.
+    - name: Obter o GID do grupo docker
+      ansible.builtin.getent:
+        database: group
+        key: docker
+
+    - name: Recusar GID do grupo docker vazio
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.getent_group['docker'][1] | default('') | length > 0
+        fail_msg: >-
+          GID do grupo docker vazio no nó manager: o Traefik subiria sem acesso
+          ao socket e às rotas.
+
     - name: Subir a Stack do Traefik Ingress via Portainer (create-or-update)
       ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
       vars:
@@ -244,6 +258,8 @@
             value: "{{ cloudflare_api_token }}"
           - name: "ACME_CASERVER"
             value: "{{ acme_caserver }}"
+          - name: "DOCKER_GID"
+            value: "{{ ansible_facts.getent_group['docker'][1] }}"
         portainer_endpoint_id: "{{ endpoint_id }}"
       no_log: true
 

@@ -1,8 +1,12 @@
 services:
   portainer-agent:
-    # ":lts" é tag flutuante — CLAUDE.md §6 proíbe em produção. "lts" aponta
-    # hoje para 2.39.5; o Renovate abre PR quando ela mudar.
-    image: portainer/agent:2.39.5
+    # Imagem da fábrica, na linha LTS; versão nova chega pelo Renovate.
+    image: ghcr.io/gleitoncampos/portainer-agent:2.39.9@sha256:85bb24ad38c9317cfb707c3c4bf9fb0a3d83de740f8ec451b4968e5eb4a6afab
+    # Segue root (precisa do socket e dos volumes), só com as capabilities de
+    # navegar volume. Sem read_only: grava cert.pem em /app. security_opt não
+    # entra: o `docker stack deploy` descarta.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     environment:
       # Sem isto o agent aceita qualquer cliente que alcance a 9001 — e ele
       # monta o socket do Docker em escrita. É a porta dos fundos que anula
@@ -30,7 +34,7 @@ services:
         condition: any
 
   portainer:
-    image: portainer/portainer-ce:2.39.5
+    image: ghcr.io/gleitoncampos/portainer-ce:2.39.9@sha256:5507fc1dbe73fae906b341a8527ef72329f43ccccb0a6af634788503fe106a5f
     # --tlsskipverify: cobre só a criptografia do canal com o agent, não a
     # autenticação do certificado do outro lado — AGENT_SECRET acima autentica
     # o cliente, mas nada aqui valida quem apresenta o certificado. Emitir
@@ -98,7 +102,7 @@ services:
   # nos que entrarem depois. Sem porta, sem volume, sem label do Traefik.
   # Trava em IaC/ansible/tests/gates_node_bootstrap.py.
   traefik-public-anchor:
-    image: registry.k8s.io/pause:3.10
+    image: ghcr.io/gleitoncampos/pause:3.10.1@sha256:b5144767b77eebe1034b1352445f0b039275be1ac3a665fdee302531907fc23f
     networks:
       - traefik_public
     deploy:
