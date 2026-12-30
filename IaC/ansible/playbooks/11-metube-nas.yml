@@ -1,0 +1,277 @@
+---
+# =============================================================================
+# 11 - MeTube: share NEW do NAS montado no nó e a fila entregue ao CT do node02
+# =============================================================================
+# FORA do site.yml e do 04 DE PROPÓSITO: na 1ª vez o play reinicia o CT do
+# node02 (worker do Swarm, as réplicas dele mudam de nó), e o 04 roda a cada
+# deploy de stack.
+#
+# Mesma forma do play do nó do 09-orca-host.yml (credencial 0600, fstab noauto,
+# unit com retentativa, mp0, hookscript pre-start), sem generalizar o 09.
+#
+# Repo público: endereço do NAS e usuário SMB vivem no group_vars/proxmox/
+# 99-local.yml (metube_nas_host, metube_nas_user). Os defaults versionados são
+# TROCAR. A senha é a `kamartaj_smb_password` do vault (a mesma do hulk).
+#
+#   ansible-playbook playbooks/11-metube-nas.yml
+# =============================================================================
+
+- name: "11 - nó do node02: share NEW montado no host e a fila entregue ao CT (mp0)"
+  # O CT do node02 é privilegiado (IPVS do Swarm), mas o padrão segue o do 09:
+  # o nó monta o CIFS e o CT recebe só a fila por bind mount. Só roda no nó onde
+  # o CT existe (os nós não são cluster, o .conf só existe no dono).
+  hosts: proxmox
+  become: true
+  vars:
+    _credencial: /root/.smb-metube
+    _fila: "{{ metube_pve_nas_dir }}/{{ metube_fila_subdir }}"
+    # Teto da espera do hookscript pelo share no pre-start do CT (como no 09).
+    _hook_espera_s: 300
+    _hookscript: local:snippets/metube-pre-start.sh
+  pre_tasks:
+    - name: Validar segredos do Vault exigidos por este play
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/validate_vault.yml"
+      vars:
+        required_secrets:
+          - kamartaj_smb_password
+
+  tasks:
+    - name: Verificar se o CT do node02 reside neste nó
+      ansible.builtin.stat:
+        path: "/etc/pve/lxc/{{ metube_vmid }}.conf"
+      register: _metube_ct_conf
+
+    - name: Exigir o CT do node02 (metube_vmid) em algum nó
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts | map('extract', hostvars, '_metube_ct_conf') | selectattr('stat.exists') | list | length > 0
+        fail_msg: >-
+          Nenhum nó tem o CT {{ metube_vmid }} (/etc/pve/lxc/{{ metube_vmid }}.conf).
+          Rode o terraform apply antes, ou confira metube_vmid no group_vars/proxmox.
+        quiet: true
+      run_once: true
+
+    - name: Encerrar nos nós que não hospedam o CT do node02
+      ansible.builtin.meta: end_host
+      when: not _metube_ct_conf.stat.exists
+
+    - name: Exigir endereço do NAS e usuário SMB reais (99-local.yml)
+      ansible.builtin.assert:
+        that:
+          - metube_nas_host != 'TROCAR'
+          - metube_nas_user != 'TROCAR'
+          - metube_nas_share | length > 0
+        fail_msg: >-
+          metube_nas_host ou metube_nas_user ainda é TROCAR. Defina em
+          group_vars/proxmox/99-local.yml.
+        quiet: true
+
+    - name: Ler a configuração do CT do node02
+      ansible.builtin.command: "pct config {{ metube_vmid }}"
+      register: _metube_ct_cfg
+      changed_when: false
+      check_mode: false
+
+    # Os nós não são cluster: o mesmo VMID pode ser outro CT em outro nó.
+    # Antes de qualquer mutação.
+    - name: Exigir que o CT metube_vmid tenha o hostname metube_hostname
+      ansible.builtin.assert:
+        that:
+          - _metube_ct_cfg.stdout is search('(?m)^hostname:\s*' ~ (metube_hostname | regex_escape) ~ '$')
+        fail_msg: >-
+          O CT {{ metube_vmid }} não tem o hostname {{ metube_hostname }}:
+          confira metube_vmid/metube_hostname contra o main.tf.
+        quiet: true
+
+    # uid/gid do mount entram sem o +100000 do 09: só vale para CT privilegiado.
+    # Em CT não privilegiado os arquivos chegariam com dono nobody, em silêncio.
+    - name: Exigir CT privilegiado (uid/gid do mount sem deslocamento)
+      ansible.builtin.assert:
+        that:
+          - not (_metube_ct_cfg.stdout is search('(?m)^unprivileged:\s*1$'))
+        fail_msg: >-
+          O CT {{ metube_vmid }} é não privilegiado: uid=1001/gid=100 no mount
+          não seriam os do CT.
+        quiet: true
+
+    - name: Instalar o cliente CIFS
+      ansible.builtin.apt:
+        name: cifs-utils
+        state: present
+
+    # `no_log` e `diff: false`: a senha não pode aparecer na saída nem no --diff.
+    - name: Gravar a credencial do share NEW (root, 0600)
+      ansible.builtin.copy:
+        dest: "{{ _credencial }}"
+        content: |
+          username={{ metube_nas_user }}
+          password={{ kamartaj_smb_password }}
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
+
+    # Montado, o diretório é a raiz do CIFS: chown/chmod não pegam (changed a
+    # cada rerun). Só mexe com o share desmontado.
+    - name: Ver se o share já está montado no nó
+      # findmnt (só mountinfo, sem stat): não trava num CIFS pendurado. rc 1 =
+      # não montado; outro rc é erro de verdade.
+      ansible.builtin.command: "findmnt -rn --mountpoint {{ metube_pve_nas_dir }}"
+      register: _nas_montado
+      changed_when: false
+      failed_when: _nas_montado.rc not in [0, 1]
+      check_mode: false
+
+    - name: Criar o ponto de montagem no nó
+      ansible.builtin.file:
+        path: "{{ metube_pve_nas_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: _nas_montado.rc != 0
+
+    # `noauto`: no boot o NAS (convidado deste mesmo nó) ainda não existe; quem
+    # monta é a unit com retentativa abaixo. SEM automount: o bind do CT dispara
+    # o automount no start, e um NAS mudo travaria o start do CT. `nofail`:
+    # nada no boot depende dele. uid/gid = dono da fila no NAS (smb:users), que
+    # é o USER da imagem do MeTube; sem +100000 porque o CT é privilegiado.
+    - name: Declarar o share NEW no fstab do nó
+      ansible.posix.mount:
+        src: "//{{ metube_nas_host }}/{{ metube_nas_share }}"
+        path: "{{ metube_pve_nas_dir }}"
+        fstype: cifs
+        opts: >-
+          credentials={{ _credencial }},uid=1001,gid=100,file_mode=0664,dir_mode=2775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev
+        state: present
+
+    - name: Instalar a unit que monta o share com retentativa  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/metube/nas-new-mount.service.j2"
+        dest: /etc/systemd/system/nas-new-mount.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Habilitar a montagem do share
+      ansible.builtin.systemd:
+        name: nas-new-mount.service
+        enabled: true
+        daemon_reload: true
+
+    - name: Iniciar a montagem do share (só se desmontado)
+      ansible.builtin.systemd:
+        name: nas-new-mount.service
+        state: started
+      when: _nas_montado.rc != 0
+
+    # A origem do mp0 é a fila DENTRO do share: sem ela montada, o pct set
+    # grava um bind para um caminho que não existe. A unit é `simple` e volta
+    # antes de montar: espera aqui, com teto.
+    - name: Esperar o share montado no nó
+      ansible.builtin.command: "findmnt -rn --mountpoint {{ metube_pve_nas_dir }}"
+      register: _nas_agora
+      until: _nas_agora.rc == 0
+      retries: 20
+      delay: 3
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Ver se a fila existe no share
+      ansible.builtin.command: "timeout -k 1 10 test -d {{ _fila }}"
+      register: _fila_existe
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: _nas_agora.rc == 0
+
+    - name: Exigir o share montado e a fila dentro dele
+      ansible.builtin.assert:
+        that:
+          - _nas_agora.rc == 0
+          - _fila_existe.rc | default(1) == 0
+        fail_msg: >-
+          {{ metube_pve_nas_dir }} não montou em 60 s (journalctl -u
+          nas-new-mount) ou não tem {{ metube_fila_subdir }}: o mp0 apontaria
+          para um caminho inexistente.
+        quiet: true
+
+    # mp0 pelo root do nó: o token do Terraform não cria bind mount (o main.tf
+    # ignora `mount_point`). Só grava se não houver mp0; um mp0 diferente é de
+    # outra pessoa, e falha em vez de sobrescrever.
+    - name: Exigir mp0 livre ou já apontando para a fila
+      ansible.builtin.assert:
+        that: >-
+          not (_metube_ct_cfg.stdout is search('(?m)^mp0: '))
+          or (_metube_ct_cfg.stdout is search('(?m)^mp0: ' ~ (_mp0 | regex_escape) ~ '$'))
+        fail_msg: "O CT {{ metube_vmid }} já tem outro mp0; não sobrescrevo."
+        quiet: true
+      vars:
+        _mp0: "{{ _fila }},mp={{ metube_fila_mountpoint }}"
+
+    - name: Entregar a fila ao CT por bind mount (mp0)
+      ansible.builtin.command: "pct set {{ metube_vmid }} -mp0 {{ _fila }},mp={{ metube_fila_mountpoint }}"
+      when: not (_metube_ct_cfg.stdout is search('(?m)^mp0:\s'))
+      changed_when: true
+
+    # Hookscript: no boot do nó o CT sobe (startup.order 3) logo depois da VM do
+    # OMV (order 2), antes de o share montar. O pre-start espera a montagem do
+    # nó e a fila. O storage.cfg é do 00-proxmox-setup (template com snippets
+    # no `local`); aqui só se liga o mesmo valor, sem rodar aquele play inteiro.
+    - name: Ler os storages que aceitam snippets
+      ansible.builtin.command: pvesm status --content snippets
+      register: _snippets
+      changed_when: false
+      check_mode: false
+
+    - name: Ligar snippets no storage local (mesmo valor do proxmox_storage.j2)
+      ansible.builtin.command: pvesm set local --content iso,vztmpl,backup,snippets
+      when: not (_snippets.stdout is search('(?m)^local\s'))
+      changed_when: true
+
+    - name: Garantir a pasta de snippets do storage local
+      ansible.builtin.file:
+        path: /var/lib/vz/snippets
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Instalar o hookscript do CT do node02  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/metube/metube-pre-start.sh.j2"
+        dest: /var/lib/vz/snippets/metube-pre-start.sh
+        owner: root
+        group: root
+        mode: "0755"
+      vars:
+        metube_hook_espera_s: "{{ _hook_espera_s }}"
+
+    - name: Exigir hookscript livre ou já o do MeTube
+      ansible.builtin.assert:
+        that: >-
+          not (_metube_ct_cfg.stdout is search('(?m)^hookscript:\s'))
+          or (_metube_ct_cfg.stdout is search('(?m)^hookscript:\s' ~ (_hookscript | regex_escape) ~ '$'))
+        fail_msg: "O CT {{ metube_vmid }} já tem outro hookscript; não sobrescrevo."
+        quiet: true
+
+    - name: Associar o hookscript ao CT (vale no próximo start)
+      ansible.builtin.command: "pct set {{ metube_vmid }} --hookscript {{ _hookscript }}"
+      when: not (_metube_ct_cfg.stdout is search('(?m)^hookscript:\s'))
+      changed_when: true
+
+    - name: Ler a configuração em vigor do CT (sem o pendente)
+      ansible.builtin.command: "pct config {{ metube_vmid }} --current"
+      register: _metube_ct_atual
+      changed_when: false
+      check_mode: false
+
+    # mp0 PENDENTE (CT ligado quando o pct set rodou): sem o reboot, a fila não
+    # existe no CT. Só dispara na 1ª vez. ⚠️ O CT é worker do Swarm: no reboot
+    # as réplicas dele sobem em outro nó.
+    - name: Reiniciar o CT para o mp0 pendente valer
+      ansible.builtin.command: "pct reboot {{ metube_vmid }}"
+      when: not (_metube_ct_atual.stdout is search('(?m)^mp0:\s'))
+      changed_when: true

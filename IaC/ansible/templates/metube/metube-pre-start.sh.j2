@@ -1,0 +1,28 @@
+#!/bin/bash
+# Hookscript do CT {{ metube_vmid }} (local:snippets/metube-pre-start.sh), chamado
+# pelo PVE como `<script> <vmid> <fase>`. Gerado pelo playbooks/11-metube-nas.yml.
+#
+# No boot do nó o CT sobe logo depois da VM do OMV (startup.order), antes de o
+# share estar montado no nó. No pre-start, espera a montagem do nó (tipo smb2) e
+# a fila dentro dela: a origem do mp0 é a fila, que só existe com o share
+# montado. ⚠️ Estourou a espera, a origem do bind não existe e o start do CT
+# deve falhar no mount do mp0; com o share de volta, `pct start <vmid>`.
+# ⚠️ Nunca sair com erro: rc != 0 no pre-start ABORTA o start do CT.
+[ "${2:-}" = pre-start ] || exit 0
+
+DIR='{{ metube_pve_nas_dir }}'
+FILA='{{ metube_pve_nas_dir }}/{{ metube_fila_subdir }}'
+ESPERA={{ metube_hook_espera_s }}
+
+# `stat -f` num CIFS pendurado não volta e seguraria o pve-guests: 5 s por
+# tentativa (KILL 1 s depois); a espera total pode passar do teto em até ~12 s.
+fim=$((SECONDS + ESPERA))
+while [ "$SECONDS" -lt "$fim" ]; do
+  if [ "$(timeout -k 1 5 stat -f -c %T "$DIR/." 2>/dev/null)" = smb2 ] \
+    && timeout -k 1 5 test -d "$FILA"; then
+    exit 0
+  fi
+  sleep 1
+done
+echo "metube pre-start: $FILA não apareceu em ${ESPERA}s (share de $DIR não montado no nó); o start do CT $1 deve falhar no mp0 — 'pct start $1' com o share montado." >&2
+exit 0

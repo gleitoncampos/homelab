@@ -76,6 +76,7 @@ ansible/
     ├── 08-gpu-host.yml          # Host de GPU sob demanda (fora do site.yml)
     ├── 09-orca-host.yml         # CT do Orca (fora do site.yml)
     ├── 10-hermes-host.yml       # CT do Hermes (fora do site.yml)
+    ├── 11-metube-nas.yml        # Share NEW do NAS no nó e fila no CT do MeTube (fora do site.yml)
     └── network/
         ├── 01-opnsense-setup.yml   # Provisionamento do firewall (só roda contra o inventário de prod)
         ├── 02-openwrt-setup.yml    # Provisionamento do AP/roteador Wi-Fi
