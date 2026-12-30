@@ -134,9 +134,9 @@ checar(usadas <= metricas_script,
 
 # Painel "o que está fora" (blackbox_exporter).
 _bb = servicos.get("blackbox") or {}
-checar(re.fullmatch(r"quay\.io/prometheus/blackbox-exporter:v\d+\.\d+\.\d+", _bb.get("image", "")) is not None,
+checar(re.fullmatch(r"ghcr\.io/gleitoncampos/blackbox-exporter:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", _bb.get("image", "")) is not None,
        f"blackbox com tag de versão fixa (veio {_bb.get('image')!r})")
-checar("NET_RAW" in (_bb.get("cap_add") or []), "blackbox com NET_RAW declarado (o icmp não depende do conjunto padrão do engine)")
+checar(not _bb.get("cap_add") and _bb.get("cap_drop") == ["ALL"], "blackbox sem capability (icmp pelo ping_group_range; NET_RAW não vale para uid não-root)")
 checar("node.role == manager" in (((_bb.get("deploy") or {}).get("placement") or {}).get("constraints") or []),
        "blackbox fixo no manager (só ele escapa do DNS forçado)")
 _bb_mount = "/srv/containers/blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro"
@@ -196,7 +196,7 @@ if _local.exists():
 
 # Painel "o que está fora", fase 2 (json_exporter, status pages oficiais).
 _je = servicos.get("json_exporter") or {}
-checar(re.fullmatch(r"quay\.io/prometheuscommunity/json-exporter:v\d+\.\d+\.\d+", _je.get("image", "")) is not None,
+checar(re.fullmatch(r"ghcr\.io/gleitoncampos/json-exporter:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", _je.get("image", "")) is not None,
        f"json_exporter com tag de versão fixa (veio {_je.get('image')!r})")
 _je_mount = "/srv/containers/json_exporter/json_exporter.yml:/config.yml:ro"
 checar(_je_mount in (_je.get("volumes") or []), "json_exporter monta o arquivo de módulos somente-leitura")

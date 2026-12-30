@@ -176,35 +176,72 @@
       no_log: true
       register: senha_alertmanager
 
-    # O ntfy roda como root (uid 0 na imagem fixada no compose, MEDIDO com
+    # O ntfy roda como 65534 (na imagem fixada no compose, MEDIDO com
     # `docker run --entrypoint id`; o gates-notificacao confere o número contra a
     # imagem a cada rodada). O volume de dados é ESTADO (cache e banco de usuários).
     - name: Criar os diretórios do ntfy (config e dados)
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
-        owner: root
-        group: root
+        owner: "65534"
+        group: "65534"
         mode: '0755'
       loop:
         - /srv/containers/ntfy
         - /srv/containers/ntfy/data
 
+    # As imagens da fábrica rodam sem root. Recursivo: banco e estado que a
+    # versão como root já gravou também precisam trocar de dono. Dono errado não
+    # dá erro de deploy, só crash loop. Os números são os de cada imagem (o 01
+    # usa os mesmos); `u+rwX` só garante que o dono grava.
+    - name: Ajustar o dono dos dados de monitoring para o uid das imagens
+      ansible.builtin.file:
+        path: "/srv/containers/{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: u+rwX
+        recurse: true
+      loop:
+        - { path: "prometheus/data", owner: "65534", group: "65534" }
+        - { path: "grafana/data", owner: "472", group: "0" }
+        - { path: "loki/data", owner: "10001", group: "10001" }
+        - { path: "alloy/data", owner: "473", group: "473" }
+        - { path: "alertmanager/data", owner: "65534", group: "65534" }
+        - { path: "ntfy/data", owner: "65534", group: "65534" }
+      loop_control:
+        label: "{{ item.path }}"
+
     # Task própria, fora do laço genérico de sidecars: o server.yml carrega os
     # HASHES bcrypt do Vault. `diff: false` e `no_log` porque `template` imprime o
-    # diff com o conteúdo; 0640 porque só o container (root) precisa lê-lo. Trocou
+    # diff com o conteúdo; 0640 porque só o container (65534) precisa lê-lo. Trocou
     # = inode novo, então entra no recriar abaixo. O gate executa esta task contra
     # hashes sintéticos e prova que nenhum aparece na saída.
     - name: Renderizar o server.yml do ntfy (hashes do Vault)  # noqa: no-relative-paths
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../../../docker/monitoring/swarm/ntfy-server.yml.j2"
         dest: /srv/containers/ntfy/server.yml
-        owner: root
-        group: root
+        owner: "65534"
+        group: "65534"
         mode: '0640'
       diff: false
       no_log: true
       register: ntfy_servidor
+
+    # O Alloy roda como 473 no grupo docker do nó (lê o docker.sock); o GID
+    # varia por host.
+    - name: Obter o GID do grupo docker
+      ansible.builtin.getent:
+        database: group
+        key: docker
+
+    - name: Recusar GID do grupo docker vazio
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.getent_group['docker'][1] | default('') | length > 0
+        fail_msg: >-
+          GID do grupo docker vazio no nó manager: o Alloy subiria sem acesso ao
+          socket e sem os logs dos containers.
 
     - name: Fazer Login na API do Portainer
       when: not ansible_check_mode
@@ -242,6 +279,8 @@
             value: "{{ prometheus_retention_size }}"
           - name: "NUT_SERVER"
             value: "{{ nut_primary_address }}"
+          - name: "DOCKER_GID"
+            value: "{{ ansible_facts.getent_group['docker'][1] }}"
         portainer_endpoint_id: "{{ endpoint_id }}"
       no_log: true
 

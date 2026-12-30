@@ -292,8 +292,8 @@ if shutil.which("docker") is None:
     print("  ! docker ausente — semântica do Loki pulada (localmente; no CI falha)")
     sys.exit(0)
 
-IMG_LOKI = imagem(r"grafana/loki:[0-9][0-9.]*", "Loki")
-IMG_AM = imagem(r"quay\.io/prometheus/alertmanager:v[0-9.]+", "Alertmanager")
+IMG_LOKI = imagem(r"ghcr\.io/gleitoncampos/loki:v?[0-9][0-9.]*@sha256:[0-9a-f]{64}", "Loki")
+IMG_AM = imagem(r"ghcr\.io/gleitoncampos/alertmanager:v[0-9.]+@sha256:[0-9a-f]{64}", "Alertmanager")
 _containers = []
 _redes = []
 _raizes = []

@@ -126,6 +126,43 @@ for arq in ("docker/portainer/swarm/compose.yml", "docker/traefik/swarm/compose.
         cond = ((sv.get("deploy") or {}).get("restart_policy") or {}).get("condition", "any")
         checar(cond == "any", f"{arq.split('/')[1]}/{nome}: restart_policy.condition = any (veio {cond})")
 
+# F5 (monitoring rootless): imagens da fábrica rodam sem root. Dono errado em
+# /data não dá erro de deploy, só crash loop; o 03 acerta (recursivo) antes de
+# subir e o 01 tem de concordar, senão o rerun dele devolve o dono antigo.
+_mon = yaml.safe_load((_raiz_repo / "docker/monitoring/swarm/compose.yml").read_text(encoding="utf-8"))["services"]
+for _nome, _sv in _mon.items():
+    checar(_sv.get("cap_drop") == ["ALL"], f"monitoring/{_nome}: cap_drop [ALL] (veio {_sv.get('cap_drop')})")
+    _add = ["DAC_READ_SEARCH"] if _nome == "cadvisor" else None
+    checar(_sv.get("cap_add") == _add, f"monitoring/{_nome}: cap_add = {_add} (veio {_sv.get('cap_add')})")
+    checar("security_opt" not in _sv, f"monitoring/{_nome}: sem security_opt (o stack deploy descarta)")
+checar((_mon.get("cadvisor") or {}).get("read_only") is True, "monitoring/cadvisor: read_only")
+checar((_mon.get("alloy") or {}).get("user") == "473:${DOCKER_GID:?DOCKER_GID ausente}",
+       "monitoring/alloy: user = 473:${DOCKER_GID:?DOCKER_GID ausente}")
+
+_t03 = yaml.safe_load((PB.parent / "03-stack-monitoring.yml").read_text(encoding="utf-8"))[1]["tasks"]
+_sobe = next(i for i, t in enumerate(_t03) if str(t.get("name", "")).startswith("Deploy da Stack Monitoring"))
+_env = {e["name"]: e["value"] for e in _t03[_sobe]["vars"]["stack_env"]}
+checar("getent_group['docker'][1]" in str(_env.get("DOCKER_GID")), "03: o stack_env leva o DOCKER_GID do getent")
+checar(any((t.get("ansible.builtin.getent") or {}) == {"database": "group", "key": "docker"}
+           for t in _t03[:_sobe]), "03: getent do grupo docker antes do deploy")
+checar(any("getent_group['docker'][1] | default('') | length > 0"
+           in str((t.get("ansible.builtin.assert") or {}).get("that")) for t in _t03[:_sobe]),
+       "03: assert de DOCKER_GID não vazio antes do deploy")
+
+_donos = {"prometheus/data": ("65534", "65534"), "grafana/data": ("472", "0"), "loki/data": ("10001", "10001"),
+          "alloy/data": ("473", "473"), "alertmanager/data": ("65534", "65534"), "ntfy/data": ("65534", "65534")}
+_rec = next((t for t in _t03[:_sobe] if (t.get("ansible.builtin.file") or {}).get("recurse") is True), {})
+_achado = {i["path"]: (i["owner"], i["group"]) for i in _rec.get("loop") or []}
+checar(_achado == _donos, f"03: dono recursivo dos dados antes do deploy (veio {_achado})")
+_f = _rec.get("ansible.builtin.file") or {}
+checar((_f.get("path"), _f.get("owner"), _f.get("group")) ==
+       ("/srv/containers/{{ item.path }}", "{{ item.owner }}", "{{ item.group }}"),
+       "03: a task recursiva usa path, owner e group do item")
+_l01 = next((t.get("loop") for t in t01 if str(t.get("name", "")).startswith("Ajustar ownership dos diretórios de dados de monitoring")), [])
+_achado = {i["path"]: (i["owner"], i["group"]) for i in _l01 or []}
+_esperado = {k: v for k, v in _donos.items() if k.split("/")[0] in ("prometheus", "grafana", "loki", "alloy")}
+checar(_achado == _esperado, f"01: mesmos donos do 03 (veio {_achado})")
+
 # Deploy de stack tenta de novo: logo depois de a stack do Portainer mudar, os
 # agentes reiniciam e o do worker responde 500 ("unable to redirect request to
 # a manager") até o do manager voltar ao cluster (13/10/2026: 4 s de corrida).

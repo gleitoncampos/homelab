@@ -123,10 +123,11 @@ lint-workflows: ## actionlint e zizmor nos workflows (imagens pinadas, via docke
 	  "$${run[@]}" -e HOME=/tmp "$${rede[@]}" $(ZIZMOR_IMAGE) "$${modo[@]}" --no-progress .github/workflows/ && echo "✓ zizmor"; \
 	else echo "– docker ausente, pulado"; fi
 
+# DOCKER_GID é obrigatório (`:?`) no compose e vem do playbook; aqui basta um valor.
 validate-compose: ## docker stack config nas stacks no ar
 	@if command -v docker >/dev/null; then \
 	  for f in $(COMPOSES); do \
-	    docker stack config -c "$$f" >/dev/null || { echo "✗ $$f"; exit 1; }; \
+	    DOCKER_GID=0 docker stack config -c "$$f" >/dev/null || { echo "✗ $$f"; exit 1; }; \
 	  done; \
 	  echo "✓ docker stack config ($(words $(COMPOSES)) stacks)"; \
 	else echo "– docker ausente, pulado"; fi
@@ -377,7 +378,7 @@ gates-imagens-fabrica-rede: ## (rede) cosign real contra imagem publicada da fá
 validate-alloy: ## Valida config.alloy com o binário do Alloy, na versão do compose
 	@if ! command -v docker >/dev/null 2>&1; then \
 	  echo -e "\033[33m  ! docker ausente — validação do Alloy pulada\033[0m"; exit 0; fi; \
-	img=$$(grep -oE 'grafana/alloy:[^"[:space:]]+' docker/monitoring/swarm/compose.yml | head -1); \
+	img=$$(grep -oE 'ghcr\.io/gleitoncampos/alloy:[^"[:space:]]+' docker/monitoring/swarm/compose.yml | head -1); \
 	if [ -z "$$img" ]; then echo "✗ não achei a imagem do Alloy no compose"; exit 1; fi; \
 	docker run --rm -v "$(CURDIR)/docker/monitoring/swarm:/c:ro" --entrypoint /bin/alloy "$$img" \
 	  validate /c/config.alloy && echo "✓ config.alloy válido ($$img)"

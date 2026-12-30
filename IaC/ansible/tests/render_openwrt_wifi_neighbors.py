@@ -55,7 +55,7 @@ scan = {"results": [
     {"ssid": "incompleta", "bssid": "bssid-5", "channel": 3},
 ]}
 
-img = re.search(r"quay\.io/prometheus/prometheus:[^\"\s]+",
+img = re.search(r"ghcr\.io/gleitoncampos/prometheus:[^\"\s]+",
                 (REPO / "docker/monitoring/swarm/compose.yml").read_text(encoding="utf-8"))
 checar(img is not None, "achei a imagem do Prometheus no compose")
 
