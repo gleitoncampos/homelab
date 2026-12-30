@@ -395,7 +395,7 @@
       until: >-
         _securo_db_novo.stdout_lines | length == 1
         and (_securo_db_novo.stdout.split() | last)
-        == ((_compose_remoto.stdout | from_yaml).services.db.image | regex_replace('@sha256:[0-9a-f]{64}$', ''))
+        == ((_compose_verificado | from_yaml).services.db.image | regex_replace('@sha256:[0-9a-f]{64}$', ''))
       retries: 36
       delay: 5
 
@@ -445,7 +445,7 @@
       until: >-
         _securo_app_novo.stdout_lines | length > 0
         and (_securo_app_novo.stdout_lines | unique | list)
-        == [(_compose_remoto.stdout | from_yaml).services[item].image | regex_replace('@sha256:[0-9a-f]{64}$', '')]
+        == [(_compose_verificado | from_yaml).services[item].image | regex_replace('@sha256:[0-9a-f]{64}$', '')]
       retries: 36
       delay: 5
       loop:
