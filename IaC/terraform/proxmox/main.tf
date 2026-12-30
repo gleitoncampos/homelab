@@ -273,7 +273,7 @@ resource "proxmox_virtual_environment_container" "docker_swarm_node01" {
   }
 
   memory {
-    dedicated = 4096 # 4GB RAM (13/10/2026: aumentar quando a carga pedir)
+    dedicated = 6144 # 6GB RAM (30/12/2026: folga para paperless-ngx; plano D1)
     swap      = 2048 # 2GB Swap ZRAM
   }
 
@@ -532,12 +532,16 @@ resource "proxmox_virtual_environment_container" "docker_swarm_node02" {
     }
   }
 
+  # 30/12/2026: Noodle Gallery (servidor + ML) pede 4 cores. `cores = 4` = todos os
+  # núcleos do N100 (cpuset 0-3, sem pinning), como no CT 200; `limit = 3` deixa um
+  # núcleo de tempo para o host e os demais guests do nó (plano D1).
   cpu {
-    cores = 1 # decisão de 13/10/2026: aumentar quando a carga pedir
+    cores = 4
+    limit = 3
   }
 
   memory {
-    dedicated = 4096 # 4GB RAM (13/10/2026: aumentar quando a carga pedir)
+    dedicated = 8192 # 8GB RAM (30/12/2026: Noodle Gallery pede 6 mínimo, 8 recomendado; plano D1)
     swap      = 2048 # 2GB Swap ZRAM
   }
 
@@ -556,10 +560,13 @@ resource "proxmox_virtual_environment_container" "docker_swarm_node02" {
 
   disk {
     datastore_id = var.vm_datastore_id
-    # 32 e não 64 como o CT 200: o thin pool do nó secundário tem ~54 GB e
+    # 48 e não 64 como o CT 200: o thin pool do nó secundário tem ~54 GB e
     # hospeda também o CT 210 e a VM 300. Com 64 aqui eram 160 GB alocados
     # num pool de 54 (12/10/2026) — cheio, todos os guests do nó travam em I/O.
-    size = 32 # 32GB SSD Storage LVM-Thin
+    # 32 -> 48 em 30/12/2026 para as imagens da galeria (plano D1); o espaço real
+    # usado é o que pesa no thin pool: vigiar o alerta de disco do `local-lvm`.
+    # Disco de CT só cresce: voltar para 32 exige recriar o CT.
+    size = 48 # 48GB SSD Storage LVM-Thin
   }
 
   operating_system {
