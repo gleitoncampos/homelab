@@ -1,0 +1,1 @@
+{"format": "bv*[height<=720][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=720][vcodec^=avc1]+ba/bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=1080][vcodec^=avc1]+ba/b[height<=1080][vcodec^=avc1]", "format_sort": ["vcodec:h264","res","fps"], "merge_output_format": "mp4", "concurrent_fragment_downloads": 4, "noplaylist": false}

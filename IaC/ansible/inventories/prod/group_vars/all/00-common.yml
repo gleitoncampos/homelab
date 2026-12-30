@@ -136,6 +136,7 @@ fqdn_bytestash: "snippets.{{ homelab_domain }}"
 fqdn_ittools: "tools.{{ homelab_domain }}"
 fqdn_securo: "securo.{{ homelab_domain }}"
 fqdn_securo_mcp: "securo-mcp.{{ homelab_domain }}"
+fqdn_metube: "metube.{{ homelab_domain }}"
 
 # Securo. SMTP e remetente vazios desativam o e-mail; o registro aberto fica
 # desligado (a família entra por convite). `securo_repo_ref` aponta a stack
