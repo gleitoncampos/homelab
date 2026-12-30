@@ -419,7 +419,7 @@ sem depender do Alertmanager. Aplique um nó por vez (`--limit`): o `upsmon` é 
 ansible-playbook -i inventories/prod/hosts.ini playbooks/04-stack-management.yml --ask-become-pass
 ```
 
-O MeTube grava a fila no share do NAS: rode antes o `11-metube-nas.yml`. Sem o share montado no node02, o 04 para antes do deploy.
+O MeTube grava a fila no share do NAS: rode antes o `11-metube-nas.yml`. Sem o share montado no node02, o 04 para antes do deploy. O download parcial fica em `.tmp`, dentro da própria fila: quem consome a fila deve ignorar dotdirs.
 
 #### 5. Deploy do Bloco de Utilitários & Ferramentas (Stirling-PDF, IT-Tools, etc.)
 ```bash

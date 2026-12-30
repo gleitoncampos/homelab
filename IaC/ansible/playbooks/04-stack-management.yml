@@ -525,7 +525,7 @@
           acabou de voltar, o CT pode precisar de `pct reboot` para enxergar o share.
         quiet: true
 
-    - name: Criar estado e tmp do MeTube no nó (uid:gid da imagem)
+    - name: Criar estado do MeTube no nó (uid:gid da imagem)
       delegate_to: "{{ _metube_nos | first }}"
       ansible.builtin.file:
         path: "{{ metube_dir }}/{{ item }}"
@@ -535,7 +535,6 @@
         mode: '0750'
       loop:
         - state
-        - tmp
 
     # Sem segredo no stack_env (cookies só pela UI, no STATE_DIR); no_log segue o padrão.
     - name: Deploy da Stack MeTube

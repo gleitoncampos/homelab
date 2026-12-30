@@ -502,6 +502,21 @@ false`), depois com `gpu_rede_estatica: true`, que grava o netplan **sem
 aplicar**. A troca de VLAN na porta do switch e o reboot são manuais. Sem
 `gpu_mac` no `99-local.yml`, o play aborta.
 
+## Fila do MeTube no NAS
+
+Antes do `11-metube-nas.yml`, defina o endereço do NAS e o usuário SMB (os
+defaults versionados são `TROCAR` e o play os recusa):
+
+```bash
+$EDITOR inventories/prod/group_vars/proxmox/99-local.yml
+# metube_nas_host: 192.168.x.y
+# metube_nas_user: usuario
+ansible-playbook playbooks/11-metube-nas.yml
+```
+
+O download parcial fica em `.tmp`, dentro da própria fila: quem consome a fila
+deve ignorar dotdirs.
+
 ## Conferência
 
 ```bash

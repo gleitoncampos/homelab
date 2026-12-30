@@ -352,7 +352,7 @@ gates-orca-host: ## Confere o CT do Orca: fora do grupo homelab, defaults orca_*
 gates-hermes-host: ## Confere o CT do Hermes: fora do grupo homelab, defaults hermes_*, segredos só no vault e o playbook 10
 	@python3 $(ANSIBLE_DIR)/tests/gates_hermes_host.py
 
-gates-metube-nas: ## Confere o 11-metube-nas: share NEW no nó, fila no CT do node02 por mp0, hookscript e ignore_changes no main.tf
+gates-metube-nas: ## Confere o 11-metube-nas: subpasta da fila do share montada no nó, entregue ao CT do node02 por mp0, hookscript e ignore_changes no main.tf
 	@python3 $(ANSIBLE_DIR)/tests/gates_metube_nas.py
 
 gates-metube: ## Confere o MeTube: imagem da fábrica, sem porta, atrás de rede-admin, fila do NAS conferida no 04 antes do deploy

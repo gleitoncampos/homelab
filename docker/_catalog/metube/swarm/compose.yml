@@ -4,10 +4,13 @@
 # - /downloads é a fila do NAS: o 11-metube-nas.yml monta o CIFS no nó Proxmox
 #   e o entrega ao CT do node02 por mp0 em /mnt/vibe-fila. Por isso a réplica
 #   fica presa ao node02, e o 04 recusa o deploy se lá não houver o share.
-# - Estado (fila, histórico, cookies enviados pela UI) e temporário no disco do
-#   node02, em /srv/containers/metube; o 04 cria os dois com o dono da imagem.
+# - Estado (fila, histórico, cookies enviados pela UI) no disco do node02, em
+#   /srv/containers/metube/state; o 04 o cria com o dono da imagem.
+# - Parcial em /downloads/.tmp, no mesmo filesystem da fila: o mp4 pronto entra
+#   por rename, nunca pela metade. Quem consome a fila ignora dotdirs. O
+#   entrypoint da imagem cria o diretório.
 # - Imagem da fábrica, sem root (USER 1001:100, o mesmo dono da fila no CT).
-#   A imagem aponta STATE_DIR e TEMP_DIR para dentro de /downloads: aqui não.
+#   A imagem aponta STATE_DIR para dentro de /downloads: aqui não.
 # - Raiz read_only e `cap_drop: [ALL]`, testados com a imagem (sobe, responde
 #   na 8081 e baixa); o entrypoint grava o log do POT provider em /tmp (tmpfs).
 #   `security_opt` o stack deploy descarta, como na securo.
@@ -21,7 +24,7 @@ services:
     environment:
       DOWNLOAD_DIR: /downloads
       STATE_DIR: /state
-      TEMP_DIR: /tmp-dl
+      TEMP_DIR: /downloads/.tmp
       MAX_CONCURRENT_DOWNLOADS: "1"
       YTDL_OPTIONS_FILE: /config/ytdl-options.json
       OUTPUT_TEMPLATE: "%(title)s.%(ext)s"
@@ -38,7 +41,6 @@ services:
     volumes:
       - /mnt/vibe-fila:/downloads
       - /srv/containers/metube/state:/state
-      - /srv/containers/metube/tmp:/tmp-dl
       - type: tmpfs
         target: /tmp
     networks: [traefik_public]

@@ -7,7 +7,7 @@ Trava o que, se mudar, quebra em silêncio:
 - a fila é o mesmo caminho no compose, no 04 e no group_vars/proxmox;
 - read_only e cap_drop testados com a imagem (o security_opt o stack deploy descarta);
 - ytdl-options entregue por `configs:` no caminho do YTDL_OPTIONS_FILE, sem cookie;
-- o 04 confere o fstype da fila (cifs/smb3) e cria estado e tmp 1001:100 antes do deploy.
+- o 04 confere o fstype da fila (cifs/smb3) e cria o estado 1001:100 antes do deploy.
 Os asserts do 04 são avaliados com o Jinja, como o Ansible avalia `that`.
 """
 import json
@@ -84,7 +84,7 @@ ESP_LB = {"traefik.enable": "true", R + "rule": 'Host("${FQDN}")', R + "entrypoi
 checar(lbs == ESP_LB, f"labels do Traefik (sobra/diverge: {sorted(set(lbs.items()) ^ set(ESP_LB.items()))})")
 
 # Ambiente: exato. Interpolação só das duas do 04, sem padrão.
-ESP_ENV = {"DOWNLOAD_DIR": "/downloads", "STATE_DIR": "/state", "TEMP_DIR": "/tmp-dl",
+ESP_ENV = {"DOWNLOAD_DIR": "/downloads", "STATE_DIR": "/state", "TEMP_DIR": "/downloads/.tmp",
            "MAX_CONCURRENT_DOWNLOADS": "1", "YTDL_OPTIONS_FILE": "/config/ytdl-options.json",
            "OUTPUT_TEMPLATE": "%(title)s.%(ext)s",
            "OUTPUT_TEMPLATE_PLAYLIST": "%(playlist_channel,playlist_uploader&[{}] - |)s%(playlist_title|.)s/"
@@ -99,9 +99,9 @@ checar(":-" not in texto and ":?" not in texto, "nenhum `${VAR:-padrão}`")
 binds = {str(v.get("target")): str(v.get("source")) for v in s.get("volumes") or []
          if isinstance(v, dict) and v.get("type") == "bind"}
 binds |= {str(v).split(":")[1]: str(v).split(":")[0] for v in s.get("volumes") or [] if isinstance(v, str)}
-checar(binds.get("/state") == "/srv/containers/metube/state" and binds.get("/tmp-dl") == "/srv/containers/metube/tmp",
-       f"estado e tmp em /srv/containers/metube (achado: {binds})")
-checar(set(binds) == {"/downloads", "/state", "/tmp-dl"}, f"só os três binds (achado: {sorted(binds)})")
+checar(binds.get("/state") == "/srv/containers/metube/state",
+       f"estado em /srv/containers/metube (achado: {binds})")
+checar(set(binds) == {"/downloads", "/state"}, f"só os dois binds (achado: {sorted(binds)})")
 
 # ytdl-options por configs:, no caminho do YTDL_OPTIONS_FILE, conteúdo exato e sem cookie.
 cfg = (s.get("configs") or [{}])[0]
@@ -169,8 +169,8 @@ msg = str((modulo(ast, "assert") or {}).get("fail_msg"))
 checar("11-metube-nas.yml" in msg and "pct reboot" in msg, "04: mensagem manda rodar o 11 e cita o pct reboot")
 mk = next((t for t in antes if str((modulo(t, "file") or {}).get("path")) == "{{ metube_dir }}/{{ item }}"), {})
 f = modulo(mk, "file") or {}
-checar(mk.get("loop") == ["state", "tmp"] and (f.get("state"), f.get("owner"), f.get("group"), f.get("mode"))
-       == ("directory", "1001", "100", "0750"), "04: estado e tmp 1001:100 0750 antes do deploy")
+checar(mk.get("loop") == ["state"] and (f.get("state"), f.get("owner"), f.get("group"), f.get("mode"))
+       == ("directory", "1001", "100", "0750"), "04: estado 1001:100 0750 antes do deploy")
 checar(antes.index(ast) < antes.index(mk) if ast in antes and mk in antes else False,
        "04: a fila é conferida antes de criar qualquer coisa no nó")
 
