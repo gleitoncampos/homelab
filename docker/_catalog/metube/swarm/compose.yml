@@ -27,6 +27,7 @@ services:
       TEMP_DIR: /downloads/.tmp
       MAX_CONCURRENT_DOWNLOADS: "1"
       YTDL_OPTIONS_FILE: /config/ytdl-options.json
+      YTDL_OPTIONS_PRESETS_FILE: /config/ytdl-presets.json
       OUTPUT_TEMPLATE: "%(title)s.%(ext)s"
       OUTPUT_TEMPLATE_PLAYLIST: "%(playlist_channel,playlist_uploader&[{}] - |)s%(playlist_title|.)s/%(playlist_index&{:02d} - |)s%(title)s.%(ext)s"
       # O POT provider (bgutil) só escuta dentro do container.
@@ -37,6 +38,9 @@ services:
     configs:
       - source: ytdl-options
         target: /config/ytdl-options.json
+        mode: 0444
+      - source: ytdl-presets
+        target: /config/ytdl-presets.json
         mode: 0444
     volumes:
       - /mnt/vibe-fila:/downloads
@@ -76,12 +80,18 @@ services:
         - "traefik.http.routers.metube.middlewares=rede-admin@file"
 
 # Config do Swarm é imutável: com o mesmo nome e conteúdo novo, o redeploy
-# falha ("only updates to Labels are allowed"). Mudou o ytdl-options.json,
-# suba o sufixo do `name`. Caminho relativo ao compose (o Portainer clona o repo).
+# falha ("only updates to Labels are allowed"). Mudou o ytdl-options.json ou o
+# ytdl-presets.json, suba o sufixo do `name` dele. Caminho relativo ao compose (o Portainer clona o repo).
 configs:
   ytdl-options:
     name: metube_ytdl_options_v1
     file: ./ytdl-options.json
+  # Presets escolhidos por download em Advanced Options; nada vale para todos.
+  # hotmart: só Referer e Origin do player embutido, para aula comprada em HLS
+  # com AES-128 comum. Sem cookie, token nem URL; não contorna DRM.
+  ytdl-presets:
+    name: metube_ytdl_presets_v1
+    file: ./ytdl-presets.json
 
 networks:
   traefik_public:
