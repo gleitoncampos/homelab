@@ -13,7 +13,7 @@ ansible/
 ├── README.md                  # Este arquivo (Guia de uso e comandos)
 ├── site.yml                   # Master Playbook (Executa todo o Homelab do zero em sequência)
 ├── ansible.cfg                # inventory = inventories/prod/hosts.ini (default explícito)
-├── requirements.yml            # Collections Galaxy exigidas (community.docker, community.general, ansible.posix)
+├── requirements.yml            # Coleções exigidas, fixadas por commit do GitHub (community.docker, community.general, ansible.posix)
 ├── inventories/
 │   ├── _common/
 │   │   ├── all.yml            # Camada 1: comum aos dois ambientes (nunca segredo, nunca o que difere)
@@ -248,7 +248,7 @@ ambiente**. Não existe valor default: playbook sem vault falha na largada, de p
 
 ```bash
 cd IaC/ansible/
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install --no-deps -r requirements.yml
 ```
 
 ### Caminho curto: `make bootstrap`

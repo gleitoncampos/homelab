@@ -331,30 +331,38 @@
         - zoneminder
 
     # O Swarm recusa bind mount com origem inexistente, e nenhuma stack deste
-    # repositório cria as próprias subpastas: as do Securo nascem aqui, com o
-    # dono e o modo do loop acima.
+    # repositório cria as próprias subpastas: as do Securo nascem aqui, no modo
+    # do loop acima. As imagens da fábrica rodam sem root (backend 65534): os
+    # binds de dados são dele. O 04 usa os mesmos números e acerta, recursivo,
+    # o que já foi gravado. `secrets` e `plugins` seguem como antes: a 0.27 lê
+    # segredo de CREDENTIALS_DIRECTORY (padrão /run/secrets), não do bind em
+    # /app/secrets, e o runner roda como root.
     - name: Criar subpastas de dados do Securo (bind mounts da stack)
       ansible.builtin.file:
-        path: "{{ containers_base_dir }}/securo/{{ item }}"
+        path: "{{ containers_base_dir }}/securo/{{ item.path }}"
         state: directory
-        owner: "{{ system_user }}"
-        group: docker
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
         mode: '0750'
       loop:
-        - secrets
-        - backups
-        - attachments
-        - agent_knowledge
-        - embedding_models
-        - plugins
+        - { path: secrets, owner: "{{ system_user }}", group: docker }
+        - { path: backups, owner: "65534", group: "65534" }
+        - { path: attachments, owner: "65534", group: "65534" }
+        - { path: agent_knowledge, owner: "65534", group: "65534" }
+        - { path: embedding_models, owner: "65534", group: "65534" }
+        - { path: plugins, owner: "{{ system_user }}", group: docker }
+      loop_control:
+        label: "{{ item.path }}"
 
-    # Sem owner/group/mode, de propósito: o entrypoint do Postgres faz chown
-    # para o uid 999 na primeira subida, e impor dono aqui brigaria com ele a
-    # cada execução do play.
-    - name: Criar o diretório pgdata do Securo  # noqa: risky-file-permissions
+    # O Postgres da fábrica roda como 999 e não faz mais o chown da primeira
+    # subida (o entrypoint só troca o dono quando entra como root).
+    - name: Criar o diretório pgdata do Securo
       ansible.builtin.file:
         path: "{{ containers_base_dir }}/securo/pgdata"
         state: directory
+        owner: "999"
+        group: "999"
+        mode: '0700'
 
     - name: Restringir ownership do diretório de dados do Traefik (contém certificados/ACME)
       ansible.builtin.file:
