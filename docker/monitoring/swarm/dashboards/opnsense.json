@@ -2329,10 +2329,10 @@
       "panels": []
     },
     {
-      "id": 37,
       "type": "timeseries",
-      "title": "Latencia por gateway",
-      "description": "Latencia media que o dpinger mede em cada gateway. E a MESMA medida que governa o failover — nao um ping do Prometheus.",
+      "title": "Gateway do provedor (dpinger do firewall)",
+      "description": "RTT e perda medidos pelo próprio firewall contra o next-hop da WAN. Perda alta aqui = problema no link do provedor.",
+      "id": 37,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2340,8 +2340,8 @@
       "gridPos": {
         "x": 0,
         "y": 25,
-        "w": 12,
-        "h": 7
+        "w": 24,
+        "h": 9
       },
       "targets": [
         {
@@ -2349,108 +2349,58 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "editorMode": "code",
-          "expr": "opnsense_gateway_rtt_seconds{job=\"$job\"} * 1000",
-          "legendFormat": "{{gateway}}",
-          "range": true,
-          "refId": "A"
+          "expr": "opnsense_gateway_rtt_seconds{job=\"$job\"}",
+          "legendFormat": "RTT {{gateway}}",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "opnsense_gateway_loss_ratio{job=\"$job\"}",
+          "legendFormat": "perda {{gateway}}",
+          "refId": "B",
+          "instant": false,
+          "range": true
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ms",
-          "min": 0,
+          "unit": "s",
           "custom": {
-            "drawStyle": "line",
             "lineWidth": 1,
             "fillOpacity": 0,
             "showPoints": "never"
           }
         },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": [
-            "lastNotNull",
-            "mean",
-            "max"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "id": 38,
-      "type": "timeseries",
-      "title": "Perda por gateway",
-      "description": "Perda de pacote por gateway. Com trigger=down, o failover so troca quando a perda chega a 100%.",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 25,
-        "w": 12,
-        "h": 7
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "editorMode": "code",
-          "expr": "opnsense_gateway_loss_ratio{job=\"$job\"} * 100",
-          "legendFormat": "{{gateway}}",
-          "range": true,
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "min": 0,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 0,
-            "showPoints": "never"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "perda .*"
+            },
+            "properties": [
               {
-                "color": "green",
-                "value": null
+                "id": "unit",
+                "value": "percentunit"
               },
               {
-                "color": "orange",
-                "value": 5
-              },
-              {
-                "color": "red",
-                "value": 20
+                "id": "custom.axisPlacement",
+                "value": "right"
               }
             ]
           }
-        },
-        "overrides": []
+        ]
       },
       "options": {
         "legend": {
           "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true,
+          "placement": "right",
           "calcs": [
-            "lastNotNull",
+            "mean",
             "max"
           ]
         },
@@ -2471,7 +2421,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 34,
         "w": 8,
         "h": 5
       },
@@ -2560,7 +2510,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 32,
+        "y": 34,
         "w": 8,
         "h": 5
       },
@@ -2625,7 +2575,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 32,
+        "y": 34,
         "w": 8,
         "h": 5
       },
