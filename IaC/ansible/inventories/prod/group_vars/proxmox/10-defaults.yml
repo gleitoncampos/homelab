@@ -14,7 +14,9 @@ metube_hostname: docker-swarm-node02
 metube_nas_host: TROCAR
 metube_nas_share: NEW
 metube_nas_user: TROCAR
-# O nó monta o share inteiro aqui; o CT recebe só a fila, por bind mount.
-metube_pve_nas_dir: /mnt/nas-new
+# O nó monta só a fila (//host/share/<metube_fila_subdir>, prefixpath do cifs)
+# em metube_pve_fila_dir, origem do bind mount do CT. Sem NAS o diretório existe
+# vazio e imutável: o CT sobe e a gravação falha em vez de cair no disco local.
+metube_pve_fila_dir: /mnt/nas-vibe-fila
 metube_fila_subdir: vibe/fila
 metube_fila_mountpoint: /mnt/vibe-fila

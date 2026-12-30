@@ -1,5 +1,5 @@
-# Monta no nó o share NEW do NAS; a fila dele vai ao CT {{ metube_vmid }} por
-# bind mount (mp0). Gerado pelo playbooks/11-metube-nas.yml.
+# Monta no nó a fila do share NEW do NAS (prefixpath); ela vai ao CT
+# {{ metube_vmid }} por bind mount (mp0). Gerado pelo playbooks/11-metube-nas.yml.
 #
 # O NAS é convidado deste mesmo nó: no boot ele ainda não existe, e a entrada
 # do fstab é `noauto`. Esta unit começa com a rede e repete a cada 15 s até
@@ -7,7 +7,7 @@
 # um NAS fora não segura o boot. ⚠️ SEM `After=pve-guests.service`: o
 # hookscript do CT espera esta montagem DENTRO do pve-guests (impasse).
 [Unit]
-Description=Share NEW do NAS para o CT {{ metube_vmid }} (monta com retentativa)
+Description=Fila do share NEW do NAS para o CT {{ metube_vmid }} (monta com retentativa)
 Wants=network-online.target
 After=network-online.target
 # Sem limite de partidas: NAS fora por horas segue em retentativa (RestartSec).
@@ -17,10 +17,10 @@ StartLimitIntervalSec=0
 Type=simple
 # Já montado: não faz nada (e não entra em laço de "already mounted"). findmnt
 # lê só o mountinfo; mountpoint faz stat e trava num CIFS pendurado.
-ExecCondition=/bin/sh -c '! /usr/bin/findmnt -rn --mountpoint {{ metube_pve_nas_dir }} >/dev/null'
+ExecCondition=/bin/sh -c '! /usr/bin/findmnt -rn --mountpoint {{ metube_pve_fila_dir }} >/dev/null'
 # `nofail` (fstab) faz o `mount` sair 0 mesmo falhando: quem decide o
 # Restart=on-failure é o findmnt logo depois.
-ExecStart=/bin/sh -c '/usr/bin/mount {{ metube_pve_nas_dir }}; /usr/bin/findmnt -rn --mountpoint {{ metube_pve_nas_dir }} >/dev/null'
+ExecStart=/bin/sh -c '/usr/bin/mount {{ metube_pve_fila_dir }}; /usr/bin/findmnt -rn --mountpoint {{ metube_pve_fila_dir }} >/dev/null'
 Restart=on-failure
 RestartSec=15
 

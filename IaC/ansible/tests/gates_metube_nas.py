@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Gate do 11-metube-nas.yml: share NEW do NAS no nó, fila no CT do node02 por mp0.
+"""Gate do 11-metube-nas.yml: fila do share NEW montada no nó, entregue ao CT do node02 por mp0.
 
 Trava o que, se mudar, quebra em silêncio:
 - o `ignore_changes` do docker_swarm_node02 sem `mount_point`/`hook_script_file_id`
   faz o próximo `terraform apply` tirar o mp0 e o hookscript, sem erro;
+- a origem do mp0 é o próprio ponto de montagem da fila (prefixpath do cifs),
+  não um subdiretório dele: sem NAS ele existe vazio e o worker do Swarm sobe;
+- o ponto de montagem fica imutável (+i) desmontado: gravação sem NAS falha;
 - uid/gid do mount sem deslocamento só valem para CT privilegiado;
 - VMID/hostname dos defaults têm de ser os do main.tf;
 - credencial 0600 com `no_log`, senha reaproveitada de `kamartaj_smb_password`;
@@ -69,8 +72,8 @@ checar(hn_tf is not None and d.get("metube_hostname") == hn_tf.group(1), "metube
 for k in ("metube_nas_host", "metube_nas_user"):
     checar(d.get(k) == "TROCAR", f"{k} é TROCAR (valor real no 99-local.yml)")
 checar(d.get("metube_nas_share") == "NEW", "metube_nas_share: NEW")
-checar(d.get("metube_pve_nas_dir") == "/mnt/nas-new", "metube_pve_nas_dir: /mnt/nas-new")
-checar(d.get("metube_fila_subdir") == "vibe/fila", "metube_fila_subdir: vibe/fila (só a fila vai ao CT)")
+checar(d.get("metube_pve_fila_dir") == "/mnt/nas-vibe-fila", "metube_pve_fila_dir: /mnt/nas-vibe-fila")
+checar(d.get("metube_fila_subdir") == "vibe/fila", "metube_fila_subdir: vibe/fila (só a fila é montada)")
 checar(d.get("metube_fila_mountpoint") == "/mnt/vibe-fila", "metube_fila_mountpoint: /mnt/vibe-fila")
 
 # --- Playbook ---
@@ -146,19 +149,34 @@ if mnt:
     checar(opts == "credentials={{ _credencial }},uid=1001,gid=100,file_mode=0664,dir_mode=2775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev",
            "fstab: opções exatas (uid 1001/gid 100 sem +100000, noauto, nofail, sem senha)")
     checar(mm.get("state") == "present" and mm.get("fstype") == "cifs"
-           and mm.get("path") == "{{ metube_pve_nas_dir }}" and mm.get("src") == "//{{ metube_nas_host }}/{{ metube_nas_share }}",
-           "fstab: cifs //host/share em metube_pve_nas_dir, só declarado (quem monta é a unit)")
+           and mm.get("path") == "{{ metube_pve_fila_dir }}"
+           and mm.get("src") == "//{{ metube_nas_host }}/{{ metube_nas_share }}/{{ metube_fila_subdir }}",
+           "fstab: cifs //host/share/<fila> (prefixpath) em metube_pve_fila_dir, só declarado (quem monta é a unit)")
 
-# mp0: origem é a fila, assert de livre-ou-igual antes do pct set.
-checar(pv.get("_fila") == "{{ metube_pve_nas_dir }}/{{ metube_fila_subdir }}", "_fila = metube_pve_nas_dir/metube_fila_subdir")
-set_mp = idx(lambda t: "pct set {{ metube_vmid }} -mp0 {{ _fila }},mp={{ metube_fila_mountpoint }}" in str(modulo(t, "command") or ""))
+# Ponto de montagem imutável, só desmontado (montado, o chattr iria no CIFS).
+imut = [t for t in tasks if str((modulo(t, "file") or {}).get("path", "")) == "{{ metube_pve_fila_dir }}"]
+checar(len(imut) == 1 and "+i" in str(modulo(imut[0], "file").get("attributes", ""))
+       and modulo(imut[0], "file").get("state") == "directory",
+       "ponto de montagem criado com attributes +i (gravação sem NAS falha)")
+checar(len(imut) == 1 and "_nas_montado.rc != 0" in str(imut[0].get("when")), "+i só com a fila desmontada")
+
+# mp0: origem é o PRÓPRIO ponto de montagem (existe vazio sem NAS), assert de
+# livre-ou-igual e fila montada antes do pct set.
+ORIGEM = "{{ metube_pve_fila_dir }},mp={{ metube_fila_mountpoint }}"
+cmd_mp = [str(modulo(t, "command") or "") for t in tasks if " -mp0 " in str(modulo(t, "command") or "")]
+checar(cmd_mp == ["pct set {{ metube_vmid }} -mp0 " + ORIGEM],
+       "mp0: origem é metube_pve_fila_dir (o ponto de montagem), não um subdiretório")
+set_mp = idx(lambda t: " -mp0 " in str(modulo(t, "command") or ""))
 ass_mp = idx(lambda t: modulo(t, "assert") and "^mp0: " in str(that_de(t)))
-ass_fila = idx(lambda t: modulo(t, "assert") and "_fila_existe" in str(that_de(t)) and "_nas_agora" in str(that_de(t)))
+espera = idx(lambda t: "findmnt -rn --mountpoint {{ metube_pve_fila_dir }}" in str(modulo(t, "command") or "")
+             and t.get("register") == "_nas_agora")
+ass_fila = idx(lambda t: modulo(t, "assert") and "_nas_agora.rc == 0" in map(str, that_de(t)))
 checar(len(set_mp) == 1 and bool(ass_mp) and ass_mp[0] < set_mp[0], "mp0: assert livre-ou-igual antes do pct set")
-checar(bool(ass_fila) and bool(set_mp) and ass_fila[0] < set_mp[0], "mp0: share montado e fila existente conferidos antes do pct set")
+checar(bool(espera) and bool(ass_fila) and bool(set_mp) and espera[0] < ass_fila[0] < set_mp[0],
+       "mp0: espera e assert da fila montada (findmnt no ponto novo) antes do pct set")
 if ass_mp and set_mp:
     t_a = tasks[ass_mp[0]]
-    mp0 = "/mnt/nas-new/vibe/fila,mp=/mnt/vibe-fila"
+    mp0 = "/mnt/nas-vibe-fila,mp=/mnt/vibe-fila"
     ctx = {"_mp0": mp0}
 
     def mp_ok(saida):
@@ -167,7 +185,7 @@ if ass_mp and set_mp:
     checar(mp_ok("hostname: x\n"), "mp0 assert: sem mp0 -> passa")
     checar(mp_ok(f"hostname: x\nmp0: {mp0}\n"), "mp0 assert: mp0 igual -> passa")
     checar(not mp_ok("hostname: x\nmp0: /outro,mp=/y\n"), "mp0 assert: outro mp0 -> falha")
-    checar(str((t_a.get("vars") or {}).get("_mp0")) == "{{ _fila }},mp={{ metube_fila_mountpoint }}",
+    checar(str((t_a.get("vars") or {}).get("_mp0")) == ORIGEM,
            "mp0 assert compara com o mesmo valor do pct set")
     checar("^mp0:" in str(tasks[set_mp[0]].get("when")), "pct set mp0 só sem mp0")
 
@@ -188,14 +206,15 @@ checar(len(rb) == 1 and bool(cur) and cur[0] < rb[0] and "_metube_ct_atual" in s
 
 # --- Templates ---
 hook = ler("templates/metube/metube-pre-start.sh.j2")
-unit = ler("templates/metube/nas-new-mount.service.j2")
+unit = ler("templates/metube/nas-vibe-fila-mount.service.j2")
 checar(re.search(r"\bexit\s+[1-9]", hook) is None, "hookscript nunca sai com erro (rc != 0 aborta o start)")
-checar("smb2" in hook and 'test -d "$FILA"' in hook, "hookscript espera o tipo smb2 e a fila")
+checar("smb2" in hook and "DIR='{{ metube_pve_fila_dir }}'" in hook, "hookscript espera o tipo smb2 no ponto de montagem da fila")
+checar("--mountpoint {{ metube_pve_fila_dir }}" in unit and "metube_pve_nas_dir" not in unit, "unit monta metube_pve_fila_dir")
 checar(re.search(r"^After=.*pve-guests", unit, re.M) is None, "unit sem After=pve-guests (impasse com o hookscript)")
 checar(re.search(r"^Restart=on-failure\s*$", unit, re.M) is not None and re.search(r"^StartLimitIntervalSec=0\s*$", unit, re.M) is not None,
        "unit com retentativa sem limite")
 render = Environment(undefined=StrictUndefined, keep_trailing_newline=True).from_string(hook).render(
-    metube_vmid=201, metube_pve_nas_dir="/mnt/nas-new", metube_fila_subdir="vibe/fila", metube_hook_espera_s=300)
+    metube_vmid=201, metube_pve_fila_dir="/mnt/nas-vibe-fila", metube_hook_espera_s=300)
 checar(subprocess.run(["bash", "-n"], input=render, text=True).returncode == 0, "hookscript renderizado passa em bash -n")
 r = subprocess.run(["bash", "-s", "201", "post-stop"], input=render, text=True, capture_output=True)
 checar(r.returncode == 0 and not r.stderr, "hookscript: fase diferente de pre-start sai 0 sem esperar")
