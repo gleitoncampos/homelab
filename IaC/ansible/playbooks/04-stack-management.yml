@@ -15,6 +15,11 @@
     # POSTGRES_USER e POSTGRES_DB do serviço db do compose.
     securo_db_user: postgres
     securo_db_name: securo
+    # MeTube: o nó é o mesmo literal da constraint do compose e a fila é o mesmo
+    # nome e valor do group_vars/proxmox (mp0 do 11); o gates_metube confere os dois.
+    metube_no: docker-swarm-node02
+    metube_dir: /srv/containers/metube
+    metube_fila_mountpoint: /mnt/vibe-fila
   pre_tasks:
     - name: Validar segredos do Vault exigidos por este play
       ansible.builtin.include_tasks: "../tasks/validate_vault.yml"
@@ -460,6 +465,94 @@
       loop: "{{ securo_dados | selectattr('owner', 'equalto', '65534') | list }}"
       loop_control:
         label: "{{ item.path }}"
+
+    # MeTube: a fila e os binds moram no node02 (worker), alcançado pelo
+    # ansible_host igual ao endereço que o Swarm anuncia, como no backup do redis.
+    - name: Ler o endereço do nó do MeTube
+      ansible.builtin.command:
+        argv:
+          - docker
+          - node
+          - inspect
+          - --format
+          - '{{ "{{" }}.Status.Addr{{ "}}" }}'
+          - "{{ metube_no }}"
+      register: _metube_node_addr
+      changed_when: false
+      check_mode: false
+
+    - name: Achar no inventário o nó do MeTube
+      ansible.builtin.set_fact:
+        _metube_nos: >-
+          {{ groups['homelab'] | default([]) | map('extract', hostvars) | selectattr('ansible_host', 'defined')
+          | selectattr('ansible_host', 'equalto', _metube_node_addr.stdout | trim)
+          | map(attribute='inventory_hostname') | list }}
+
+    - name: Exigir o nó do MeTube no inventário
+      ansible.builtin.assert:
+        that:
+          - _metube_nos | length == 1
+        fail_msg: >-
+          Nó {{ metube_no }} ({{ _metube_node_addr.stdout | trim }}) sem host único no grupo homelab
+          (achados: {{ _metube_nos }}): confira o ansible_host do nó.
+        quiet: true
+
+    # findmnt lê só o mountinfo, sem stat: não trava em CIFS pendurado. Sem o mp0
+    # dá rc 1; CT que subiu sem o NAS mostra o fs do host, não cifs.
+    - name: Ler o fstype da fila do MeTube no nó
+      delegate_to: "{{ _metube_nos | first }}"
+      ansible.builtin.command:
+        argv:
+          - findmnt
+          - -rn
+          - -o
+          - FSTYPE
+          - --mountpoint
+          - "{{ metube_fila_mountpoint }}"
+      register: _metube_fila
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Exigir a fila do MeTube montada do NAS
+      ansible.builtin.assert:
+        that:
+          - _metube_fila.rc == 0
+          - _metube_fila.stdout | trim in ['cifs', 'smb3']
+        fail_msg: >-
+          {{ metube_fila_mountpoint }} no {{ metube_no }} não é o share do NAS (rc={{ _metube_fila.rc }},
+          fstype='{{ _metube_fila.stdout | trim }}'): rode o 11-metube-nas.yml; se o NAS
+          acabou de voltar, o CT pode precisar de `pct reboot` para enxergar o share.
+        quiet: true
+
+    - name: Criar estado do MeTube no nó (uid:gid da imagem)
+      delegate_to: "{{ _metube_nos | first }}"
+      ansible.builtin.file:
+        path: "{{ metube_dir }}/{{ item }}"
+        state: directory
+        owner: "1001"
+        group: "100"
+        mode: '0750'
+      loop:
+        - state
+
+    # Sem segredo no stack_env (cookies só pela UI, no STATE_DIR); no_log segue o padrão.
+    - name: Deploy da Stack MeTube
+      ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
+      vars:
+        stack_name: "metube"
+        stack_repo_url: "{{ github_repo_url }}"
+        stack_repo_ref: "{{ github_repo_branch }}"
+        stack_compose_path: "docker/_catalog/metube/swarm/compose.yml"
+        stack_env:
+          - name: "FQDN"
+            value: "{{ fqdn_metube }}"
+          # Extensão do Firefox: acrescentar ",moz-extension://<UUID>" aqui.
+          - name: "CORS_ALLOWED_ORIGINS"
+            value: "https://www.youtube.com"
+        portainer_url: "http://localhost:9000"
+        portainer_endpoint_id: "{{ endpoint_id }}"
+      no_log: true
 
     - name: Exibir status da Gestão e Finanças
       ansible.builtin.debug:

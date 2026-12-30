@@ -69,13 +69,14 @@ ansible/
     ├── 01-bootstrap-os.yml       # Setup do SO, Docker CE, UFW, Fail2ban e diretórios /srv
     ├── 02-bootstrap-cluster.yml  # Swarm + Portainer Native + Traefik Ingress (Bootstrap Base)
     ├── 03-stack-monitoring.yml   # Deploy de Observabilidade (Grafana/Loki/Prometheus/Alloy/Alertmanager/ntfy)
-    ├── 04-stack-management.yml  # Deploy de Gestão & Finanças (Securo)
+    ├── 04-stack-management.yml  # Deploy de Gestão & Finanças (Securo, MeTube)
     ├── 05-stack-utilities.yml   # Deploy de Utilitários (Cronicle/Linkwarden/Stirling-PDF/ByteStash/IT-Tools)
     ├── 06-backup.yml            # Backup agendado dos convidados do Proxmox que sustentam o Swarm
     ├── 07-nut-ups.yml           # Nobreak (NUT): driver no nó com o cabo USB, upsmon nos demais
     ├── 08-gpu-host.yml          # Host de GPU sob demanda (fora do site.yml)
     ├── 09-orca-host.yml         # CT do Orca (fora do site.yml)
     ├── 10-hermes-host.yml       # CT do Hermes (fora do site.yml)
+    ├── 11-metube-nas.yml        # Fila do share NEW montada no nó e entregue ao CT do MeTube (fora do site.yml)
     └── network/
         ├── 01-opnsense-setup.yml   # Provisionamento do firewall (só roda contra o inventário de prod)
         ├── 02-openwrt-setup.yml    # Provisionamento do AP/roteador Wi-Fi
@@ -413,10 +414,12 @@ O `07-nut-ups.yml` passou a exigir `ntfy_nut_password` e o `curl` no nó, e grav
 dono `nut`, 0400, `no_log`) para o `upssched-cmd` avisar o ntfy direto quando o nobreak vai para a bateria (`ONBATT`),
 sem depender do Alertmanager. Aplique um nó por vez (`--limit`): o `upsmon` é reiniciado.
 
-#### 4. Deploy do Bloco de Gestão & Finanças (Securo)
+#### 4. Deploy do Bloco de Gestão & Finanças (Securo, MeTube)
 ```bash
 ansible-playbook -i inventories/prod/hosts.ini playbooks/04-stack-management.yml --ask-become-pass
 ```
+
+O MeTube grava a fila no share do NAS: rode antes o `11-metube-nas.yml`. Sem o share montado no node02, o 04 para antes do deploy. O download parcial fica em `.tmp`, dentro da própria fila: quem consome a fila deve ignorar dotdirs.
 
 #### 5. Deploy do Bloco de Utilitários & Ferramentas (Stirling-PDF, IT-Tools, etc.)
 ```bash

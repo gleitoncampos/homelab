@@ -1,0 +1,28 @@
+#!/bin/bash
+# Hookscript do CT {{ metube_vmid }} (local:snippets/metube-pre-start.sh), chamado
+# pelo PVE como `<script> <vmid> <fase>`. Gerado pelo playbooks/11-metube-nas.yml.
+#
+# No boot do nó o CT sobe logo depois da VM do OMV (startup.order), antes de a
+# fila estar montada no nó. No pre-start, espera a montagem (tipo smb2) da fila
+# em {{ metube_pve_fila_dir }}, origem do mp0. Estourou a espera, segue: o CT
+# sobe sem a fila (o diretório existe vazio no nó, imutável, e a gravação no CT
+# falha com EPERM em vez de ir para o disco local). Com o NAS de volta, a unit
+# monta no nó; o CT provavelmente só a enxerga depois de `pct reboot <vmid>`
+# (o bind do mp0 foi feito sobre o diretório vazio).
+# ⚠️ Nunca sair com erro: rc != 0 no pre-start ABORTA o start do CT.
+[ "${2:-}" = pre-start ] || exit 0
+
+DIR='{{ metube_pve_fila_dir }}'
+ESPERA={{ metube_hook_espera_s }}
+
+# `stat -f` num CIFS pendurado não volta e seguraria o pve-guests: 5 s por
+# tentativa (KILL 1 s depois); a espera total pode passar do teto em até ~6 s.
+fim=$((SECONDS + ESPERA))
+while [ "$SECONDS" -lt "$fim" ]; do
+  if [ "$(timeout -k 1 5 stat -f -c %T "$DIR/." 2>/dev/null)" = smb2 ]; then
+    exit 0
+  fi
+  sleep 1
+done
+echo "metube pre-start: fila não montou em $DIR em ${ESPERA}s; o CT $1 sobe sem ela (gravação falha). Com o NAS de volta: 'pct reboot $1'." >&2
+exit 0
