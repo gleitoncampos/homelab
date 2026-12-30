@@ -2331,7 +2331,7 @@
     {
       "type": "timeseries",
       "title": "Gateway do provedor (dpinger do firewall)",
-      "description": "RTT e perda medidos pelo próprio firewall contra o next-hop da WAN. Perda alta aqui = problema no link do provedor.",
+      "description": "RTT e perda que o dpinger do firewall mede em cada gateway, contra o IP público de monitor (anycast, ex.: 1.1.1.1, 8.8.8.8), não contra o next-hop. É a MESMA medida que governa o failover, não um ping do Prometheus. Perda alta aponta o caminho WAN→internet, não só o link do provedor. Com trigger=down, o failover só troca quando a perda chega a 100%.",
       "id": 37,
       "datasource": {
         "type": "prometheus",
