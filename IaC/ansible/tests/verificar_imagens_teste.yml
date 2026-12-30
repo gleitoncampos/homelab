@@ -7,8 +7,8 @@
 #   (b) ref de terceiro fora da lista falha;
 #   (c) ref da fábrica sem digest falha;
 #   (d) ref da lista passa sem chamar o cosign;
-#   (d2) o comando montado para ref da fábrica tem a identidade, o emissor e o
-#        ref com digest exatos.
+#   (d2) o comando montado para ref da fábrica tem a identidade, o emissor, o
+#        repositório e o ref com digest exatos.
 # Com rede (tag `rede`, só no `make gates-imagens-fabrica-rede`): o cosign real
 # contra uma imagem pública já publicada pela fábrica.
 #   (e) identidade trocada faz o cosign sair ≠ 0; o controle positivo, com a
@@ -139,13 +139,14 @@
         src: "{{ _registro.path }}"
       register: _argumentos
 
-    - name: Conferir o comando montado (identidade e emissor exatos, ref com digest)
+    - name: Conferir o comando montado (identidade, emissor e repositório exatos, ref com digest)
       ansible.builtin.assert:
         that:
           - >-
             (_argumentos.content | b64decode).splitlines() ==
             ['verify', '--certificate-identity', fabrica_identidade,
-             '--certificate-oidc-issuer', fabrica_emissor, ref_fabrica_falsa]
+             '--certificate-oidc-issuer', fabrica_emissor,
+             '--certificate-github-workflow-repository', fabrica_repositorio, ref_fabrica_falsa]
 
     - name: Apagar o registro do cosign falso
       ansible.builtin.file:

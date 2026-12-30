@@ -4,7 +4,8 @@
 # Para cada ref de `imagens_verificar`:
 #   - imagem da fábrica (`ghcr.io/gleitoncampos/…`): exige
 #     `:<tag>@sha256:<64 hex>` e roda no host o cosign v3 contra a identidade
-#     exata da cadeia (`fabrica_identidade`, `fabrica_emissor`). Assinatura
+#     exata da cadeia (`fabrica_identidade`, `fabrica_emissor`,
+#     `fabrica_repositorio`). Assinatura
 #     ausente ou de outra identidade faz o cosign sair ≠ 0 e o play para;
 #   - imagem de terceiro: exige que o ref sem digest esteja em
 #     `vars/imagens_pendentes_fabrica.yml`;
@@ -18,8 +19,8 @@
 #       imagens_verificar: ["ghcr.io/gleitoncampos/hermes:v1.1.1@sha256:…", "traefik:v3.6"]
 #
 # `fabrica_cosign_cmd` (lista) troca o `docker run` do cosign; só o teste a usa
-# (tests/verificar_imagens_teste.yml). O cosign não roda em --check (módulo
-# command); os asserts rodam.
+# (tests/verificar_imagens_teste.yml) e um assert recusa o gancho em play fora
+# de tests/. O cosign não roda em --check (módulo command); os asserts rodam.
 
 - name: Ler a lista de imagens pendentes de fábrica
   ansible.builtin.include_vars:
@@ -77,12 +78,25 @@
     label: "{{ item }}"
   when: item is not match('ghcr\.io/gleitoncampos/')
 
+# O gancho troca o cosign por comando arbitrário (`['true']` aprova tudo):
+# definido num *.local.yml ou em -e, o deploy passaria sem verificar.
+- name: Recusar o gancho de teste do cosign fora de tests/
+  ansible.builtin.assert:
+    that:
+      - fabrica_cosign_cmd is not defined or playbook_dir | basename == 'tests'
+    fail_msg: >-
+      `fabrica_cosign_cmd` está definido num play fora de tests/ ({{ playbook_dir }}).
+      Ele troca o cosign por outro comando e é gancho só para tests/: remova-o
+      do inventário, *.local.yml ou -e.
+    quiet: true
+
 - name: Verificar a assinatura das imagens da fábrica com o cosign
   ansible.builtin.command:
     argv: >-
       {{ fabrica_cosign_cmd | default(['docker', 'run', '--rm', fabrica_cosign_image])
          + ['verify', '--certificate-identity', fabrica_identidade,
-            '--certificate-oidc-issuer', fabrica_emissor, item] }}
+            '--certificate-oidc-issuer', fabrica_emissor,
+            '--certificate-github-workflow-repository', fabrica_repositorio, item] }}
   changed_when: false
   no_log: false
   loop: "{{ imagens_verificar }}"
