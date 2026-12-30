@@ -99,6 +99,87 @@
       playbook chamador.
     quiet: true
 
+# O PUT git/redeploy só manda a ref: o Portainer clona o `GitConfig.URL` e sobe o
+# `EntryPoint` (+ `AdditionalFiles`) gravados na stack. Stack criada pela UI ou
+# antes de mudar URL/caminho subiria um compose diferente do verificado.
+- name: "Ler a origem git gravada na stack existente :: {{ stack_name }}"
+  ansible.builtin.set_fact:
+    _stack_url: "{{ (_stack.GitConfig | default({}, true)).URL | default('') }}"
+    _stack_entrypoint: "{{ _stack.EntryPoint | default('') }}"
+    _stack_extras: "{{ _stack.AdditionalFiles | default([], true) }}"
+  vars:
+    _stack: "{{ portainer_stacks_list.json | selectattr('Name', 'equalto', stack_name) | first }}"
+  when: stack_id | string | length > 0
+  # O objeto da stack traz o Env; daqui só saem URL e caminhos.
+  no_log: true
+
+- name: "Exigir que o redeploy use o compose verificado :: {{ stack_name }}"
+  ansible.builtin.assert:
+    that:
+      - _stack_url == stack_repo_url
+      - _stack_entrypoint == stack_compose_path
+      - _stack_extras | length == 0
+    fail_msg: >-
+      A stack '{{ stack_name }}' está gravada no Portainer com outra origem, e o
+      redeploy subiria o que não foi verificado.
+      URL gravada '{{ _stack_url | regex_replace('//[^/@]*@', '//***@') }}', esperada '{{ stack_repo_url }}'.
+      Compose gravado '{{ _stack_entrypoint }}', esperado '{{ stack_compose_path }}'.
+      Arquivos extras gravados {{ _stack_extras }}, esperado nenhum.
+      1) Sem apagar nada: se a stack já aponta para o lugar certo, iguale ao
+      gravado o `github_repo_url` do inventário ou o `stack_compose_path` do
+      playbook chamador. O Portainer não deixa editar URL nem caminho de uma
+      stack Git.
+      O `github_repo_url` é global (vale para todas as stacks): alinhá-lo afeta
+      todas. Se só uma stack diverge, use o `stack_compose_path` dela ou
+      recrie só aquela.
+      2) Se for preciso recriar: ⚠️ remover a stack APAGA as variáveis de ambiente
+      digitadas no Portainer (não estão no git) e derruba os serviços até o novo
+      deploy. Antes, copie o env na tela da stack; depois de o playbook recriar,
+      devolva as variáveis que faltarem.
+    quiet: true
+  when: stack_id | string | length > 0
+
+# Só sobe stack com imagem verificada. O Portainer lê o compose do git remoto
+# (`stack_repo_url` + `stack_repo_ref`), então a verificação lê da mesma fonte,
+# nunca do disco nem do `origin` do clone (que pode ser um fork).
+# `git -C` no diretório do playbook (dentro do repo); `become: false` para o
+# git não rodar como root no control node.
+# Shell e não o módulo `git`: ele faz clone/checkout; aqui é só fetch + show.
+- name: "Ler o compose no ref remoto :: {{ stack_name }}"  # noqa: command-instead-of-module
+  ansible.builtin.shell: >-
+    git -C {{ playbook_dir | quote }} fetch --quiet {{ stack_repo_url | quote }} {{ stack_repo_ref | quote }}
+    && git -C {{ playbook_dir | quote }} show FETCH_HEAD:{{ stack_compose_path | quote }}
+  delegate_to: localhost
+  become: false
+  run_once: true
+  changed_when: false
+  check_mode: false
+  register: _compose_remoto
+
+- name: "Exigir image em todo serviço do compose :: {{ stack_name }}"
+  ansible.builtin.assert:
+    that:
+      - _sem_imagem | length == 0
+    fail_msg: >-
+      A stack '{{ stack_name }}' tem serviço sem `image:` ({{ _sem_imagem | join(', ') }}):
+      só `build:` não há o que verificar.
+    quiet: true
+  vars:
+    _sem_imagem: >-
+      {{ (_compose_remoto.stdout | from_yaml).services | dict2items
+         | rejectattr('value.image', 'defined') | map(attribute='key') | list }}
+
+- name: "Listar as imagens da stack :: {{ stack_name }}"
+  ansible.builtin.set_fact:
+    _imagens_stack: >-
+      {{ (_compose_remoto.stdout | from_yaml).services | dict2items
+         | map(attribute='value.image') | list }}
+
+- name: "Verificar as imagens da stack :: {{ stack_name }}"
+  ansible.builtin.include_tasks: verificar_imagens.yml
+  vars:
+    imagens_verificar: "{{ _imagens_stack }}"
+
 # O PUT de redeploy SUBSTITUI o env inteiro (o Portainer faz stack.Env =
 # payload.Env, sem merge). Mandar só o que o vault conhece apagaria toda chave
 # que hoje só existe no BoltDB, digitada no formulário da stack — e essas chaves

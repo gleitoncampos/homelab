@@ -16,6 +16,31 @@
         "_IMAGE\\s*:=\\s*(?<depName>[^\\s:@]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "description": "Imagem da fábrica no gpu_ferramentas e o cosign do group_vars/all (as três cópias, que o make check exige iguais): repo:tag@sha256:..., sem aspas.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^IaC/ansible/inventories/prod/group_vars/gpu/10-defaults\\.yml$/",
+        "/^IaC/ansible/inventories/_common/all\\.yml$/",
+        "/^IaC/ansible/inventories/(prod|dev)/group_vars/all/00-common\\.yml$/"
+      ],
+      "matchStrings": [
+        "image:\\s*(?<depName>ghcr\\.io/gleitoncampos/[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})",
+        "fabrica_cosign_image:\\s*(?<depName>ghcr\\.io/sigstore/cosign/cosign):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "Lista de pendências da fábrica: a tag que sobe no compose tem de subir aqui no mesmo branch, senão o gate quebra no PR. O depType é o diretório do compose, tirado do comentário de seção (# docker/<dir>/...); seção sem docker/ (gpu_ferramentas) fica de fora, porque o 10-defaults.yml não tem manager para imagem de terceiro.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^IaC/ansible/vars/imagens_pendentes_fabrica\\.yml$/"],
+      "matchStringsStrategy": "recursive",
+      "matchStrings": [
+        "# docker/(?<depType>[^/\\s]+)/[^\\n]*\\n(?:[ \\t]+-[^\\n]*\\n)+",
+        "-\\s+(?<depName>[^\\s:@#]+):(?<currentValue>[^\\s@#]+)"
+      ],
+      "datasourceTemplate": "docker"
     }
   ],
   "timezone": "America/Sao_Paulo",
@@ -57,8 +82,30 @@
       "groupName": "dozzle"
     },
     {
+      "description": "Lista de pendências da fábrica: mesmo grupo e mesma aprovação do compose de onde a imagem vem (depType = diretório), para cair no mesmo branch. O gate confere.",
+      "matchFileNames": ["IaC/ansible/vars/imagens_pendentes_fabrica.yml"],
+      "matchDepTypes": ["_catalog"],
+      "dependencyDashboardApproval": true,
+      "labels": ["dependencies", "catalogo"]
+    },
+    {
+      "matchFileNames": ["IaC/ansible/vars/imagens_pendentes_fabrica.yml"],
+      "matchDepTypes": ["traefik"],
+      "groupName": "traefik"
+    },
+    {
+      "matchFileNames": ["IaC/ansible/vars/imagens_pendentes_fabrica.yml"],
+      "matchDepTypes": ["portainer"],
+      "groupName": "portainer"
+    },
+    {
+      "matchFileNames": ["IaC/ansible/vars/imagens_pendentes_fabrica.yml"],
+      "matchDepTypes": ["monitoring"],
+      "groupName": "monitoring (LGTM)"
+    },
+    {
       "description": "Major em serviço no ar exige leitura das notas de versão: nunca agrupa, para que o PR carregue o changelog de um só.",
-      "matchFileNames": ["docker/**"],
+      "matchFileNames": ["docker/**", "IaC/ansible/vars/imagens_pendentes_fabrica.yml"],
       "matchUpdateTypes": ["major"],
       "groupName": null,
       "labels": ["dependencies", "major"],
@@ -83,6 +130,13 @@
       "matchManagers": ["github-actions"],
       "pinDigests": true,
       "groupName": "github actions"
+    },
+    {
+      "description": "Fábrica (homelab-images): a imagem já passou pela cadeia e é consumida por digest assinado; esperar 7 dias ou aprovar no dashboard só atrasa o deploy. Por último: no Renovate a regra posterior vence a do catálogo e a de major.",
+      "matchPackageNames": ["ghcr.io/gleitoncampos/**"],
+      "minimumReleaseAge": "0 days",
+      "dependencyDashboardApproval": false,
+      "labels": ["dependencies", "fabrica"]
     }
   ],
   "vulnerabilityAlerts": {

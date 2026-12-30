@@ -410,6 +410,20 @@
       tags: [metricas]
 
     # -------------------------------------------------------- ferramentas --
+    # Todas as ferramentas, não só as de pre_pull: as outras baixam no primeiro
+    # `compose up`, sem passar por aqui de novo. `apply` leva a tag para dentro
+    # do include (sem ele, `--tags tools` pula a verificação inteira). Vem antes
+    # de qualquer mudança das ferramentas no host: compose gravado com imagem
+    # recusada rodaria no próximo `docker compose up` manual.
+    - name: Verificar as imagens das ferramentas
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../tasks/verificar_imagens.yml"
+        apply:
+          tags: [tools]
+      vars:
+        imagens_verificar: "{{ gpu_ferramentas | dict2items | map(attribute='value.image') | list }}"
+      tags: [tools]
+
     # `whisper` virou `speaches` (15/11/2026): sem isto o compose velho fica no
     # disco apontando para uma chave que não existe mais.
     - name: Remover a pasta da ferramenta antiga (whisper, hoje speaches)

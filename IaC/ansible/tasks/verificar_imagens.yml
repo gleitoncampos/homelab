@@ -1,0 +1,91 @@
+---
+# Task reutilizável: confere as imagens antes do deploy.
+#
+# Para cada ref de `imagens_verificar`:
+#   - imagem da fábrica (`ghcr.io/gleitoncampos/…`): exige
+#     `:<tag>@sha256:<64 hex>` e roda no host o cosign v3 contra a identidade
+#     exata da cadeia (`fabrica_identidade`, `fabrica_emissor`). Assinatura
+#     ausente ou de outra identidade faz o cosign sair ≠ 0 e o play para;
+#   - imagem de terceiro: exige que o ref sem digest esteja em
+#     `vars/imagens_pendentes_fabrica.yml`;
+#   - ref com `${` ou `{{` (variável não resolvida) falha: o que seria
+#     verificado não é o que vai subir.
+#
+# Uso:
+#   - name: Verificar as imagens da stack
+#     ansible.builtin.include_tasks: "../tasks/verificar_imagens.yml"
+#     vars:
+#       imagens_verificar: ["ghcr.io/gleitoncampos/hermes:v1.1.1@sha256:…", "traefik:v3.6"]
+#
+# `fabrica_cosign_cmd` (lista) troca o `docker run` do cosign; só o teste a usa
+# (tests/verificar_imagens_teste.yml). O cosign não roda em --check (módulo
+# command); os asserts rodam.
+
+- name: Ler a lista de imagens pendentes de fábrica
+  ansible.builtin.include_vars:
+    file: ../vars/imagens_pendentes_fabrica.yml
+
+- name: Exigir a lista de imagens a verificar
+  ansible.builtin.assert:
+    that:
+      - imagens_verificar is defined
+      - imagens_verificar is sequence
+      - imagens_verificar is not string
+      - imagens_verificar | length > 0
+    fail_msg: verificar_imagens.yml foi incluído sem `imagens_verificar` (lista de refs).
+    quiet: true
+
+- name: Recusar imagem com variável não resolvida
+  ansible.builtin.assert:
+    that:
+      - "'${' not in item"
+      - "'{' ~ '{' not in item"
+    fail_msg: >-
+      Imagem '{{ item }}' tem variável não resolvida: o ref verificado não é o que
+      vai subir. Use o ref literal.
+    quiet: true
+  loop: "{{ imagens_verificar }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: Exigir digest nas imagens da fábrica
+  ansible.builtin.assert:
+    that:
+      - item is match(_fabrica_com_digest)
+    fail_msg: >-
+      Imagem da fábrica '{{ item }}' sem digest (ou fora da forma
+      ghcr.io/gleitoncampos/<nome>:<tag>@sha256:<64 hex>). A fábrica é consumida
+      sempre por digest.
+    quiet: true
+  vars:
+    _fabrica_com_digest: '^ghcr\.io/gleitoncampos/[a-z0-9._-]+(/[a-z0-9._-]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}@sha256:[0-9a-f]{64}$'
+  loop: "{{ imagens_verificar }}"
+  loop_control:
+    label: "{{ item }}"
+  when: item is match('ghcr\.io/gleitoncampos/')
+
+- name: Exigir que a imagem de terceiro esteja na lista de pendências
+  ansible.builtin.assert:
+    that:
+      - item | regex_replace('@sha256:[0-9a-f]{64}$', '') in imagens_pendentes_fabrica
+    fail_msg: >-
+      Imagem '{{ item }}' não é da fábrica e não está em imagens_pendentes_fabrica
+      (IaC/ansible/vars/imagens_pendentes_fabrica.yml).
+    quiet: true
+  loop: "{{ imagens_verificar }}"
+  loop_control:
+    label: "{{ item }}"
+  when: item is not match('ghcr\.io/gleitoncampos/')
+
+- name: Verificar a assinatura das imagens da fábrica com o cosign
+  ansible.builtin.command:
+    argv: >-
+      {{ fabrica_cosign_cmd | default(['docker', 'run', '--rm', fabrica_cosign_image])
+         + ['verify', '--certificate-identity', fabrica_identidade,
+            '--certificate-oidc-issuer', fabrica_emissor, item] }}
+  changed_when: false
+  no_log: false
+  loop: "{{ imagens_verificar }}"
+  loop_control:
+    label: "{{ item }}"
+  when: item is match('ghcr\.io/gleitoncampos/')
