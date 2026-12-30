@@ -135,7 +135,7 @@ checar("portainer_stack.yml" in str(modulo(d, "include_tasks")) and d.get("no_lo
 checar(dv.get("stack_compose_path") == f"{DIR}/compose.yml" and dv.get("stack_repo_url") == "{{ github_repo_url }}"
        and dv.get("stack_repo_ref") == "{{ github_repo_branch }}", "04: compose, repo e ref do metube")
 se = {e.get("name"): e.get("value") for e in dv.get("stack_env") or []}
-checar(se == {"FQDN": "{{ fqdn_metube }}", "CORS_ALLOWED_ORIGINS": "https://www.youtube.com"},
+checar(se == {"FQDN": "{{ fqdn_metube }}", "CORS_ALLOWED_ORIGINS": "https://www.youtube.com,moz-extension://cc695079-bc40-444e-89bf-9801b2e0e7cf"},
        f"04: stack_env = FQDN e CORS (achado: {se})")
 checar(not any("COOKIE" in str(k).upper() for k in se), "04: nenhum cookie no stack_env")
 checar(set(se) == interp, "04: stack_env cobre as interpolações do compose")

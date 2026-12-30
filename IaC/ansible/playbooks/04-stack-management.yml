@@ -547,9 +547,9 @@
         stack_env:
           - name: "FQDN"
             value: "{{ fqdn_metube }}"
-          # Extensão do Firefox: acrescentar ",moz-extension://<UUID>" aqui.
+          # O segundo item é a extensão MeTube Downloader; o UUID é por perfil do Firefox.
           - name: "CORS_ALLOWED_ORIGINS"
-            value: "https://www.youtube.com"
+            value: "https://www.youtube.com,moz-extension://cc695079-bc40-444e-89bf-9801b2e0e7cf"
         portainer_url: "http://localhost:9000"
         portainer_endpoint_id: "{{ endpoint_id }}"
       no_log: true
