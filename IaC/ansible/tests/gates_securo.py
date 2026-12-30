@@ -224,7 +224,7 @@ subs = [t for t in tasks01 if "/securo/{{ item.path }}" in str(arq(t).get("path"
 checar(len(subs) == 1 and (arq(subs[0]).get("owner"), arq(subs[0]).get("group"), arq(subs[0]).get("mode"))
        == ("{{ item.owner }}", "{{ item.group }}", arq(pais[0]).get("mode") if pais else None),
        "01: subpastas do Securo (menos pgdata) em task própria, dono e grupo do item, modo do loop existente")
-DONOS01 = {"secrets": ("{{ system_user }}", "65534"), "plugins": ("{{ system_user }}", "docker"),
+DONOS01 = {"secrets": ("{{ system_user }}", "docker"), "plugins": ("{{ system_user }}", "docker"),
            **{d: ("65534", "65534") for d in ("backups", "attachments", "agent_knowledge", "embedding_models")}}
 achado01 = {i.get("path"): (i.get("owner"), i.get("group")) for i in (subs[0].get("loop") or [])} if subs else {}
 checar(achado01 == DONOS01, f"01: dono das subpastas = o das imagens (65534; plugins do runner root) (achado: {achado01})")
@@ -240,6 +240,9 @@ from jinja2 import Environment as _Env  # noqa: E402
 _jinja = _Env()
 _jinja.filters["intersect"] = lambda a, b: [x for x in a if x in b]
 _jinja.filters["difference"] = lambda a, b: [x for x in a if x not in b]
+_jinja.filters["extract"] = lambda k, d: d[k]
+_jinja.filters["from_yaml"] = yaml.safe_load
+_jinja.filters["regex_replace"] = lambda v, a, b: re.sub(a, b, v)
 
 
 def avaliar(expr, **ctx):
@@ -269,8 +272,8 @@ hc = ((svcs.get("redis") or {}).get("healthcheck") or {}).get("test") or []
 checar(len(hc) == 2 and hc[0] == "CMD-SHELL" and "redis-cli SET " in hc[1] and "= OK" in hc[1]
        and "ping" not in hc[1].lower(),
        f"redis: healthcheck grava e compara com OK, não só ping (achado: {hc})")
-checar("node.role == manager" in str((svcs.get("redis") or {}).get("deploy")),
-       "redis: preso ao manager (o 04 copia o dump.rdb com docker exec)")
+checar("deploy" not in (svcs.get("redis") or {}),
+       "redis: sem placement (o 04 faz o backup no nó da task; mover a task zera o /data)")
 
 # 12d. 04: chown antes do deploy, recursivo e sem seguir link; segredos só pelo grupo.
 play04 = pb04[0]
@@ -295,18 +298,12 @@ checar(len(rec) == 1 and (rec[0].get("path"), rec[0].get("owner"), rec[0].get("g
        == ("{{ securo_dir }}/{{ item.path }}", "{{ item.owner }}", "{{ item.group }}"),
        "04: chown recursivo de securo_dados antes do deploy, com path, owner e group do item")
 checar(len(rec) == 1 and rec[0].get("follow") is False, "04: o chown recursivo não segue symlink (follow: false)")
-sec_dir = [arq(t) for t in antes if arq(t).get("path") == "{{ securo_dir }}/secrets"]
-checar(len(sec_dir) == 1 and (sec_dir[0].get("group"), sec_dir[0].get("mode")) == ("65534", "0750")
-       and "owner" not in sec_dir[0] and "recurse" not in sec_dir[0],
-       "04: diretório secrets com grupo 65534 e 0750, dono intacto")
-achar = [t for t in antes if (t.get("ansible.builtin.find") or {}).get("paths") == "{{ securo_dir }}/secrets"]
-reg_achar = achar[0].get("register") if achar else "_sem_find"
-sec_arq = [t for t in antes if t.get("loop") == "{{ " + str(reg_achar) + ".files }}"]
-checar(len(achar) == 1 and (achar[0]["ansible.builtin.find"].get("file_type"), achar[0]["ansible.builtin.find"].get("hidden"))
-       == ("file", True) and len(sec_arq) == 1
-       and (arq(sec_arq[0]).get("group"), arq(sec_arq[0]).get("mode"), arq(sec_arq[0]).get("follow"))
-       == ("65534", "0640", False) and "owner" not in arq(sec_arq[0]),
-       "04: arquivos de secrets com grupo 65534 e 0640, sem seguir link, dono intacto")
+# A 0.27 lê segredo de CREDENTIALS_DIRECTORY (padrão /run/secrets), não do bind
+# em /app/secrets: o 04 não mexe em dono, grupo nem modo de secrets.
+checar(not any("secrets" in str(arq(t).get("path")) or "secrets" in str((t.get("ansible.builtin.find") or {}).get("paths"))
+               for t in blocos(t04)),
+       "04: não mexe em secrets (ninguém lê o bind na 0.27)")
+checar("CREDENTIALS_DIRECTORY" not in texto, "compose: sem CREDENTIALS_DIRECTORY (segredo vem do ambiente)")
 
 # 12e. 04: backup antes do deploy e antes do chown, fail-closed, conferido.
 def argv(t):
@@ -333,6 +330,14 @@ def bloco_de(marca):
 
 
 for marca, svc in (("pg_dump", "securo_db"), ("SAVE", "securo_redis")):
+    if svc == "securo_redis":
+        b = bloco_de(marca)
+        when = b.get("when") or []
+        ctx = lambda no_ar, check=False: all(avaliar(c, ansible_check_mode=check, **{reg_ls: {"stdout_lines": no_ar}})
+                                             for c in (when if isinstance(when, list) else [when]))
+        checar(bool(b) and ctx([svc]) is True and ctx([]) is False and ctx([svc], check=True) is False,
+               f"04: backup de {svc} roda com ele no ar e pula na primeira instalação e em --check")
+        continue
     b = bloco_de(marca)
     when = b.get("when") or []
     ctx = lambda no_ar, check=False: all(avaliar(c, ansible_check_mode=check, **{reg_ls: {"stdout_lines": no_ar}})
@@ -384,8 +389,8 @@ else:
     igual, dif = None, None
 checar(igual is True and dif is False, "04: sha256 da cópia do dump.rdb conferido com o da origem")
 bk = [arq(t) for t in pre if "{{ securo_dir }}/_backup" in (t.get("loop") or [])]
-checar(len(bk) == 1 and (bk[0].get("owner"), bk[0].get("group"), bk[0].get("mode")) == ("root", "root", "0700"),
-       "04: _backup/ só root, 0700")
+checar(len(bk) == 2 and all((b.get("owner"), b.get("group"), b.get("mode")) == ("root", "root", "0700") for b in bk),
+       "04: _backup/ só root, 0700 (no manager e no nó do redis)")
 checar(any("now(" in str((t.get("ansible.builtin.set_fact") or {}).get("securo_backup_dir")) for t in pre),
        "04: securo_backup_dir fixado uma vez (set_fact), não variável preguiçosa")
 
@@ -396,6 +401,102 @@ checar(bool(alter) and "pg_extension" in " ".join(argv(alter)) and "ON_ERROR_STO
        "04: ALTER EXTENSION vector UPDATE depois do deploy, só com a extensão presente")
 espera = next((t for t in (pos[:pos.index(alter)] if alter else []) if "until" in t and argv(t)[:2] == ["docker", "ps"]), {})
 checar("services.db.image" in str(espera.get("until")), "04: o ALTER espera o container do db com a imagem nova")
+
+# 12g. 04: backup do redis no nó onde a task roda (delegate_to), sem mover a task.
+def task_de(lista, inicio):
+    return next((t for t in lista if argv(t)[:len(inicio)] == inicio), {})
+
+
+t_ps = task_de(rd_b, ["docker", "service", "ps"])
+checar("desired-state=running" in argv(t_ps) and argv(t_ps)[-1:] == ["securo_redis"],
+       "04: lista a task do redis que deve estar rodando (docker service ps)")
+reg_tps = t_ps.get("register") or "_sem_tps"
+um_t = next((t["ansible.builtin.assert"]["that"] for t in rd_b
+             if reg_tps in str((t.get("ansible.builtin.assert") or {}).get("that"))), None)
+checar(um_t is not None and all(avaliar(c, **{reg_tps: {"stdout_lines": ["a"]}}) for c in um_t)
+       and not all(avaliar(c, **{reg_tps: {"stdout_lines": []}}) for c in um_t)
+       and not all(avaliar(c, **{reg_tps: {"stdout_lines": ["a", "b"]}}) for c in um_t),
+       "04: exige exatamente uma task do redis (zero ou duas para o play)")
+reg_ti = task_de(rd_b, ["docker", "inspect"]).get("register") or "_sem_ti"
+reg_na = task_de(rd_b, ["docker", "node", "inspect"]).get("register") or "_sem_na"
+reg_si = task_de(rd_b, ["docker", "info"]).get("register") or "_sem_si"
+sf = next(((t["ansible.builtin.set_fact"]) for t in rd_b if t.get("ansible.builtin.set_fact")), {})
+nome_nos, expr_nos = next(iter(sf.items()), ("_sem_nos", "[]"))
+HV = {"node1": {"inventory_hostname": "node1", "ansible_host": "192.0.2.1"},
+      "node2": {"inventory_hostname": "node2", "ansible_host": "192.0.2.2"}}
+
+
+def nos(task, self_id, addr):
+    try:
+        return avaliar(expr_nos, hostvars=HV, groups={"homelab": ["node1", "node2"]}, inventory_hostname="node1",
+                       **{reg_ti: {"stdout": task}, reg_si: {"stdout": self_id}, reg_na: {"stdout": addr}})
+    except Exception as e:  # noqa: BLE001
+        return f"erro: {e}"
+
+
+casos = (nos("running N1 c1", "N1\n", "0.0.0.0\n"), nos("running N2 c2", "N1\n", "192.0.2.2\n"),
+         nos("running N3 c3", "N1\n", "192.0.2.9\n"))
+checar(casos == (["node1"], ["node2"], []),
+       f"04: nó da task do redis = este (pelo id) ou o host do inventário com o ansible_host do Swarm (achado: {casos})")
+ok_no = next((t["ansible.builtin.assert"]["that"] for t in rd_b
+              if nome_nos in str((t.get("ansible.builtin.assert") or {}).get("that"))), None)
+
+
+def no_ok(task, achados):
+    return ok_no is not None and all(avaliar(c, **{reg_ti: {"stdout": task}, nome_nos: achados}) for c in ok_no)
+
+
+checar(no_ok("running N2 c2", ["node2"]) and not no_ok("pending N2 c2", ["node2"])
+       and not no_ok("running N2 c2", []) and not no_ok("running N2 c2", ["node1", "node2"]),
+       "04: exige a task do redis running e um host único no inventário")
+no_redis = [t for t in rd_b if argv(t)[:2] in (["docker", "exec"], ["docker", "cp"]) or argv(t)[:1] == ["sha256sum"]
+            or arq(t)]
+checar(len(no_redis) == 5 and all(t.get("delegate_to") == "{{ " + nome_nos + " | first }}" for t in no_redis),
+       "04: diretório, SAVE, sha256 e cópia do redis rodam no nó da task (delegate_to)")
+checar(all(f"{reg_ti}.stdout.split()[2]" in argv(t)[2] for t in no_redis if argv(t)[:2] in (["docker", "exec"], ["docker", "cp"])),
+       "04: SAVE, sha256 e cópia usam o container da task inspecionada")
+checar("constraint-add" not in ler(RAIZ / "playbooks/04-stack-management.yml", "04"),
+       "04: nada manda mover a task do redis (recriar zera o /data)")
+
+# 12h. 04: pgdata com banco e db fora do ar para o play (stack parada/removida).
+st = next((t for t in pre if (t.get("ansible.builtin.stat") or {}).get("path") == "{{ securo_dir }}/pgdata/PG_VERSION"), {})
+reg_st = st.get("register") or "_sem_st"
+pgv = next((t["ansible.builtin.assert"]["that"] for t in pre
+            if reg_st in str((t.get("ansible.builtin.assert") or {}).get("that"))), None)
+
+
+def pgv_ok(no_ar, existe):
+    return pgv is not None and all(avaliar(c, **{reg_ls: {"stdout_lines": no_ar}, reg_st: {"stat": {"exists": existe}}})
+                                   for c in pgv)
+
+
+checar(bool(st) and pgv_ok(["securo_db"], True) and not pgv_ok([], True) and pgv_ok([], False),
+       "04: db fora do ar com PG_VERSION para o play; no ar, ou sem PG_VERSION (1ª instalação), segue")
+checar(bool(st) and pre.index(st) < pre.index(bloco_de("pg_dump")) if st and bloco_de("pg_dump") in pre else False,
+       "04: a checagem do PG_VERSION vem antes do backup")
+
+# 12i. 04: chown dos binds 65534 de novo, depois que backend e celery-worker só têm a imagem nova.
+esp_app = next((t for t in pos if argv(t)[:2] == ["docker", "ps"] and "securo_{{ item }}" in " ".join(argv(t))), {})
+checar(esp_app.get("loop") == ["backend", "celery-worker"], "04: espera backend e celery-worker depois do deploy")
+reg_app = esp_app.get("register") or "_sem_app"
+crm = yaml.safe_dump({"services": {"backend": {"image": "r/securo-backend:0.27.0@sha256:" + "0" * 64}}})
+
+
+def app_ok(linhas):
+    return avaliar(esp_app.get("until") or "False", item="backend", _compose_remoto={"stdout": crm},
+                   **{reg_app: {"stdout_lines": linhas}})
+
+
+checar(bool(esp_app) and app_ok(["r/securo-backend:0.27.0"]) is True
+       and app_ok(["r/securo-backend:0.27.0", "r/securo-backend:0.23.0"]) is False and app_ok([]) is False,
+       "04: a espera só termina sem container da imagem antiga (e com algum da nova)")
+rec2 = [t for t in (pos[pos.index(esp_app) + 1:] if esp_app else []) if arq(t).get("recurse") is True]
+lp = avaliar(rec2[0].get("loop"), securo_dados=(play04.get("vars") or {}).get("securo_dados") or []) if rec2 else []
+checar(len(rec2) == 1 and arq(rec2[0]).get("follow") is False
+       and (arq(rec2[0]).get("path"), arq(rec2[0]).get("owner"), arq(rec2[0]).get("group"))
+       == ("{{ securo_dir }}/{{ item.path }}", "{{ item.owner }}", "{{ item.group }}")
+       and sorted(i["path"] for i in lp) == ["agent_knowledge", "attachments", "backups", "embedding_models"],
+       f"04: chown recursivo (follow: false) dos 4 binds 65534 depois da espera (achado: {lp})")
 
 if falhas:
     print(f"\n{len(falhas)} falha(s)")

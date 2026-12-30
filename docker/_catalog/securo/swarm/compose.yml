@@ -75,9 +75,6 @@ services:
       retries: 5
     networks: [default]
     cap_drop: [ALL]
-    # Sem volume: o dado vive na task. No manager para o 04 copiar o dump.rdb
-    # (docker exec) antes de trocar de versão.
-    deploy: *manager
 
   db:
     image: ghcr.io/gleitoncampos/pgvector:0.8.7-pg16-bookworm@sha256:76b79d2d1f0dc6c5cddabb808204d77fee91e4234a3b1b7068d10caa7cb0d80c
