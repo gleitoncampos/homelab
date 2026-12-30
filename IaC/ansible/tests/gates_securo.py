@@ -483,8 +483,9 @@ crm = yaml.safe_dump({"services": {"backend": {"image": "r/securo-backend:0.27.0
 
 
 def app_ok(linhas):
-    return avaliar(esp_app.get("until") or "False", item="backend", _compose_remoto={"stdout": crm},
-                   **{reg_app: {"stdout_lines": linhas}})
+    # Como a tasks/portainer_stack.yml entrega: o stdout traz o SHA na 1ª linha; o compose vai em _compose_verificado.
+    return avaliar(esp_app.get("until") or "False", item="backend", _compose_verificado=crm,
+                   _compose_remoto={"stdout": "f" * 40 + "\n" + crm}, **{reg_app: {"stdout_lines": linhas}})
 
 
 checar(bool(esp_app) and app_ok(["r/securo-backend:0.27.0"]) is True
@@ -497,6 +498,9 @@ checar(len(rec2) == 1 and arq(rec2[0]).get("follow") is False
        == ("{{ securo_dir }}/{{ item.path }}", "{{ item.owner }}", "{{ item.group }}")
        and sorted(i["path"] for i in lp) == ["agent_knowledge", "attachments", "backups", "embedding_models"],
        f"04: chown recursivo (follow: false) dos 4 binds 65534 depois da espera (achado: {lp})")
+
+checar("_compose_remoto" not in ler(RAIZ / "playbooks/04-stack-management.yml", "04"),
+       "04: lê o compose de _compose_verificado (o stdout de _compose_remoto começa pelo SHA)")
 
 if falhas:
     print(f"\n{len(falhas)} falha(s)")
