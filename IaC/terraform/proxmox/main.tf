@@ -580,9 +580,14 @@ resource "proxmox_virtual_environment_container" "docker_swarm_node02" {
 
   # Mesmo caso do CT 200: só vale depois de
   #   terraform import proxmox_virtual_environment_container.docker_swarm_node02 <node>/201
+  #
+  # A fila do NAS entra como bind mount (mp0) e o hookscript que espera por ela
+  # no pre-start, os dois pelo Ansible (11-metube-nas.yml): o token não é
+  # root@pam e não cria bind mount nem hookscript. Sem ignorar, o plan tiraria
+  # os dois.
   lifecycle {
     prevent_destroy = true
-    ignore_changes  = [operating_system, features] # features: keyctl é do Ansible
+    ignore_changes  = [operating_system, features, mount_point, hook_script_file_id] # features: keyctl é do Ansible
   }
 }
 

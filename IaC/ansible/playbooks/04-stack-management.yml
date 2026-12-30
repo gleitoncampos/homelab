@@ -2,6 +2,24 @@
 - name: "04 - Deploy do Bloco de Gestao, Financas & Produtividade"
   hosts: homelab_managers
   become: true
+  vars:
+    # Os binds de dados do Securo e o uid:gid de cada imagem da fábrica (o 01
+    # cria com os mesmos): o chown antes do deploy percorre esta lista.
+    securo_dir: /srv/containers/securo
+    securo_dados:
+      - { path: attachments, owner: "65534", group: "65534" }
+      - { path: backups, owner: "65534", group: "65534" }
+      - { path: agent_knowledge, owner: "65534", group: "65534" }
+      - { path: embedding_models, owner: "65534", group: "65534" }
+      - { path: pgdata, owner: "999", group: "999" }
+    # POSTGRES_USER e POSTGRES_DB do serviço db do compose.
+    securo_db_user: postgres
+    securo_db_name: securo
+    # MeTube: o nó é o mesmo literal da constraint do compose e a fila é o mesmo
+    # nome e valor do group_vars/proxmox (mp0 do 11); o gates_metube confere os dois.
+    metube_no: docker-swarm-node02
+    metube_dir: /srv/containers/metube
+    metube_fila_mountpoint: /mnt/vibe-fila
   pre_tasks:
     - name: Validar segredos do Vault exigidos por este play
       ansible.builtin.include_tasks: "../tasks/validate_vault.yml"
@@ -15,6 +33,294 @@
           - securo_plugins_runner_token
           - securo_plugins_egress_secret
   tasks:
+    # Backup antes de trocar de imagem, fail-closed: a migração 0.24–0.27 muda o
+    # schema e o redis 8.12 grava RDB que o 8.4 não lê. Sem a cópia não há volta.
+    # Primeira instalação (sem db/redis no ar): não há o que copiar, só avisa.
+    - name: Listar os serviços do Securo no ar
+      ansible.builtin.command:
+        argv:
+          - docker
+          - service
+          - ls
+          - --filter
+          - label=com.docker.stack.namespace=securo
+          - --format
+          - '{{ "{{" }}.Name{{ "}}" }}'
+      register: _securo_no_ar
+      changed_when: false
+      check_mode: false
+
+    - name: Avisar o que fica sem backup (serviço ausente)
+      ansible.builtin.debug:
+        msg: >-
+          Sem {{ ['securo_db', 'securo_redis'] | difference(_securo_no_ar.stdout_lines) | join(' e ') }}
+          no ar (primeira instalação?): backup pulado para esse serviço.
+      when: "['securo_db', 'securo_redis'] | difference(_securo_no_ar.stdout_lines) | length > 0"
+
+    # Stack removida, ou parada e recriada pelo redeploy, com o pgdata cheio:
+    # sem db no ar não há pg_dump, e a imagem nova subiria sem backup.
+    - name: Ler o PG_VERSION do pgdata do Securo
+      ansible.builtin.stat:
+        path: "{{ securo_dir }}/pgdata/PG_VERSION"
+      register: _securo_pg_version
+
+    - name: Exigir o db no ar quando o pgdata já tem banco
+      ansible.builtin.assert:
+        that:
+          - "'securo_db' in _securo_no_ar.stdout_lines or not _securo_pg_version.stat.exists"
+        fail_msg: >-
+          {{ securo_dir }}/pgdata tem banco (PG_VERSION) mas securo_db não está no ar:
+          sem pg_dump não há troca de imagem. Suba a stack antiga antes e rode de novo.
+        quiet: true
+
+    - name: Fixar o diretório do backup desta rodada
+      ansible.builtin.set_fact:
+        securo_backup_dir: "{{ securo_dir }}/_backup/{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}"
+
+    - name: Criar o diretório do backup do db (só root)
+      when:
+        - not ansible_check_mode
+        - "'securo_db' in _securo_no_ar.stdout_lines"
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      loop:
+        - "{{ securo_dir }}/_backup"
+        - "{{ securo_backup_dir }}"
+
+    # Dentro do container do db (socket local, sem senha) e conferido com
+    # `pg_restore --list` contra o arquivo gravado no host.
+    - name: Backup do Postgres do Securo (pg_dump -Fc)
+      when:
+        - not ansible_check_mode
+        - "'securo_db' in _securo_no_ar.stdout_lines"
+      block:
+        - name: Achar o container do db em execução
+          ansible.builtin.command:
+            argv:
+              - docker
+              - ps
+              - --quiet
+              - --filter
+              - label=com.docker.swarm.service.name=securo_db
+              - --filter
+              - status=running
+          register: _securo_db_cid
+          changed_when: false
+
+        - name: Exigir um container do db neste nó
+          ansible.builtin.assert:
+            that:
+              - _securo_db_cid.stdout_lines | length == 1
+            fail_msg: >-
+              securo_db está no Swarm mas não há um container dele em execução
+              neste nó ({{ _securo_db_cid.stdout_lines | length }} achados): sem
+              pg_dump não há troca de imagem.
+            quiet: true
+
+        - name: Gravar o pg_dump do banco do Securo no host
+          ansible.builtin.shell: >-
+            umask 077 && docker exec {{ _securo_db_cid.stdout | quote }}
+            pg_dump -U {{ securo_db_user | quote }} -d {{ securo_db_name | quote }} -Fc
+            > {{ (securo_backup_dir ~ '/securo.dump') | quote }}
+          changed_when: true
+
+        - name: Ler o dump gravado
+          ansible.builtin.stat:
+            path: "{{ securo_backup_dir }}/securo.dump"
+          register: _securo_dump
+
+        - name: Exigir dump não vazio
+          ansible.builtin.assert:
+            that:
+              - _securo_dump.stat.exists
+              - _securo_dump.stat.size > 0
+            fail_msg: "{{ securo_backup_dir }}/securo.dump ausente ou vazio: deploy cancelado."
+            quiet: true
+
+        - name: Conferir o dump com pg_restore --list
+          ansible.builtin.shell: >-
+            docker exec -i {{ _securo_db_cid.stdout | quote }} pg_restore --list
+            < {{ (securo_backup_dir ~ '/securo.dump') | quote }} > /dev/null
+          changed_when: false
+
+    # O redis não tem volume: o dado vive na task, no nó que o Swarm escolheu.
+    # SAVE, cópia e sha256 rodam nesse nó (delegate_to): mover a task para o
+    # manager recriaria o container e zeraria o /data antes do backup. SAVE
+    # grava o dump.rdb mesmo sem persistência configurada.
+    - name: Backup do Redis do Securo (SAVE e cópia do dump.rdb, no nó da task)
+      when:
+        - not ansible_check_mode
+        - "'securo_redis' in _securo_no_ar.stdout_lines"
+      block:
+        - name: Listar a task do redis que deve estar rodando
+          ansible.builtin.command:
+            argv:
+              - docker
+              - service
+              - ps
+              - --no-trunc
+              - --quiet
+              - --filter
+              - desired-state=running
+              - securo_redis
+          register: _securo_redis_tasks
+          changed_when: false
+
+        - name: Exigir uma task do redis
+          ansible.builtin.assert:
+            that:
+              - _securo_redis_tasks.stdout_lines | length == 1
+            fail_msg: >-
+              securo_redis está no Swarm com {{ _securo_redis_tasks.stdout_lines | length }}
+              tasks para rodar (esperado 1): sem o dump.rdb não há troca de imagem.
+            quiet: true
+
+        - name: Ler estado, nó e container da task do redis
+          ansible.builtin.command:
+            argv:
+              - docker
+              - inspect
+              - --format
+              - '{{ "{{" }}.Status.State{{ "}}" }} {{ "{{" }}.NodeID{{ "}}" }} {{ "{{" }}.Status.ContainerStatus.ContainerID{{ "}}" }}'
+              - "{{ _securo_redis_tasks.stdout }}"
+          register: _securo_redis_task
+          changed_when: false
+
+        - name: Ler o endereço do nó da task do redis
+          ansible.builtin.command:
+            argv:
+              - docker
+              - node
+              - inspect
+              - --format
+              - '{{ "{{" }}.Status.Addr{{ "}}" }}'
+              - "{{ _securo_redis_task.stdout.split()[1] }}"
+          register: _securo_redis_node_addr
+          changed_when: false
+
+        - name: Ler o id deste nó no Swarm
+          ansible.builtin.command:
+            argv:
+              - docker
+              - info
+              - --format
+              - '{{ "{{" }}.Swarm.NodeID{{ "}}" }}'
+          register: _securo_self_node
+          changed_when: false
+
+        # Este nó pelo id (o Status.Addr de manager pode vir 0.0.0.0); outro nó
+        # pelo ansible_host do inventário igual ao endereço que o Swarm anuncia.
+        - name: Achar no inventário o nó da task do redis
+          ansible.builtin.set_fact:
+            _securo_redis_nos: >-
+              {{ [inventory_hostname] if _securo_redis_task.stdout.split()[1] == _securo_self_node.stdout | trim
+              else groups['homelab'] | default([]) | map('extract', hostvars) | selectattr('ansible_host', 'defined')
+              | selectattr('ansible_host', 'equalto', _securo_redis_node_addr.stdout | trim)
+              | map(attribute='inventory_hostname') | list }}
+
+        - name: Exigir a task do redis em execução num nó do inventário
+          ansible.builtin.assert:
+            that:
+              - _securo_redis_task.stdout.split() | length == 3
+              - _securo_redis_task.stdout.split()[0] == 'running'
+              - _securo_redis_nos | length == 1
+            fail_msg: >-
+              Task do redis em '{{ _securo_redis_task.stdout }}', nó {{ _securo_redis_node_addr.stdout | trim }}
+              sem host único no grupo homelab (achados: {{ _securo_redis_nos }}): confira o
+              ansible_host do nó, que deve ser o endereço anunciado no Swarm.
+            quiet: true
+
+        - name: Criar o diretório do backup no nó do redis (só root)
+          delegate_to: "{{ _securo_redis_nos | first }}"
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0700'
+          loop:
+            - "{{ securo_dir }}/_backup"
+            - "{{ securo_backup_dir }}"
+
+        - name: Gravar o dump.rdb do redis (SAVE)
+          delegate_to: "{{ _securo_redis_nos | first }}"
+          ansible.builtin.command:
+            argv:
+              - docker
+              - exec
+              - "{{ _securo_redis_task.stdout.split()[2] }}"
+              - redis-cli
+              - SAVE
+          register: _securo_redis_save
+          changed_when: true
+          failed_when: _securo_redis_save.rc != 0 or _securo_redis_save.stdout != 'OK'
+
+        # Imagem oficial: WORKDIR /data e sem redis.conf, então o dir é /data.
+        - name: Ler o sha256 do dump.rdb no container
+          delegate_to: "{{ _securo_redis_nos | first }}"
+          ansible.builtin.command:
+            argv:
+              - docker
+              - exec
+              - "{{ _securo_redis_task.stdout.split()[2] }}"
+              - sha256sum
+              - /data/dump.rdb
+          register: _securo_rdb_origem
+          changed_when: false
+
+        - name: Copiar o dump.rdb para o backup
+          delegate_to: "{{ _securo_redis_nos | first }}"
+          ansible.builtin.command:
+            argv:
+              - docker
+              - cp
+              - "{{ _securo_redis_task.stdout.split()[2] }}:/data/dump.rdb"
+              - "{{ securo_backup_dir }}/redis-dump.rdb"
+          changed_when: true
+
+        - name: Ler o sha256 da cópia
+          delegate_to: "{{ _securo_redis_nos | first }}"
+          ansible.builtin.command:
+            argv:
+              - sha256sum
+              - "{{ securo_backup_dir }}/redis-dump.rdb"
+          register: _securo_rdb_copia
+          changed_when: false
+
+        - name: Exigir a cópia igual à origem
+          ansible.builtin.assert:
+            that:
+              - _securo_rdb_origem.stdout.split() | first | length == 64
+              - (_securo_rdb_origem.stdout.split() | first) == (_securo_rdb_copia.stdout.split() | first)
+            fail_msg: "Cópia do dump.rdb difere da origem: deploy cancelado. Rode de novo."
+            quiet: true
+
+        - name: Informar onde ficou a cópia do dump.rdb
+          ansible.builtin.debug:
+            msg: "dump.rdb conferido em {{ _securo_redis_nos | first }}:{{ securo_backup_dir }}/redis-dump.rdb"
+
+    # As imagens da fábrica rodam sem root. Recursivo: o que a versão como root
+    # já gravou também troca de dono; dono errado não dá erro de deploy, só
+    # crash loop. `u+rwX` só garante que o dono grava.
+    # ⚠️ `follow: false`: a task roda como root e os containers gravam ali;
+    # seguindo symlink, um link plantado entregaria arquivo do host ao uid dele.
+    - name: Ajustar o dono dos dados do Securo para o uid das imagens
+      ansible.builtin.file:
+        path: "{{ securo_dir }}/{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: u+rwX
+        recurse: true
+        follow: false
+      loop: "{{ securo_dados }}"
+      loop_control:
+        label: "{{ item.path }}"
+
     - name: Fazer Login na API do Portainer
       ansible.builtin.include_tasks: "../tasks/portainer_login.yml"
 
@@ -62,6 +368,188 @@
             value: "{{ securo_registration_enabled | string | lower }}"
           - name: "OLLAMA_URL"
             value: ""
+        portainer_url: "http://localhost:9000"
+        portainer_endpoint_id: "{{ endpoint_id }}"
+      no_log: true
+
+    # Ordem do Hades: pg_dump, db, ALTER EXTENSION, migrate, backend, frontend.
+    # O Swarm sobe tudo junto (sem depends_on): o migrate reinicia até o db
+    # aceitar e o app espera o schema em head (entrypoint); o ALTER entra
+    # quando o db NOVO responde. Idempotente e pulado sem a extensão (primeira
+    # instalação, antes do migrate criá-la).
+    - name: Esperar o db novo do Securo em execução
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv:
+          - docker
+          - ps
+          - --filter
+          - label=com.docker.swarm.service.name=securo_db
+          - --filter
+          - status=running
+          - --format
+          - '{{ "{{" }}.ID{{ "}}" }} {{ "{{" }}.Image{{ "}}" }}'
+      register: _securo_db_novo
+      changed_when: false
+      # O `docker ps` mostra a imagem sem o digest.
+      until: >-
+        _securo_db_novo.stdout_lines | length == 1
+        and (_securo_db_novo.stdout.split() | last)
+        == ((_compose_verificado | from_yaml).services.db.image | regex_replace('@sha256:[0-9a-f]{64}$', ''))
+      retries: 36
+      delay: 5
+
+    - name: Atualizar a extensão vector no db novo
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ _securo_db_novo.stdout.split() | first }}"
+          - psql
+          - -U
+          - "{{ securo_db_user }}"
+          - -d
+          - "{{ securo_db_name }}"
+          - -v
+          - ON_ERROR_STOP=1
+          - -c
+          - >-
+            DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')
+            THEN ALTER EXTENSION vector UPDATE; END IF; END $$
+      register: _securo_vector
+      changed_when: true
+      # O db novo pode ainda estar em recovery logo depois de subir.
+      until: _securo_vector.rc == 0
+      retries: 24
+      delay: 5
+
+    # Durante o rolling update as tasks antigas (root) ainda gravam nos binds:
+    # o que nasceu como root nessa janela troca de dono quando backend e
+    # celery-worker só têm container da imagem nova neste nó (binds no manager).
+    - name: Esperar backend e celery-worker só com a imagem nova
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv:
+          - docker
+          - ps
+          - --filter
+          - label=com.docker.swarm.service.name=securo_{{ item }}
+          - --filter
+          - status=running
+          - --format
+          - '{{ "{{" }}.Image{{ "}}" }}'
+      register: _securo_app_novo
+      changed_when: false
+      # O `docker ps` mostra a imagem sem o digest.
+      until: >-
+        _securo_app_novo.stdout_lines | length > 0
+        and (_securo_app_novo.stdout_lines | unique | list)
+        == [(_compose_verificado | from_yaml).services[item].image | regex_replace('@sha256:[0-9a-f]{64}$', '')]
+      retries: 36
+      delay: 5
+      loop:
+        - backend
+        - celery-worker
+
+    - name: Reajustar o dono dos binds do backend depois do deploy
+      when: not ansible_check_mode
+      ansible.builtin.file:
+        path: "{{ securo_dir }}/{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: u+rwX
+        recurse: true
+        follow: false
+      loop: "{{ securo_dados | selectattr('owner', 'equalto', '65534') | list }}"
+      loop_control:
+        label: "{{ item.path }}"
+
+    # MeTube: a fila e os binds moram no node02 (worker), alcançado pelo
+    # ansible_host igual ao endereço que o Swarm anuncia, como no backup do redis.
+    - name: Ler o endereço do nó do MeTube
+      ansible.builtin.command:
+        argv:
+          - docker
+          - node
+          - inspect
+          - --format
+          - '{{ "{{" }}.Status.Addr{{ "}}" }}'
+          - "{{ metube_no }}"
+      register: _metube_node_addr
+      changed_when: false
+      check_mode: false
+
+    - name: Achar no inventário o nó do MeTube
+      ansible.builtin.set_fact:
+        _metube_nos: >-
+          {{ groups['homelab'] | default([]) | map('extract', hostvars) | selectattr('ansible_host', 'defined')
+          | selectattr('ansible_host', 'equalto', _metube_node_addr.stdout | trim)
+          | map(attribute='inventory_hostname') | list }}
+
+    - name: Exigir o nó do MeTube no inventário
+      ansible.builtin.assert:
+        that:
+          - _metube_nos | length == 1
+        fail_msg: >-
+          Nó {{ metube_no }} ({{ _metube_node_addr.stdout | trim }}) sem host único no grupo homelab
+          (achados: {{ _metube_nos }}): confira o ansible_host do nó.
+        quiet: true
+
+    # findmnt lê só o mountinfo, sem stat: não trava em CIFS pendurado. Sem o mp0
+    # dá rc 1; CT que subiu sem o NAS mostra o fs do host, não cifs.
+    - name: Ler o fstype da fila do MeTube no nó
+      delegate_to: "{{ _metube_nos | first }}"
+      ansible.builtin.command:
+        argv:
+          - findmnt
+          - -rn
+          - -o
+          - FSTYPE
+          - --mountpoint
+          - "{{ metube_fila_mountpoint }}"
+      register: _metube_fila
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Exigir a fila do MeTube montada do NAS
+      ansible.builtin.assert:
+        that:
+          - _metube_fila.rc == 0
+          - _metube_fila.stdout | trim in ['cifs', 'smb3']
+        fail_msg: >-
+          {{ metube_fila_mountpoint }} no {{ metube_no }} não é o share do NAS (rc={{ _metube_fila.rc }},
+          fstype='{{ _metube_fila.stdout | trim }}'): rode o 11-metube-nas.yml; se o NAS
+          acabou de voltar, o CT pode precisar de `pct reboot` para enxergar o share.
+        quiet: true
+
+    - name: Criar estado do MeTube no nó (uid:gid da imagem)
+      delegate_to: "{{ _metube_nos | first }}"
+      ansible.builtin.file:
+        path: "{{ metube_dir }}/{{ item }}"
+        state: directory
+        owner: "1001"
+        group: "100"
+        mode: '0750'
+      loop:
+        - state
+
+    # Sem segredo no stack_env (cookies só pela UI, no STATE_DIR); no_log segue o padrão.
+    - name: Deploy da Stack MeTube
+      ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
+      vars:
+        stack_name: "metube"
+        stack_repo_url: "{{ github_repo_url }}"
+        stack_repo_ref: "{{ github_repo_branch }}"
+        stack_compose_path: "docker/_catalog/metube/swarm/compose.yml"
+        stack_env:
+          - name: "FQDN"
+            value: "{{ fqdn_metube }}"
+          # O segundo item é a extensão MeTube Downloader; o UUID é por perfil do Firefox.
+          - name: "CORS_ALLOWED_ORIGINS"
+            value: "https://www.youtube.com,moz-extension://cc695079-bc40-444e-89bf-9801b2e0e7cf"
         portainer_url: "http://localhost:9000"
         portainer_endpoint_id: "{{ endpoint_id }}"
       no_log: true

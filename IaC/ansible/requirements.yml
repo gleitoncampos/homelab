@@ -1,8 +1,8 @@
 ---
 # =============================================================================
-# COLLECTIONS GALAXY EXIGIDAS PELOS PLAYBOOKS DESTE REPOSITÓRIO
+# COLLECTIONS EXIGIDAS PELOS PLAYBOOKS DESTE REPOSITÓRIO
 # =============================================================================
-# Nenhuma destas três collections vinha declarada em lugar nenhum antes deste
+# Nenhuma das três primeiras vinha declarada em lugar nenhum antes deste
 # arquivo — cada playbook simplesmente assumia que `community.docker`,
 # `community.general` e `ansible.posix` já estavam instaladas no control node.
 # Isso funciona por acidente enquanto a coleção "core" do pacote `ansible`
@@ -11,7 +11,7 @@
 # de rodar, como "couldn't resolve module/action" em cada task.
 #
 # Instalar (a partir de ansible/):
-#   ansible-galaxy collection install -r requirements.yml
+#   ansible-galaxy collection install --no-deps -r requirements.yml
 #
 # Módulos consumidos de cada collection, hoje, no código deste repositório:
 #   community.docker  -> docker_swarm, docker_network, docker_stack
@@ -23,17 +23,32 @@
 #   ansible.posix     -> authorized_key (00-node-bootstrap.yml)
 #   community.crypto  -> openssh_keypair (09-orca-host.yml)
 #
-# As versões mínimas abaixo são as primeiras que trazem os módulos usados com
-# o comportamento assumido pelo código atual — não são as versões instaladas
-# no momento em que este arquivo foi escrito. Rode o comando acima e confira
-# `ansible-galaxy collection list` se um playbook falhar por módulo ausente.
+# Instalação direto do GitHub, fixada por commit, sem passar pelo
+# galaxy.ansible.com: o serviço foi comprometido em 07/12/2026. Todas as versões
+# abaixo são anteriores a essa data. Voltar ao Galaxy só depois do aviso oficial.
+#
+# Com `--no-deps` o ansible-galaxy não resolve dependência: toda transitiva
+# precisa estar listada aqui (community.docker e community.general exigem
+# community.library_inventory_filtering_v1).
 # =============================================================================
 collections:
-  - name: community.docker
-    version: ">=3.4.0"
-  - name: community.general
-    version: ">=8.0.0"
-  - name: ansible.posix
-    version: ">=1.5.0"
-  - name: community.crypto
-    version: ">=2.0.0"
+  # community.docker 5.4.1
+  - name: https://github.com/ansible-collections/community.docker.git
+    type: git
+    version: 0d98c821a838b721716fb5de47096df11a92534c
+  # community.general 14.1.0
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: cc761228a823927e5e9e85a6d8b0683aa0269ddd
+  # ansible.posix 2.2.2
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
+    version: e98d9a0756458be1ac710988498000973889075c
+  # community.crypto 3.6.0
+  - name: https://github.com/ansible-collections/community.crypto.git
+    type: git
+    version: 5ef61780c071f43dd84786089b25138643b10bcd
+  # community.library_inventory_filtering_v1 1.1.5
+  - name: https://github.com/ansible-collections/community.library_inventory_filtering.git
+    type: git
+    version: 5f70dd8678885157cb186e8b64382a30cab3e12f

@@ -1,4 +1,4 @@
-# Securo v0.23.0 — finanças pessoais. Adaptado do docker-compose.prod.yml do
+# Securo v0.27.0 — finanças pessoais. Adaptado do docker-compose.prod.yml do
 # upstream para o Swarm (desenho: Frentes/homelab/desenho-2026-11-30-securo.md).
 # Trava em IaC/ansible/tests/gates_securo.py.
 #
@@ -8,6 +8,9 @@
 #   segredo vazio não virar valor público.
 # - Primeiro administrador: /api/setup/create-admin, que só responde enquanto
 #   não há usuário, independe de REGISTRATION_ENABLED.
+# - Imagens da fábrica, sem root: backend 65534, frontend 101, redis 999:1000,
+#   db 999. O 04 acerta o dono dos binds e faz o backup antes do deploy.
+#   `cap_drop: [ALL]` em todos; `security_opt` o stack deploy descarta.
 
 x-backend-env: &backend-env
   DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD}@db:5432/securo
@@ -45,7 +48,7 @@ x-manager: &manager
     constraints: [node.role == manager]
 
 x-backend-base: &backend-base
-  image: ghcr.io/securo-finance/securo-backend:0.23.0
+  image: ghcr.io/gleitoncampos/securo-backend:0.27.0@sha256:7fec757c812d9ba351a48a8fa4678da7ea81e200e6a803a3ae2daf4f974cda40
   environment: *backend-env
   entrypoint: ["sh", "-c", 'alembic current --check-heads && exec "$$@"', "sh"]
   volumes:
@@ -57,20 +60,24 @@ x-backend-base: &backend-base
     - /srv/containers/securo/embedding_models:/app/data/embedding_models
   # `plugins` é interna: só leva o backend até o runner.
   networks: [default, plugins]
+  cap_drop: [ALL]
   deploy: *manager
 
 services:
   redis:
-    image: docker.io/library/redis:8.4.0-alpine
+    image: ghcr.io/gleitoncampos/redis:8.12.1-alpine@sha256:62eb399206ccc0c479cfe40d72887ab1ad97c88cfc20899c7bce0f7558766074
+    # Gravação, não `ping`: com o disco sem escrita o redis recusa escrita
+    # (MISCONF) e o `redis-cli` sai 0 mesmo assim, no ping e no SET.
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "[ \"$$(redis-cli SET healthcheck ok)\" = OK ]"]
       interval: 5s
       timeout: 3s
       retries: 5
     networks: [default]
+    cap_drop: [ALL]
 
   db:
-    image: docker.io/pgvector/pgvector:0.8.1-pg16
+    image: ghcr.io/gleitoncampos/pgvector:0.8.7-pg16-bookworm@sha256:76b79d2d1f0dc6c5cddabb808204d77fee91e4234a3b1b7068d10caa7cb0d80c
     command: ["postgres", "-c", "jit=off"]
     environment:
       POSTGRES_USER: postgres
@@ -86,6 +93,7 @@ services:
       # O Swarm mata task unhealthy: o initdb da primeira subida não pode ser cortado.
       start_period: 60s
     networks: [default]
+    cap_drop: [ALL]
     deploy: *manager
 
   # Execução única: reinicia até o banco aceitar e o upgrade passar.
@@ -110,11 +118,12 @@ services:
       retries: 12
 
   frontend:
-    image: ghcr.io/securo-finance/securo-frontend:0.23.0
+    image: ghcr.io/gleitoncampos/securo-frontend:0.27.0@sha256:89ca024b1bf7d17a369509dd121cce42ab747e205b953fc7e4538fa2e0d580ac
     environment:
       BACKEND_URL: "http://backend:8000"
       FRONTEND_URL: "https://${FQDN}"
     networks: [default, traefik_public]
+    cap_drop: [ALL]
     deploy:
       labels:
         - "traefik.enable=true"
@@ -133,7 +142,8 @@ services:
   # O alerta da Task 4 procura o container `securo_celery-beat`.
   celery-beat:
     <<: *backend-base
-    command: ["celery", "-A", "app.worker", "beat", "--loglevel=info"]
+    # Como 65534, /app não aceita escrita: o arquivo de agenda vai para /tmp.
+    command: ["celery", "-A", "app.worker", "beat", "--loglevel=info", "--schedule", "/tmp/celerybeat-schedule"]
 
   # Acesso externo ao MCP (Claude Desktop, n8n): JWT sempre, e a rota também
   # atrás de rede-admin. Os agentes internos usam http://mcp-server:8765/mcp.
@@ -158,7 +168,7 @@ services:
   # `security_opt: no-new-privileges` do upstream não existe no
   # `docker stack deploy` e fica de fora (desenho, D4).
   plugins-runner:
-    image: ghcr.io/securo-finance/securo-backend:0.23.0
+    image: ghcr.io/gleitoncampos/securo-backend:0.27.0@sha256:7fec757c812d9ba351a48a8fa4678da7ea81e200e6a803a3ae2daf4f974cda40
     command: ["uvicorn", "--factory", "plugin_runner.main:create_app", "--host", "0.0.0.0", "--port", "8090"]
     environment:
       PLUGINS_RUNNER_TOKEN: "${PLUGINS_RUNNER_TOKEN}"
@@ -172,6 +182,11 @@ services:
     networks: [plugins]
     read_only: true
     # Root só para dar a cada plugin o próprio usuário e limpar depois.
+    # Exceção ao sem-root da fábrica (a imagem é 65534): o sandbox do runner
+    # (plugin_runner/sandbox.py, `isolated()`) exige geteuid() == 0 para trocar
+    # cada plugin para um uid próprio (>= 20000). Sem isto o plugin roda com o
+    # uid do runner, sem isolamento.
+    user: "0:0"
     cap_drop: [ALL]
     cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE, FOWNER, KILL]
     # Recolhe o que os processos mortos dos plugins deixam (o runner não é PID 1).
@@ -186,7 +201,7 @@ services:
   # Única saída dos plugins: proxy CONNECT que confere o passe assinado contra
   # os hosts declarados e recusa endereço privado.
   plugins-egress:
-    image: ghcr.io/securo-finance/securo-backend:0.23.0
+    image: ghcr.io/gleitoncampos/securo-backend:0.27.0@sha256:7fec757c812d9ba351a48a8fa4678da7ea81e200e6a803a3ae2daf4f974cda40
     command: ["python", "-m", "plugin_runner.egress"]
     environment:
       PLUGINS_EGRESS_SECRET: "${PLUGINS_EGRESS_SECRET}"

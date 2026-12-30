@@ -1,0 +1,22 @@
+# Nós Proxmox — CAMADA VERSIONADA. Só o que o 11-metube-nas.yml consome.
+#
+# ⚠️ Sem dado real neste arquivo (repo público): endereço do NAS e usuário SMB
+# vivem no `99-local.yml` ao lado (gitignorado), que carrega depois e
+# sobrescreve. O 11 recusa TROCAR.
+
+# --- MeTube: share NEW do NAS montado no nó e entregue ao CT do node02 (mp0) --
+# VMID e hostname do CT: os mesmos literais do `docker_swarm_node02` no main.tf
+# (já versionados lá; o 11 confere o hostname no pct config do nó).
+metube_vmid: 201
+metube_hostname: docker-swarm-node02
+# //<metube_nas_host>/<metube_nas_share>. Mesmo usuário SMB do hulk; a senha é
+# a `kamartaj_smb_password` do vault, sem cópia.
+metube_nas_host: TROCAR
+metube_nas_share: NEW
+metube_nas_user: TROCAR
+# O nó monta só a fila (//host/share/<metube_fila_subdir>, prefixpath do cifs)
+# em metube_pve_fila_dir, origem do bind mount do CT. Sem NAS o diretório existe
+# vazio e imutável: o CT sobe e a gravação falha em vez de cair no disco local.
+metube_pve_fila_dir: /mnt/nas-vibe-fila
+metube_fila_subdir: vibe/fila
+metube_fila_mountpoint: /mnt/vibe-fila

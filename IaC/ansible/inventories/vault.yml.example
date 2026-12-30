@@ -204,6 +204,7 @@ kamartaj_smb_password: "TROCAR-senha-do-usuario-smb-do-nas"
 # escrita). O usuário e o IP do NAS vão em group_vars/gpu/99-local.yml
 # (`gpu_nas_user`, `gpu_nas_host`), não aqui. O 08 a grava em
 # /etc/hulk/kamartaj.cred (root, 0600); sem ela o play aborta no início.
+# O 11-metube-nas.yml usa a mesma senha e a grava em /root/.smb-metube no nó.
 
 # --- CT do Orca (usado por playbooks/09-orca-host.yml, tag nas, e 00-omv-setup.yml) --
 homelab_local_smb_password: "TROCAR-senha-do-usuario-smb-homelab-local"
