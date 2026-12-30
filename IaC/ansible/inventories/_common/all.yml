@@ -578,10 +578,12 @@ traefik_sidecar_files:
 
 # Verificação de assinatura das imagens da fábrica (tasks/verificar_imagens.yml).
 # A identidade é exata, sem regexp: só a cadeia do repositório da fábrica, na
-# main, assina o que o deploy aceita. O cosign tem de ser v3: a cadeia assina
+# main, assina o que o deploy aceita; o repositório também vai fixo no verify
+# (--certificate-github-workflow-repository). O cosign tem de ser v3: a cadeia assina
 # com bundle em referrer OCI, que o v2 não lê ("no signatures found"). Fonte
 # única da imagem do cosign no homelab: o teste com rede também a usa. O digest
 # fecha a linha, sem aspas (hook do hex de 64).
 fabrica_identidade: "https://github.com/gleitoncampos/homelab-images/.github/workflows/cadeia.yml@refs/heads/main"
 fabrica_emissor: "https://token.actions.githubusercontent.com"
+fabrica_repositorio: "gleitoncampos/homelab-images"
 fabrica_cosign_image: ghcr.io/sigstore/cosign/cosign:v3.0.2@sha256:b29487e48205d875c324c79583e2806d9d269c0fa299e0861bbec023d8430c8b

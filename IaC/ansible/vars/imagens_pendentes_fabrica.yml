@@ -10,6 +10,12 @@
 # compose implantados e do gpu_ferramentas está aqui ou é da fábrica, e nenhum
 # item daqui está órfão. Trocar a tag de uma imagem no compose exige trocar
 # aqui também.
+#
+# Fora da verificação por decisão: a sonda `ubuntu:24.04` do 08-gpu-host.yml
+# (efêmera, `docker run --rm`, só lê o nvidia-smi).
+# Item novo entra logo abaixo do comentário `# docker/<dir>/` da seção, sem
+# linha em branco nem comentário no meio: o regex do Renovate para na
+# primeira linha que não é item.
 imagens_pendentes_fabrica:
   # docker/traefik/swarm/compose.yml (02)
   - traefik:v3.6

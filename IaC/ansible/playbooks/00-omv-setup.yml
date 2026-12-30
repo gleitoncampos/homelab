@@ -112,6 +112,15 @@
     # (group_vars/orca/10-defaults.yml); a senha é a mesma chave do vault.
     omv_homelab_local_user: homelab-local
     omv_homelab_local_share: homelab-local
+    # Pastas de uso pessoal no pool sem SSD, montadas pelas estações e pelo
+    # host de GPU com o mesmo usuário SMB do backup. Nasceram à mão, em disco
+    # cru e fora do pool; em 2026-12-28 a NEW foi reapontada para o pool (os
+    # dados já estavam no branch dele) e o HD-3TB migrado para o pool por rsync.
+    omv_pool_shares:
+      - name: NEW
+        comment: ""
+      - name: HD-3TB
+        comment: ""
 
     # Segundo administrador do NAS, além do `admin` que o OMV cria. Vive no
     # grupo `openmediavault-admin`, que é o que dá acesso à interface de
@@ -909,6 +918,108 @@
         - not ansible_check_mode
         - omv_pasta_homelab_local_uuid not in ((omv_smb_shares.stdout | from_json).data
                                                | map(attribute='sharedfolderref') | list)
+      changed_when: true
+
+    # Diferente do backup e do homelab-local, aqui a task também CONVERGE: a
+    # pasta que existe em outro sistema de arquivos ou em outro caminho é
+    # reapontada para o pool com o mesmo uuid; o ShareMgmt.set copia os
+    # privilégios do objeto antigo e só aplica `mode` em pasta que ainda não
+    # existe. ⚠️ O conteúdo NÃO se move: a pasta no pool tem de já ter os dados.
+    - name: "Criar ou reapontar para o pool sem SSD a pasta {{ item.name }}"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - ShareMgmt
+          - set
+          - "{{ {'uuid': omv_pasta_atual.uuid | default(mergerfs_new_object_uuid),
+                 'name': item.name,
+                 'reldirpath': item.name ~ '/',
+                 'comment': item.comment,
+                 'mntentref': omv_pool_mntentref,
+                 'mode': '775'} | to_json }}"
+      loop: "{{ omv_pool_shares }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when:
+        - omv_bin.stat.exists
+        - omv_pasta_atual.mntentref | default('') != omv_pool_mntentref
+          or omv_pasta_atual.reldirpath | default('') != item.name ~ '/'
+      vars:
+        omv_pool_mntentref: >-
+          {{ (omv_pools.stdout | from_json).data
+             | selectattr('name', 'equalto', mergerfs_base_pool_name)
+             | map(attribute='mntentref') | first }}
+        omv_pasta_atual: >-
+          {{ (omv_pastas.stdout | from_json).data
+             | selectattr('name', 'equalto', item.name) | first | default({}) }}
+      changed_when: true
+
+    - name: Levantar de novo as pastas, com as do pool já criadas
+      ansible.builtin.command: omv-rpc -u admin 'ShareMgmt' 'getList' '{"start":0,"limit":-1}'
+      register: omv_pastas_pool
+      changed_when: false
+      check_mode: false
+      when: omv_bin.stat.exists
+
+    - name: "Dar leitura e escrita só ao usuário do backup na pasta {{ item.name }}"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - ShareMgmt
+          - setPrivileges
+          - "{{ {'uuid': omv_pasta.uuid,
+                 'privileges': [{'type': 'user', 'name': omv_backup_user, 'perms': 7}]} | to_json }}"
+      loop: "{{ omv_pool_shares }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when:
+        - omv_bin.stat.exists
+        - not ansible_check_mode
+        - not (omv_privs | length == 1
+               and omv_privs[0].type == 'user'
+               and omv_privs[0].name == omv_backup_user
+               and omv_privs[0].perms | int == 7)
+      vars:
+        omv_pasta: >-
+          {{ (omv_pastas_pool.stdout | from_json).data
+             | selectattr('name', 'equalto', item.name) | first }}
+        omv_privs: "{{ omv_pasta.privileges.privilege | default([], true) }}"
+      changed_when: true
+
+    - name: "Criar o compartilhamento SMB {{ item.name }}"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - SMB
+          - setShare
+          - "{{ {'uuid': mergerfs_new_object_uuid, 'enable': true,
+                 'sharedfolderref': omv_pasta.uuid,
+                 'comment': item.comment,
+                 'guest': 'no', 'readonly': false, 'browseable': true,
+                 'recyclebin': false, 'recyclemaxsize': 0, 'recyclemaxage': 0,
+                 'hidedotfiles': true, 'inheritacls': false,
+                 'inheritpermissions': false, 'easupport': false,
+                 'storedosattributes': false, 'hostsallow': '', 'hostsdeny': '',
+                 'audit': false, 'timemachine': false,
+                 'extraoptions': ''} | to_json }}"
+      loop: "{{ omv_pool_shares }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when:
+        - omv_bin.stat.exists
+        - not ansible_check_mode
+        - omv_pasta.uuid not in ((omv_smb_shares.stdout | from_json).data
+                                 | map(attribute='sharedfolderref') | list)
+      vars:
+        omv_pasta: >-
+          {{ (omv_pastas_pool.stdout | from_json).data
+             | selectattr('name', 'equalto', item.name) | first }}
       changed_when: true
 
     - name: Ler a configuração do Samba
