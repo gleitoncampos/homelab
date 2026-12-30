@@ -7,6 +7,7 @@ Trava o que, se mudar, quebra em silêncio:
 - a fila é o mesmo caminho no compose, no 04 e no group_vars/proxmox;
 - read_only e cap_drop testados com a imagem (o security_opt o stack deploy descarta);
 - ytdl-options entregue por `configs:` no caminho do YTDL_OPTIONS_FILE, sem cookie;
+- presets por `configs:` no YTDL_OPTIONS_PRESETS_FILE: só o hotmart, só Referer e Origin;
 - o 04 confere o fstype da fila (cifs/smb3) e cria o estado 1001:100 antes do deploy.
 Os asserts do 04 são avaliados com o Jinja, como o Ansible avalia `that`.
 """
@@ -86,6 +87,7 @@ checar(lbs == ESP_LB, f"labels do Traefik (sobra/diverge: {sorted(set(lbs.items(
 # Ambiente: exato. Interpolação só das duas do 04, sem padrão.
 ESP_ENV = {"DOWNLOAD_DIR": "/downloads", "STATE_DIR": "/state", "TEMP_DIR": "/downloads/.tmp",
            "MAX_CONCURRENT_DOWNLOADS": "1", "YTDL_OPTIONS_FILE": "/config/ytdl-options.json",
+           "YTDL_OPTIONS_PRESETS_FILE": "/config/ytdl-presets.json",
            "OUTPUT_TEMPLATE": "%(title)s.%(ext)s",
            "OUTPUT_TEMPLATE_PLAYLIST": "%(playlist_channel,playlist_uploader&[{}] - |)s%(playlist_title|.)s/"
                                        "%(playlist_index&{:02d} - |)s%(title)s.%(ext)s",
@@ -104,7 +106,10 @@ checar(binds.get("/state") == "/srv/containers/metube/state",
 checar(set(binds) == {"/downloads", "/state"}, f"só os dois binds (achado: {sorted(binds)})")
 
 # ytdl-options por configs:, no caminho do YTDL_OPTIONS_FILE, conteúdo exato e sem cookie.
-cfg = (s.get("configs") or [{}])[0]
+cfgs = {str(c.get("target")): c for c in s.get("configs") or [] if isinstance(c, dict)}
+checar(set(cfgs) == {"/config/ytdl-options.json", "/config/ytdl-presets.json"},
+       f"configs só ytdl-options e ytdl-presets (achado: {sorted(cfgs)})")
+cfg = cfgs.get("/config/ytdl-options.json") or {}
 topo = (compose.get("configs") or {}).get(cfg.get("source")) or {}
 checar(cfg.get("target") == env.get("YTDL_OPTIONS_FILE") and topo.get("file") == "./ytdl-options.json",
        "config ytdl-options montado no YTDL_OPTIONS_FILE, do ./ytdl-options.json")
@@ -121,6 +126,23 @@ except json.JSONDecodeError:
     yt = None
 checar(yt == ESP_JSON, "ytdl-options com o conteúdo do desenho")
 checar(isinstance(yt, dict) and not any("cookie" in k.lower() for k in yt), "ytdl-options sem chave de cookie")
+
+# Presets: escolhidos por download, nunca globais. hotmart só acrescenta os dois cabeçalhos
+# do player embutido; sem cookie, token nem URL de aula (o repo é público).
+pcfg = cfgs.get("/config/ytdl-presets.json") or {}
+ptopo = (compose.get("configs") or {}).get(pcfg.get("source")) or {}
+checar(pcfg.get("target") == env.get("YTDL_OPTIONS_PRESETS_FILE") and ptopo.get("file") == "./ytdl-presets.json",
+       "config ytdl-presets montado no YTDL_OPTIONS_PRESETS_FILE, do ./ytdl-presets.json")
+checar(re.fullmatch(r"metube_ytdl_presets_v\d+", str(ptopo.get("name"))) is not None,
+       "config de presets com name versionado")
+ESP_PRESETS = {"hotmart": {"http_headers": {"Referer": "https://cf-embed.play.hotmart.com/",
+                                            "Origin": "https://cf-embed.play.hotmart.com"}}}
+try:
+    pr = json.loads(ler(REPO / DIR / "ytdl-presets.json", f"{DIR}/ytdl-presets.json") or "null")
+except json.JSONDecodeError:
+    pr = None
+checar(pr == ESP_PRESETS, "ytdl-presets = só hotmart com Referer e Origin")
+checar(isinstance(yt, dict) and "http_headers" not in yt, "cabeçalho da Hotmart fora do ytdl-options global")
 
 # --- playbook 04 ---
 play = (yaml.safe_load(ler(RAIZ / "playbooks/04-stack-management.yml", "playbooks/04-stack-management.yml")) or [{}])[0]
