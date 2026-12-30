@@ -36,11 +36,6 @@ imagens_pendentes_fabrica:
   - binwiederhier/ntfy:v2.38.3
   - grafana/loki:3.7.6
   - grafana/alloy:v1.18.1
-  # docker/_catalog/securo/swarm/compose.yml (04)
-  - ghcr.io/securo-finance/securo-backend:0.23.0
-  - ghcr.io/securo-finance/securo-frontend:0.23.0
-  - docker.io/library/redis:8.4.0-alpine
-  - docker.io/pgvector/pgvector:0.8.1-pg16
   # docker/_catalog/{cronicle,linkwarden,stirling-pdf,bytestash,it-tools} (05)
   - cronicle/edge:v1.14.5
   - postgres:18.0-bookworm

@@ -221,7 +221,7 @@ checar", aplicada ao campo individual de um template de reconciliação.
 │   │   ├── test_render.py  # Testa contra ansible-inventory e terraform fmt
 │   │   └── templates/      # Modelo do arquivo de respostas (.tmpl: não é YAML ainda)
 │   ├── ansible/            # Sistema operacional, cluster Swarm e stacks
-│   │   ├── requirements.yml    # Collections Galaxy (community.docker/general, ansible.posix)
+│   │   ├── requirements.yml    # Coleções fixadas por commit do GitHub (community.docker/general, ansible.posix)
 │   │   ├── inventories/        # Um diretório por ambiente — ver IaC/ansible/README.md
 │   │   │   ├── _common/        # Variáveis comuns a prod e dev (camada 1 de 3)
 │   │   │   │   └── opnsense.yml    # Constante de protocolo do OPNsense (HOME_NET, privateaddress) — não a rede deste lab
