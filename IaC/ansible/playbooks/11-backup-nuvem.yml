@@ -1,0 +1,51 @@
+---
+# =============================================================================
+# 11 - Backup C1 na nuvem: restic num repositório do Google Drive (rclone)
+# =============================================================================
+# C1 = o que não se reconstrói pelo IaC: o share homelab-local do NAS (vault,
+# tfstate, inventário local) e o banco do Securo no Swarm. Um repositório só
+# (dedup), um snapshot por host; só o NAS faz forget/prune e publica a métrica
+# homelab_backup_nuvem_ultimo_snapshot_timestamp{host} no textfile do
+# node_exporter, que alimenta os alertas BackupNuvemAtrasado/SemMetrica.
+#
+# Vars comuns em group_vars/all/20-backup-nuvem.yml. Segredos (vault): backup_nuvem_rclone_conf (remote `backup-nuvem`, escopo
+# drive.file, app OAuth "In production") e backup_nuvem_restic_password.
+#
+# Primeira vez, depois do apply: `restic init` uma vez, de um dos hosts.
+#   ansible-playbook playbooks/11-backup-nuvem.yml
+# =============================================================================
+
+- name: "11 - Backup C1 na nuvem: share homelab-local do NAS"
+  hosts: omv
+  become: true
+  vars:
+    backup_nuvem_modo: arquivos
+    backup_nuvem_horario: "03:30"
+  pre_tasks:
+    - name: Validar segredos do Vault do backup na nuvem
+      ansible.builtin.include_tasks: "../tasks/validate_vault.yml"
+      vars:
+        required_secrets:
+          - backup_nuvem_rclone_conf
+          - backup_nuvem_restic_password
+  tasks:
+    - name: Backup na nuvem
+      ansible.builtin.include_tasks: "../tasks/backup_nuvem.yml"
+
+- name: "11 - Backup C1 na nuvem: banco do Securo no manager do Swarm"
+  hosts: homelab_managers
+  become: true
+  vars:
+    backup_nuvem_modo: securo
+    backup_nuvem_horario: "02:30"
+    backup_nuvem_origem: securo_db
+  pre_tasks:
+    - name: Validar segredos do Vault do backup na nuvem
+      ansible.builtin.include_tasks: "../tasks/validate_vault.yml"
+      vars:
+        required_secrets:
+          - backup_nuvem_rclone_conf
+          - backup_nuvem_restic_password
+  tasks:
+    - name: Backup na nuvem
+      ansible.builtin.include_tasks: "../tasks/backup_nuvem.yml"

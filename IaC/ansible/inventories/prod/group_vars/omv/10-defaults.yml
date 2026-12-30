@@ -34,3 +34,9 @@ omv_data_filesystems:
     fstype: ext4
   - uuid: "00000000-0000-4000-8000-000000000002"
     fstype: ext4
+
+# Backup C1 na nuvem (playbooks/11-backup-nuvem.yml): o share homelab-local vai
+# para o restic só com o pool montado — sem ele, o caminho é uma pasta vazia
+# no disco do sistema e o snapshot sairia vazio.
+backup_nuvem_origem: /srv/mergerfs/DATA_NOCACHE/homelab-local
+backup_nuvem_mountpoint: /srv/mergerfs/DATA_NOCACHE

@@ -213,6 +213,22 @@ groups:
           summary: "CrowdSec detectou ataque em {{ $labels.instance }}"
           description: "O CrowdSec de {{ $labels.instance }} registrou {{ $value | printf \"%.0f\" }} alerta(s) local(is) nos últimos 10 minutos, fora a lista da comunidade. Veja com `cscli alerts list` no firewall."
 
+      # Pool sem SSD do NAS (mergerfs) desmontado: os shares ficam vazios e o backup
+      # do Proxmox e o backup-nuvem gravam fora dele ou falham. Ramo `up == 1 unless`
+      # (molde do WanTextfileParado): com o node_exporter fora, quem avisa é o AlvoFora.
+      # `role="nas"` em vez de `instance`: o `instance` é o hostname real.
+      - alert: NasPoolAusente
+        expr: |
+          (up{job="node_exporter", role="nas"} == 1)
+            unless on (instance)
+          node_filesystem_size_bytes{job="node_exporter", role="nas", mountpoint="/srv/mergerfs/DATA_NOCACHE"}
+        for: 5m
+        labels:
+          severity: critico
+        annotations:
+          summary: "Pool do NAS desmontado em {{ $labels.instance }}"
+          description: "O node_exporter de {{ $labels.instance }} responde, mas não há filesystem montado em /srv/mergerfs/DATA_NOCACHE: os shares e o backup do Proxmox gravam fora do pool ou falham."
+
   - name: alertas-avisos
     interval: 1m
     rules:
@@ -511,3 +527,29 @@ groups:
         annotations:
           summary: "Ruler do Loki com falha"
           description: "O ruler do Loki falha ao avaliar uma regra de log, ao entregar ao Alertmanager ou está sem o grupo seguranca-log carregado: os alertas de log (VLAN interna em porta de risco, falha de login) estão cegos."
+
+      # Backup C1 na nuvem (playbook 11-backup-nuvem): o NAS publica, por host, a hora
+      # do snapshot restic mais novo. Diário às 02:30 e 03:30; 30 h dá folga de um
+      # atraso sem esperar dois dias.
+      - alert: BackupNuvemAtrasado
+        expr: time() - homelab_backup_nuvem_ultimo_snapshot_timestamp > 30 * 3600
+        for: 15m
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Backup na nuvem atrasado: {{ $labels.host }}"
+          description: "O snapshot restic mais novo de {{ $labels.host }} no Google Drive tem mais de 30 horas. Veja `journalctl -u backup-nuvem` em {{ $labels.host }}."
+
+      # Sem a série, o BackupNuvemAtrasado não tem o que avaliar: o NAS nunca rodou o
+      # backup-nuvem ou o textfile sumiu. Com o node_exporter fora, é do AlvoFora.
+      - alert: BackupNuvemSemMetrica
+        expr: |
+          (up{job="node_exporter", role="nas"} == 1)
+            unless on (instance)
+          homelab_backup_nuvem_ultimo_snapshot_timestamp
+        for: 2h
+        labels:
+          severity: aviso
+        annotations:
+          summary: "Backup na nuvem sem métrica em {{ $labels.instance }}"
+          description: "O NAS responde, mas não publica homelab_backup_nuvem_ultimo_snapshot_timestamp há 2 horas: o backup-nuvem nunca rodou no NAS ou o textfile sumiu, e o BackupNuvemAtrasado está cego."

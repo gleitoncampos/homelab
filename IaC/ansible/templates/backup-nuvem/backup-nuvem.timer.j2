@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Backup C1 na nuvem, diário às {{ backup_nuvem_horario }}
+
+[Timer]
+OnCalendar=*-*-* {{ backup_nuvem_horario }}:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
