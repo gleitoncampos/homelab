@@ -5,7 +5,7 @@ services:
     image: ghcr.io/gleitoncampos/traefik:v3.7.23@sha256:8990d85bf39e3289f68569c24ca1d9675e573f759a8ee45ce3bc449d64c049fe
     # Rootless da fábrica: o grupo é o do docker no nó (socket e traefik/config);
     # o DOCKER_GID vem do stack_env, montado pelo 02-bootstrap-cluster.
-    user: "65532:${DOCKER_GID}"
+    user: "65532:${DOCKER_GID:?DOCKER_GID ausente}"
     command:
       - --api.insecure=false  #Enable the API dashboard access
       - --log.level=INFO

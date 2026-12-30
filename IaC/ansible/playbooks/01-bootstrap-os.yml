@@ -388,7 +388,8 @@
       when: traefik_acme_file.stat.exists
 
     # Recursivo: o banco e os arquivos que o Portainer como root já criou também
-    # passam ao 65532, antes de o 02 reimplantar a stack.
+    # passam ao 65532, antes de o 02 reimplantar a stack. `follow: false`: um
+    # symlink nos dados não leva dono e modo para fora da árvore.
     - name: Restringir ownership do diretório de dados do Portainer
       ansible.builtin.file:
         path: "{{ containers_base_dir }}/portainer"
@@ -397,6 +398,7 @@
         group: "65532"
         mode: '0700'
         recurse: true
+        follow: false
 
     # Ownership dedicado dos volumes de dados de monitoring/observabilidade,
     # no lugar do antigo workaround "chmod 777" que ainda aparece como

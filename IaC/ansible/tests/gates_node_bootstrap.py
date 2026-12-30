@@ -131,8 +131,8 @@ for arq in ("docker/portainer/swarm/compose.yml", "docker/traefik/swarm/compose.
 # com outro grupo e o Traefik perde as rotas em silêncio. O /data do Traefik e o
 # do Portainer têm de ser do 65532, senão o rerun do 01 devolve root.
 _tr = yaml.safe_load((_raiz_repo / "docker/traefik/swarm/compose.yml").read_text(encoding="utf-8"))
-checar(_tr["services"]["traefik"].get("user") == "65532:${DOCKER_GID}",
-       "compose do Traefik: user = 65532:${DOCKER_GID}")
+checar(_tr["services"]["traefik"].get("user") == "65532:${DOCKER_GID:?DOCKER_GID ausente}",
+       "compose do Traefik: user = 65532:${DOCKER_GID:?DOCKER_GID ausente}")
 _t02 = [t for p in yaml.safe_load((PB.parent / "02-bootstrap-cluster.yml").read_text(encoding="utf-8"))
         for t in (p.get("tasks") or [])]
 _sobe = next((i for i, t in enumerate(_t02) if str(t.get("name", "")).startswith("Subir a Stack do Traefik")), None)
@@ -152,6 +152,9 @@ for caminho, modo in (("traefik/data", "0700"), ("traefik/data/acme.json", "0600
            == ("65532", "65532", modo), f"01: {caminho} com dono 65532:65532 e modo {modo}")
     if caminho == "portainer":
         checar(bool(donas) and donas[0].get("recurse") is True, "01: ownership do portainer é recursivo")
+        # `follow` é true por padrão: um symlink nos dados levaria o dono para fora.
+        checar(bool(donas) and donas[0].get("follow") is False,
+               "01: ownership recursivo do portainer não segue symlink (follow: false)")
 checar(not any("portainer" in (t.get("loop") or []) for t in t01),
        "01: nenhum loop devolve o /data do Portainer ao system_user")
 
