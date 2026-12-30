@@ -9,6 +9,7 @@ existe para criar — `Permission denied` como gleiton (13/10/2026). Só
 import sys
 from pathlib import Path
 
+import jinja2
 import yaml
 
 PB = Path(__file__).resolve().parents[1] / "playbooks" / "00-node-bootstrap.yml"
@@ -152,7 +153,9 @@ checar(any("getent_group['docker'][1] | default('') | length > 0"
 _donos = {"prometheus/data": ("65534", "65534"), "grafana/data": ("472", "0"), "loki/data": ("10001", "10001"),
           "alloy/data": ("473", "473"), "alertmanager/data": ("65534", "65534"), "ntfy/data": ("65534", "65534")}
 _rec = next((t for t in _t03[:_sobe] if (t.get("ansible.builtin.file") or {}).get("recurse") is True), {})
-_achado = {i["path"]: (i["owner"], i["group"]) for i in _rec.get("loop") or []}
+_vars03 = yaml.safe_load((PB.parent / "03-stack-monitoring.yml").read_text(encoding="utf-8"))[1].get("vars") or {}
+checar(_rec.get("loop") == "{{ monitoring_dados }}", "03: o chown percorre monitoring_dados")
+_achado = {i["path"]: (i["owner"], i["group"]) for i in _vars03.get("monitoring_dados") or []}
 checar(_achado == _donos, f"03: dono recursivo dos dados antes do deploy (veio {_achado})")
 _f = _rec.get("ansible.builtin.file") or {}
 checar((_f.get("path"), _f.get("owner"), _f.get("group")) ==
@@ -162,6 +165,72 @@ _l01 = next((t.get("loop") for t in t01 if str(t.get("name", "")).startswith("Aj
 _achado = {i["path"]: (i["owner"], i["group"]) for i in _l01 or []}
 _esperado = {k: v for k, v in _donos.items() if k.split("/")[0] in ("prometheus", "grafana", "loki", "alloy")}
 checar(_achado == _esperado, f"01: mesmos donos do 03 (veio {_achado})")
+
+# Symlink plantado por um container em data/ entregaria um arquivo do host ao
+# uid dele no chown seguinte (que roda como root).
+checar(_f.get("follow") is False, "03: o chown recursivo não segue symlink (follow: false)")
+
+# Container antigo (root) no ar durante o chown devolve arquivo ao root, e o
+# novo cai em crash loop: parar antes, e provar depois do deploy.
+_ambiente = jinja2.Environment()
+_ambiente.filters["intersect"] = lambda a, b: [x for x in a if x in b]
+
+
+def _expr(texto, **ctx):
+    expr = str(texto).strip().removeprefix("{{").removesuffix("}}")
+    return _ambiente.compile_expression(expr)(**ctx)
+
+
+def _argv(t):
+    return (t.get("ansible.builtin.command") or {}).get("argv") or []
+
+
+_i_rec = _t03.index(_rec) if _rec else 0
+_para = next((t for t in _t03[:_i_rec] if _argv(t)[:3] == ["docker", "service", "scale"]), {})
+checar(_argv(_para)[3:] == ["{{ item }}=0"], "03: scale=0 antes do chown")
+_ls = next((t.get("register") for t in _t03[:_i_rec] if _argv(t)[:3] == ["docker", "service", "ls"]), None)
+for _no_ar, _quer in (([], []), (["monitoring_alloy", "monitoring_ntfy", "monitoring_loki"],
+                                 ["monitoring_alloy", "monitoring_ntfy"])):
+    _veio = _expr(_para["loop"], **{_ls: {"stdout_lines": _no_ar}}) if _para and _ls else None
+    checar(_veio == _quer, f"03: com {_no_ar or 'stack inexistente'} no ar, para {_quer} (veio {_veio})")
+
+# O `scale` volta antes de o container sair (visto em swarm local: `1/0`).
+_espera = next((t for t in _t03[:_i_rec] if _argv(t)[:3] == ["docker", "service", "ls"] and "until" in t), {})
+checar(_espera.get("loop") == _para.get("loop") is not None and "'0/0'" in str(_espera.get("until"))
+       and "failed_when" not in _espera and _t03.index(_espera) > _t03.index(_para),
+       "03: depois do scale=0, espera 0/0 antes do chown")
+
+_pos = _t03[_sobe + 1:]
+_find = next((t for t in _pos if _argv(t)[:1] == ["find"]), {})
+checar(_argv(_find)[1:] == ["/srv/containers/{{ item.path }}", "-ignore_readdir_race", "!", "-user",
+                            "{{ item.owner }}"] and _find.get("loop") == "{{ monitoring_dados }}",
+       "03: find pós-deploy por dado fora do uid, nos mesmos diretórios do chown")
+
+
+def _assert_de(marca):
+    """O `that` do assert pós-deploy que cita `marca`, avaliado com um contexto."""
+    that = next((a["that"] for t in _pos if (a := t.get("ansible.builtin.assert"))
+                 and marca in str(a.get("that"))), None)
+    return lambda **ctx: None if that is None else all(_expr(c, **ctx) for c in that)
+
+
+_reg = _find.get("register") or "_sem_find"
+_af = _assert_de(_reg)
+checar(_af(**{_reg: {"results": [{"stdout": ""}]}}) is True
+       and _af(**{_reg: {"results": [{"stdout": ""}, {"stdout": "/x/positions.yml"}]}}) is False,
+       "03: assert pós-deploy reprova arquivo fora do uid")
+
+_aa = _assert_de("_alloy_")
+
+
+def _alloy(replicas="1/1", antes="a", depois="a", replicas_depois="1/1"):
+    return _aa(_alloy_replicas={"stdout": replicas}, _alloy_task={"stdout": antes},
+               _alloy_replicas_depois={"stdout": replicas_depois}, _alloy_task_depois={"stdout": depois})
+
+
+checar(_alloy() is True and _alloy(replicas="0/1") is False and _alloy(replicas_depois="0/1") is False
+       and _alloy(depois="b") is False and _alloy(antes="", depois="") is False,
+       "03: assert pós-deploy exige o Alloy 1/1 e a mesma task depois da espera")
 
 # Deploy de stack tenta de novo: logo depois de a stack do Portainer mudar, os
 # agentes reiniciam e o do worker responde 500 ("unable to redirect request to

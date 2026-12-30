@@ -21,6 +21,15 @@
   become: true
   vars:
     portainer_url: "http://localhost:9000"
+    # Diretórios de dados e o uid:gid de cada imagem (o 01 usa os mesmos): o
+    # chown antes do deploy e a conferência depois percorrem a mesma lista.
+    monitoring_dados:
+      - { path: "prometheus/data", owner: "65534", group: "65534" }
+      - { path: "grafana/data", owner: "472", group: "0" }
+      - { path: "loki/data", owner: "10001", group: "10001" }
+      - { path: "alloy/data", owner: "473", group: "473" }
+      - { path: "alertmanager/data", owner: "65534", group: "65534" }
+      - { path: "ntfy/data", owner: "65534", group: "65534" }
   pre_tasks:
     - name: Consolidar qual nó Proxmox é o primário do NUT
       ansible.builtin.include_tasks: "../tasks/elect_nut_primary.yml"
@@ -190,10 +199,56 @@
         - /srv/containers/ntfy
         - /srv/containers/ntfy/data
 
+    # Alloy e ntfy antigos (root) no ar durante o chown devolvem arquivos ao
+    # root, e o container novo cai em crash loop. Parar antes; o deploy abaixo
+    # sobe de novo. Na primeira instalação não há serviço e nada é parado.
+    - name: Listar os serviços no ar
+      ansible.builtin.command:
+        argv:
+          - docker
+          - service
+          - ls
+          - --format
+          - '{{ "{{" }}.Name{{ "}}" }}'
+      register: _servicos_no_ar
+      changed_when: false
+      check_mode: false
+
+    - name: Parar o Alloy e o ntfy antes de trocar o dono dos dados
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv:
+          - docker
+          - service
+          - scale
+          - "{{ item }}=0"
+      loop: "{{ ['monitoring_alloy', 'monitoring_ntfy'] | intersect(_servicos_no_ar.stdout_lines) }}"
+      changed_when: true
+
+    # O `scale` volta com o container ainda saindo (`1/0`), e ele segue gravando.
+    - name: Esperar os containers antigos do Alloy e do ntfy saírem
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv:
+          - docker
+          - service
+          - ls
+          - --filter
+          - "name={{ item }}"
+          - --format
+          - '{{ "{{" }}.Replicas{{ "}}" }}'
+      loop: "{{ ['monitoring_alloy', 'monitoring_ntfy'] | intersect(_servicos_no_ar.stdout_lines) }}"
+      register: _replicas_zeradas
+      changed_when: false
+      until: _replicas_zeradas.stdout == '0/0'
+      retries: 24
+      delay: 5
+
     # As imagens da fábrica rodam sem root. Recursivo: banco e estado que a
     # versão como root já gravou também precisam trocar de dono. Dono errado não
-    # dá erro de deploy, só crash loop. Os números são os de cada imagem (o 01
-    # usa os mesmos); `u+rwX` só garante que o dono grava.
+    # dá erro de deploy, só crash loop. `u+rwX` só garante que o dono grava.
+    # ⚠️ `follow: false`: a task roda como root e os containers gravam em data/;
+    # seguindo symlink, um link plantado entregaria arquivo do host ao uid dele.
     - name: Ajustar o dono dos dados de monitoring para o uid das imagens
       ansible.builtin.file:
         path: "/srv/containers/{{ item.path }}"
@@ -202,13 +257,8 @@
         group: "{{ item.group }}"
         mode: u+rwX
         recurse: true
-      loop:
-        - { path: "prometheus/data", owner: "65534", group: "65534" }
-        - { path: "grafana/data", owner: "472", group: "0" }
-        - { path: "loki/data", owner: "10001", group: "10001" }
-        - { path: "alloy/data", owner: "473", group: "473" }
-        - { path: "alertmanager/data", owner: "65534", group: "65534" }
-        - { path: "ntfy/data", owner: "65534", group: "65534" }
+        follow: false
+      loop: "{{ monitoring_dados }}"
       loop_control:
         label: "{{ item.path }}"
 
@@ -413,6 +463,103 @@
           vazio): o compose implantado não monta as regras. Causa provável: o `main`
           do repositório remoto não tem o compose novo — faça o push do `main` e
           rode o playbook de novo. Sem isto, o Prometheus roda sem alerta e sem erro.
+        quiet: true
+
+    # Alloy sem leitura do próprio dado morre ao subir, e o deploy termina verde.
+    # `1/1` sozinho passa entre dois reinícios: a task tem de ser a mesma depois
+    # da espera (reinício no Swarm é task nova).
+    - name: Esperar o Alloy ficar 1/1
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv: &alloy_replicas
+          - docker
+          - service
+          - ls
+          - --filter
+          - name=monitoring_alloy
+          - --format
+          - '{{ "{{" }}.Replicas{{ "}}" }}'
+      register: _alloy_replicas
+      changed_when: false
+      failed_when: false
+      until: _alloy_replicas.stdout == '1/1'
+      retries: 24
+      delay: 5
+
+    - name: Ler a task corrente do Alloy
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv: &alloy_task
+          - docker
+          - service
+          - ps
+          - --quiet
+          - --filter
+          - desired-state=running
+          - monitoring_alloy
+      register: _alloy_task
+      changed_when: false
+      failed_when: false
+
+    - name: Esperar para ver se o Alloy reinicia
+      when: not ansible_check_mode
+      ansible.builtin.pause:
+        seconds: 30
+
+    - name: Ler de novo as réplicas do Alloy
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv: *alloy_replicas
+      register: _alloy_replicas_depois
+      changed_when: false
+      failed_when: false
+
+    - name: Ler de novo a task corrente do Alloy
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv: *alloy_task
+      register: _alloy_task_depois
+      changed_when: false
+      failed_when: false
+
+    - name: Conferir que o Alloy está 1/1 e não reiniciou
+      when: not ansible_check_mode
+      ansible.builtin.assert:
+        that:
+          - _alloy_replicas.stdout == '1/1'
+          - _alloy_replicas_depois.stdout == '1/1'
+          - _alloy_task.stdout | length > 0
+          - _alloy_task_depois.stdout == _alloy_task.stdout
+        fail_msg: >-
+          O monitoring_alloy não está 1/1 ou reiniciou: os logs dos containers não
+          chegam ao Loki. Veja `docker service logs monitoring_alloy`.
+        quiet: true
+
+    - name: Procurar dado de monitoring fora do uid da imagem
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv:
+          - find
+          - "/srv/containers/{{ item.path }}"
+          - -ignore_readdir_race
+          - "!"
+          - -user
+          - "{{ item.owner }}"
+      loop: "{{ monitoring_dados }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: _fora_do_dono
+      changed_when: false
+
+    - name: Conferir que os dados de monitoring são do uid de cada imagem
+      when: not ansible_check_mode
+      ansible.builtin.assert:
+        that:
+          - _fora_do_dono.results | map(attribute='stdout') | select | list | length == 0
+        fail_msg: >-
+          Arquivo de dado fora do uid da imagem:
+          {{ _fora_do_dono.results | map(attribute='stdout') | select | join(' ') }}.
+          Algum container antigo gravou durante a troca. Rode o playbook de novo.
         quiet: true
 
     - name: Exibir status do Monitoramento
