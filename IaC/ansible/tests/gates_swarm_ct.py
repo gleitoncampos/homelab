@@ -6,8 +6,9 @@ service for vip ... operation not permitted"): sem ele, o routing mesh e o VIP
 de serviço do Swarm não funcionam (13/10/2026). Os CTs seguiam o padrão do
 script de Docker do community-scripts (`var_unprivileged=1`), feito para Docker
 sem Swarm. Decisão: CT privilegiado — a opção "Privileged" do mesmo script —
-nos três (200/201 produção, 210 dev, que espelha a produção), 4 GB nos de
-produção e 2 vCPU no 200 (1 no 201). `keyctl=1` só em não privilegiado, igual ao community-scripts.
+nos três (200/201 produção, 210 dev, que espelha a produção). Recursos de
+30/12/2026 (plano D1): CT 200 com 6 GB, `cores 4` e `limit 2`; CT 201 com 8 GB,
+`cores 4`, `limit 3` e rootfs 48 GB. `keyctl=1` só em não privilegiado, igual ao community-scripts.
 """
 import re
 import sys
@@ -39,13 +40,15 @@ for nome in ("docker_swarm_node01", "docker_swarm_node02", "docker_dev_node"):
 # node01: `cores = 4` (todos os núcleos do host: cpuset 0-3, sem pinning) com `limit = 2`
 # (cpulimit). Com 1 core o CT ficava preso ao núcleo 0 e esperava CPU 37% do tempo com o
 # host ocioso; decisão de 05/12/2026, travada também pelo gates_cpu_pinning.py.
-# node02 segue com 1 vCPU, sem medição que peça mais.
+# node02: `cores 4` com `limit 3` e 8 GB desde 30/12/2026 (Noodle Gallery pede 4 cores e
+# 6–8 GB; plano D1). node01 sobe para 6 GB (paperless-ngx). Rootfs do node02: 48 GB.
 corpo = recurso("docker_swarm_node01")
 checar(re.search(r"cpu\s*\{[^}]*\bcores\s*=\s*4\b[^}]*\blimit\s*=\s*2\b", corpo, re.S) is not None, "docker_swarm_node01: cores 4 e cpulimit 2")
+checar(re.search(r"memory\s*\{[^}]*\bdedicated\s*=\s*6144\b", corpo, re.S) is not None, "docker_swarm_node01: 6 GB")
 corpo = recurso("docker_swarm_node02")
-checar(re.search(r"cpu\s*\{[^}]*\bcores\s*=\s*1\b", corpo, re.S) is not None, "docker_swarm_node02: 1 vCPU")
-for nome in ("docker_swarm_node01", "docker_swarm_node02"):
-    checar(re.search(r"memory\s*\{[^}]*\bdedicated\s*=\s*4096\b", recurso(nome), re.S) is not None, f"{nome}: 4 GB")
+checar(re.search(r"cpu\s*\{[^}]*\bcores\s*=\s*4\b[^}]*\blimit\s*=\s*3\b", corpo, re.S) is not None, "docker_swarm_node02: cores 4 e cpulimit 3")
+checar(re.search(r"memory\s*\{[^}]*\bdedicated\s*=\s*8192\b", corpo, re.S) is not None, "docker_swarm_node02: 8 GB")
+checar(re.search(r"disk\s*\{[^}]*\bsize\s*=\s*48\b", corpo, re.S) is not None, "docker_swarm_node02: rootfs 48 GB")
 
 checar("unprivileged: 1" in PB, "00-proxmox-setup só aplica keyctl em CT `unprivileged: 1`")
 
