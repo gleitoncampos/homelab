@@ -119,8 +119,8 @@ if mnt:
     mm = mnt[0]["ansible.posix.mount"]
     checar(str(mm.get("opts", "")).strip() ==
            "{{ 'ro,' if item.1.ro else '' }}credentials=/root/.smb-{{ item.1.user }},uid=1000,gid=1000,"
-           "file_mode=0664,dir_mode=2775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev",
-           "fstab: opções exatas (ro no share só leitura, uid/gid 1000, noauto, nofail, sem senha)")
+           "file_mode=0664,dir_mode=02775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev",
+           "fstab: opções exatas (ro no share só leitura, uid/gid 1000, dir_mode octal com 0, noauto, nofail, sem senha)")
     checar(mm.get("state") == "present" and mm.get("fstype") == "cifs"
            and mm.get("path") == "/mnt/nas-{{ item.1.share }}" and mm.get("src") == "//{{ nas_docs_host }}/{{ item.1.share }}",
            "fstab: cifs //host/<share> em /mnt/nas-<share>, só declarado")

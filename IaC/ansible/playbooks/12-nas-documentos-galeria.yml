@@ -135,13 +135,15 @@
     # `noauto`: quem monta é a unit com retentativa. SEM automount (travaria o
     # start do CT com o NAS mudo). uid/gid 1000 = USER das imagens; sem +100000
     # porque o CT é privilegiado. `ro` no CIFS do share só leitura.
+    # dir_mode com o 0 na frente: sem ele, o kernel (7.0) lê 2775 como decimal
+    # e monta com 05327 (o dono perde a leitura do diretório).
     - name: Declarar cada share no fstab do nó
       ansible.posix.mount:
         src: "//{{ nas_docs_host }}/{{ item.1.share }}"
         path: "/mnt/nas-{{ item.1.share }}"
         fstype: cifs
         opts: >-
-          {{ 'ro,' if item.1.ro else '' }}credentials=/root/.smb-{{ item.1.user }},uid=1000,gid=1000,file_mode=0664,dir_mode=2775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev
+          {{ 'ro,' if item.1.ro else '' }}credentials=/root/.smb-{{ item.1.user }},uid=1000,gid=1000,file_mode=0664,dir_mode=02775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev
         state: present
       loop: "{{ _meus | subelements('shares') }}"
       loop_control:
