@@ -116,6 +116,10 @@ for p in plays:
         checar("scf_agenda_ct_no_no.yml" in str(primeira.get("ansible.builtin.import_tasks", "")),
                f"play de nó '{p.get('tags')}' confere o CT antes de mutar")
 checar(any("Exigir cada mpN livre" in t.get("name", "") for t in tasks_no), "mpN só se livre")
+reboot = next((t for t in no.get("tasks") or [] if "pct reboot" in str(t)), {})
+checar("scf_agenda_fora_da_janela.yml" in str(reboot.get("block", ""))
+       and str(reboot.get("block", "")).index("fora_da_janela") < str(reboot.get("block", "")).index("pct reboot"),
+       "reboot do CT recusa a janela antes de reiniciar")
 for p in plays:
     # O play do ssh config (sem fatos) roda no mesmo run, depois do da chave.
     if p.get("hosts") != "scf_agenda" or p.get("gather_facts") is False:

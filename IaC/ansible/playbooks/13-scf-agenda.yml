@@ -324,13 +324,23 @@
       check_mode: false
 
     # mpN PENDENTE (CT ligado quando o pct set rodou): sem o reboot, o share não
-    # existe no CT. Só dispara na 1ª vez.
+    # existe no CT. Só dispara na 1ª vez, e nunca na janela da agenda (hora do nó).
     - name: Reiniciar o CT para os mpN pendentes valerem
-      ansible.builtin.command: "pct reboot {{ _scf.scf_agenda_vmid }}"
       when: >-
         scf_agenda_nas_shares | map(attribute='mp')
         | difference(_atual.stdout | regex_findall('(?m)^(mp\d+):')) | length > 0
-      changed_when: true
+      block:
+        - name: Ler a hora do nó
+          ansible.builtin.setup:
+            gather_subset: [min]
+            filter: [ansible_date_time]
+
+        - name: Recusar o reboot na janela da agenda
+          ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/scf_agenda_fora_da_janela.yml"
+
+        - name: Reiniciar o CT
+          ansible.builtin.command: "pct reboot {{ _scf.scf_agenda_vmid }}"
+          changed_when: true
 
 # -------------------------------------------------------- ssh: chave do CT --
 - name: "13 - CT da agenda: chave ssh do usuário da agenda"
@@ -389,6 +399,14 @@
           Sem a chave pública do CT (o play anterior não rodou) ou sem o
           ansible_host do CT em IPv4 no hosts.ini.
         quiet: true
+
+    # Recriar o CT gera chave nova: a anterior (mesmo comentário, outro valor) sai.
+    - name: Remover chave antiga do CT (mesmo comentário, outra chave)
+      ansible.builtin.lineinfile:
+        path: "~{{ ansible_user }}/.ssh/authorized_keys"
+        regexp: '^(?!.*{{ hostvars[_scf_host].scf_agenda_chave_publica.split()[1] | regex_escape }}).*\s{{ hostvars[_scf_host].scf_agenda_chave_publica.split()[2] | regex_escape }}$'
+        state: absent
+      when: hostvars[_scf_host].scf_agenda_chave_publica.split() | length > 2
 
     - name: Autorizar a chave do CT, só a partir do IP dele
       ansible.posix.authorized_key:
@@ -636,14 +654,24 @@
         mode: "0644"
       tags: [claude]
 
+    - name: Ler a versão do Claude antes do primeiro acesso
+      ansible.builtin.command:
+        argv: [env, -i, "HOME={{ _home }}", PATH=/usr/bin:/bin, claude, --version]
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+      register: _versao_antes
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [claude]
+
     # Idempotente: com a versão já instalada, não chama o npm.
     - name: Instalar o Claude na versão fixada (scf-primeiro-acesso, sem login)
       ansible.builtin.command:
         cmd: /usr/local/bin/scf-primeiro-acesso
       become: true
       become_user: "{{ scf_agenda_usuario }}"
-      register: _primeiro
-      changed_when: _primeiro.stdout is search('npm|instal', ignorecase=true)
+      changed_when: scf_agenda_claude_versao not in (_versao_antes.stdout | default(''))
       tags: [claude]
 
     - name: Conferir a versão do Claude pelo PATH do cron
@@ -660,16 +688,7 @@
     # --------------------------------------------------------------- cron --
     # O crontab do repo do feeder é a fonte (`crontab <arquivo>` substitui o do
     # usuário inteiro: o scf não tem outra linha).
-    - name: Instalar o crontab do feeder (agenda ligada)
-      ansible.builtin.command:
-        argv: [crontab, "{{ _repo }}/agenda/crontab"]
-      become: true
-      become_user: "{{ scf_agenda_usuario }}"
-      when: scf_agenda_ligada | bool
-      changed_when: true
-      tags: [cron]
-
-    - name: Ver se há crontab (agenda desligada)
+    - name: Ler o crontab em vigor
       ansible.builtin.command:
         argv: [crontab, -l]
       become: true
@@ -678,7 +697,24 @@
       changed_when: false
       failed_when: false
       check_mode: false
-      when: not (scf_agenda_ligada | bool)
+      tags: [cron]
+
+    - name: Ler o crontab do feeder
+      ansible.builtin.slurp:
+        src: "{{ _repo }}/agenda/crontab"
+      register: _cron_repo
+      when: scf_agenda_ligada | bool
+      tags: [cron]
+
+    - name: Instalar o crontab do feeder (agenda ligada, só se diferente)
+      ansible.builtin.command:
+        argv: [crontab, "{{ _repo }}/agenda/crontab"]
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+      when:
+        - scf_agenda_ligada | bool
+        - _cron.stdout | trim != (_cron_repo.content | b64decode | trim)
+      changed_when: true
       tags: [cron]
 
     - name: Remover o crontab (agenda desligada)
