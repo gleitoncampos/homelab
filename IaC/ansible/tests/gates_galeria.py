@@ -10,6 +10,9 @@ Trava o que, se mudar, quebra em silêncio:
 - o serviço de ML com o nome da URL padrão do servidor;
 - admin cadastrado pelo 04 depois do deploy, pela API de dentro do container,
   idempotente, com as credenciais do vault pelo stdin e no_log;
+- biblioteca externa da triagem garantida pelo 04 depois do admin, pela API,
+  idempotente: exclusões do plano, scan diário por cron, watch desligado,
+  credenciais pelo stdin e no_log;
 - só a parte da galeria tem a tag `galeria` (`--tags galeria` não redeploya
   outra stack).
 Os asserts do 04 são avaliados com o Jinja, como o Ansible avalia `that`.
@@ -222,6 +225,28 @@ checar(all(f"galeria_admin_{k}" in cs for k in ("email", "password", "name")) an
 fw = str(cad.get("failed_when"))
 checar("rc != 0" in fw and "'criado'" in fw and "'inicializado'" in fw and "'criado'" in str(cad.get("changed_when")),
        "04: cadastro falha fora de criado/inicializado e só muda ao criar")
+
+bib = next((t for t in depois if "/libraries" in str((modulo(t, "command") or {}).get("argv"))), {})
+ba = (modulo(bib, "command") or {}).get("argv") or []
+bjs = str(ba[-1]) if ba else ""
+bv = (bib.get("vars") or {}).get("_galeria_biblioteca_corpo") or {}
+checar(bool(bib) and bool(cad) and depois.index(cad) < depois.index(bib), "04: biblioteca garantida depois do cadastro do admin")
+checar(ba[:3] == ["docker", "exec", "-i"] and ba[4:6] == ["node", "-e"] and "127.0.0.1:2283" in bjs
+       and bib.get("delegate_to") == "{{ _galeria_nos | first }}", "04: biblioteca por docker exec no nó da galeria")
+checar(bv.get("biblioteca") == {"name": "triagem", "importPaths": ["/mnt/triagem"],
+                                "exclusionPatterns": ["**/@eaDir/**", "**/.*/**", "**/#recycle/**"]},
+       "04: biblioteca /mnt/triagem com as exclusões do plano")
+checar(bv.get("cron") == "0 0 * * *" and "cronExpression: i.cron" in bjs and "watch = { enabled: false }" in bjs
+       and "cfg.library.watch.enabled" in bjs, "04: scan diário por cron e watch desligado, corrigidos se diferirem")
+checar("x.importPaths.includes(" in bjs and bjs.index("x.importPaths.includes(") < bjs.index("'POST', '/libraries'")
+       and "'/scan'" in bjs and "'PUT', '/libraries/'" in bjs, "04: só cria a biblioteca se não houver uma no caminho; scan na criação")
+checar(str(bv.get("email")) == "{{ galeria_admin_email }}" and str(bv.get("password")) == "{{ galeria_admin_password }}"
+       and str((modulo(bib, "command") or {}).get("stdin")) == "{{ _galeria_biblioteca_corpo | to_json }}"
+       and not any("galeria_admin_" in str(x) for x in ba) and bib.get("no_log") is True,
+       "04: credenciais da biblioteca só pelo stdin, com no_log")
+bf = str(bib.get("failed_when"))
+checar("rc != 0" in bf and "(ok|mudou)" in bf and "^mudou" in str(bib.get("changed_when")),
+       "04: biblioteca falha fora de ok/mudou e só muda ao mudar")
 
 if falhas:
     print(f"\n{len(falhas)} falha(s)")

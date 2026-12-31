@@ -915,6 +915,71 @@
           failed_when: _galeria_admin.rc != 0 or (_galeria_admin.stdout | trim) not in ['criado', 'inicializado']
           no_log: true
 
+        # Biblioteca externa da triagem (só leitura no container): scan diário por cron,
+        # watch desligado (não funciona em share de rede). Cria, corrige exclusões e config
+        # só quando diferem; o primeiro scan sai na criação.
+        - name: Garantir a biblioteca externa da triagem e o scan diário na galeria
+          delegate_to: "{{ _galeria_nos | first }}"
+          ansible.builtin.command:
+            argv:
+              - docker
+              - exec
+              - -i
+              - "{{ _galeria_server_ctr.stdout_lines | first }}"
+              - node
+              - -e
+              - |
+                let s = '';
+                process.stdin.on('data', (d) => { s += d; }).on('end', async () => {
+                  const i = JSON.parse(s);
+                  const j = async (m, p, t, corpo) => {
+                    const r = await fetch('http://127.0.0.1:2283/api' + p, {
+                      method: m,
+                      headers: { 'content-type': 'application/json', ...(t ? { authorization: 'Bearer ' + t } : {}) },
+                      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+                    });
+                    if (!r.ok) { console.error(m + ' ' + p + ' HTTP ' + r.status); process.exit(1); }
+                    const x = await r.text();
+                    return x ? JSON.parse(x) : null;
+                  };
+                  const l = await j('POST', '/auth/login', null, { email: i.email, password: i.password });
+                  const t = l.accessToken;
+                  const mudou = [];
+                  const cfg = await j('GET', '/system-config', t);
+                  if (!cfg.library.scan.enabled || cfg.library.scan.cronExpression !== i.cron || cfg.library.watch.enabled) {
+                    cfg.library.scan = { enabled: true, cronExpression: i.cron };
+                    cfg.library.watch = { enabled: false };
+                    await j('PUT', '/system-config', t, cfg);
+                    mudou.push('config');
+                  }
+                  const libs = await j('GET', '/libraries', t);
+                  const lib = libs.find((x) => x.importPaths.includes(i.biblioteca.importPaths[0]));
+                  if (!lib) {
+                    const nova = await j('POST', '/libraries', t, { ownerId: l.userId, ...i.biblioteca });
+                    await j('POST', '/libraries/' + nova.id + '/scan', t);
+                    mudou.push('biblioteca');
+                  } else if (['name', 'importPaths', 'exclusionPatterns'].some((k) => JSON.stringify(lib[k]) !== JSON.stringify(i.biblioteca[k]))) {
+                    await j('PUT', '/libraries/' + lib.id, t, i.biblioteca);
+                    mudou.push('biblioteca');
+                  }
+                  await j('POST', '/auth/logout', t);
+                  console.log(mudou.length ? 'mudou ' + mudou.join(',') : 'ok');
+                });
+            stdin: "{{ _galeria_biblioteca_corpo | to_json }}"
+          vars:
+            _galeria_biblioteca_corpo:
+              email: "{{ galeria_admin_email }}"
+              password: "{{ galeria_admin_password }}"
+              cron: "0 0 * * *"
+              biblioteca:
+                name: triagem
+                importPaths: [/mnt/triagem]
+                exclusionPatterns: ["**/@eaDir/**", "**/.*/**", "**/#recycle/**"]
+          register: _galeria_biblioteca
+          changed_when: _galeria_biblioteca.stdout is search('^mudou')
+          failed_when: _galeria_biblioteca.rc != 0 or not (_galeria_biblioteca.stdout | trim) is search('^(ok|mudou)')
+          no_log: true
+
     - name: Exibir status da Gestão e Finanças
       ansible.builtin.debug:
         msg: "💼 Stack Securo (Finanças) cadastrada no Portainer!"

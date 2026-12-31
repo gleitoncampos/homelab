@@ -539,8 +539,10 @@ A galeria (Noodle Gallery) sobe pelo `04` (`--tags galeria` deploya só ela) e
 recusa o deploy se `/mnt/galeria` não for o share gravável ou `/mnt/triagem`
 não for o share só leitura. Depois do deploy o `04` cadastra o admin pela API
 se o servidor ainda não tiver um: login `galeria_admin_email`, senha
-`galeria_admin_password` e nome `galeria_admin_name`, todos do vault. A
-biblioteca externa (`/mnt/triagem`) é configurada pela interface.
+`galeria_admin_password` e nome `galeria_admin_name`, todos do vault. Em
+seguida garante a biblioteca externa `triagem` (`/mnt/triagem`, sem `@eaDir`,
+pastas ocultas e `#recycle`), o scan diário à meia-noite e o watch desligado;
+o primeiro scan sai quando a biblioteca é criada.
 
 ## Conferência
 

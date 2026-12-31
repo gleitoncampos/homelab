@@ -11,7 +11,8 @@
 # - O serviço de ML se chama immich-machine-learning porque é a URL padrão do
 #   servidor (http://immich-machine-learning:3003): sem configuração extra.
 # - Admin cadastrado pelo 04 depois do deploy, pela API, com credenciais do vault.
-# - Biblioteca externa (/mnt/triagem) é configurada pela web depois do admin.
+# - Biblioteca externa (/mnt/triagem), scan diário e watch desligado: o 04,
+#   pela API, depois do admin.
 # - Variáveis `${...}` vêm do playbook 04, sem padrão.
 
 x-no: &no
