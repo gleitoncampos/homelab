@@ -531,6 +531,53 @@ tests:
               summary: "Disco quase cheio em 192.0.2.20:9100"
               description: "O dispositivo /dev/sdb1 de 192.0.2.20:9100 está com 95% de uso."
 
+  # ------------------------------------------------------ MontagemNasAusente
+  - name: MontagemNasAusente dispara para share fora do CIFS ou sumido, só depois de 5 min
+    interval: 15s
+    input_series:
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.21:9100",device="//nas/documentos",fstype="cifs",mountpoint="/mnt/paperless"}'
+        values: "100x40"
+      # CIFS caiu no host: o mpN mostra o disco local por baixo.
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.22:9100",device="/dev/sda1",fstype="ext4",mountpoint="/mnt/galeria"}'
+        values: "100x40"
+      # CIFS de outro share não cobre os esperados.
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.22:9100",device="//nas/outro",fstype="cifs",mountpoint="/mnt/outro"}'
+        values: "100x40"
+      # /mnt/triagem não aparece em nó nenhum.
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: MontagemNasAusente
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MontagemNasAusente
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              mountpoint: /mnt/galeria
+            exp_annotations:
+              summary: "Share do NAS ausente em /mnt/galeria"
+              description: "Nenhum nó mostra /mnt/galeria montado por CIFS há mais de 5 minutos: o app grava no disco local ou está parado. Confira o mount no host PVE (findmnt -t cifs)."
+          - exp_labels:
+              severity: critico
+              mountpoint: /mnt/triagem
+            exp_annotations:
+              summary: "Share do NAS ausente em /mnt/triagem"
+              description: "Nenhum nó mostra /mnt/triagem montado por CIFS há mais de 5 minutos: o app grava no disco local ou está parado. Confira o mount no host PVE (findmnt -t cifs)."
+
+  - name: MontagemNasAusente quieto com os três shares em CIFS
+    interval: 15s
+    input_series:
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.21:9100",device="//nas/documentos",fstype="cifs",mountpoint="/mnt/paperless"}'
+        values: "100x40"
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.22:9100",device="//nas/galeria",fstype="cifs",mountpoint="/mnt/galeria"}'
+        values: "100x40"
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.22:9100",device="//nas/triagem",fstype="cifs",mountpoint="/mnt/triagem"}'
+        values: "100x40"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: MontagemNasAusente
+        exp_alerts: []
+
   - name: DiscoEnchendo dispara entre 80% e 90% (faixa do aviso) e não duplica o crítico
     interval: 1m
     input_series:

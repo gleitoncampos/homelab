@@ -142,6 +142,29 @@ groups:
           summary: "Disco quase cheio em {{ or $labels.nodename $labels.instance }}"
           description: "O dispositivo {{ $labels.device }} de {{ or $labels.nodename $labels.instance }} está com {{ $value | humanizePercentage }} de uso."
 
+      # Shares do NAS que o host PVE monta por CIFS e entrega ao CT por `mpN`
+      # (playbook 12-nas-documentos-galeria.yml). Sem o CIFS no host, o `mpN`
+      # cai no diretório vazio por baixo e o app grava no disco local: a série
+      # `fstype="cifs"` some. Lista fixa de propósito: cada ponto esperado vira uma
+      # série constante, e o `unless` deixa só o que não tem CIFS. Pega também
+      # node_exporter do nó fora (série some); aí o AlvoFora/NoDoSwarmSumiu já avisa.
+      # ⚠️ Share novo no 12, ponto novo aqui e no alertas_test.yml.
+      - alert: MontagemNasAusente
+        expr: |
+          (
+            label_replace(vector(1), "mountpoint", "/mnt/paperless", "", "")
+              or label_replace(vector(1), "mountpoint", "/mnt/galeria", "", "")
+              or label_replace(vector(1), "mountpoint", "/mnt/triagem", "", "")
+          )
+          unless on (mountpoint)
+          node_filesystem_size_bytes{job="node_exporter", fstype="cifs"}
+        for: 5m
+        labels:
+          severity: critico
+        annotations:
+          summary: "Share do NAS ausente em {{ $labels.mountpoint }}"
+          description: "Nenhum nó mostra {{ $labels.mountpoint }} montado por CIFS há mais de 5 minutos: o app grava no disco local ou está parado. Confira o mount no host PVE (findmnt -t cifs)."
+
       # Storages do PVE (job `pve`, `pve_disk_*`): só `local-lvm` (lvmthin, um por nó) e
       # `nas-backup` (CIFS COMPARTILHADO: os dois nós reportam o mesmo valor, então o
       # `max by (storage)` sem `instance` dá UM alerta só). A série de uso não tem
