@@ -1,101 +1,128 @@
-# To create the admi user, run
-# python3 manage.py createsuperuser
-# inside webserver container
+# paperless-ngx v3 — documentos com OCR em português.
+# Trava em IaC/ansible/tests/gates_paperless.py.
+#
+# - media/, consume/ e export/ são o share paperless do NAS: o
+#   12-nas-documentos-galeria.yml monta o CIFS no nó Proxmox e o entrega ao CT
+#   do node01 por mp0 em /mnt/paperless. Por isso tudo fica preso ao node01, e
+#   o 04 recusa o deploy se lá não houver o share.
+# - Banco, índice (data/) e broker no disco local do node01, em
+#   /srv/containers/paperless-ngx: banco e índice Tantivy não vão para CIFS.
+# - Imagens da fábrica, sem root. A do paperless já traz o tesseract-ocr-por
+#   (o PAPERLESS_OCR_LANGUAGES instalaria no boot, o que exige root).
+# - Sem tika/gotenberg (decisão D5): .docx e corpo de e-mail não entram.
+# - Sem superusuário criado aqui: com o banco vazio (nenhum usuário e nenhum
+#   documento, lixeira inclusa) o primeiro cadastro pela web vira superusuário.
+# - O inotify não vê mudança em CIFS: o consumer varre a pasta a cada 60 s.
+# - Variáveis `${...}` vêm do playbook 04, sem padrão.
+
+x-no: &no
+  mode: replicated
+  replicas: 1
+  placement:
+    constraints:
+      - node.hostname == docker-swarm-node01
+  restart_policy:
+    condition: on-failure
 
 services:
   broker:
-    image: docker.io/library/redis:8.2.2-alpine
+    image: ghcr.io/gleitoncampos/valkey:9.2.2-alpine-r10@sha256:9031f079b9cd96e5db86030c495c3d03a0498838a61d3828dcd7dd05a70b6b3c
     volumes:
-      - /srv/containers/paperless-ngx/redis-data:/data
+      - /srv/containers/paperless-ngx/broker:/data
+    networks: [paperless]
+    read_only: true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
     deploy:
-      placement:
-        constraints: [node.role == manager]
-    networks:
-      - paperless
-
-  gotenberg:
-    image: docker.io/gotenberg/gotenberg:8.35.0
-    deploy:
-      placement:
-        constraints: [node.role == manager]
-    networks:
-      - paperless
-
-    # The gotenberg chromium route is used to convert .eml files. We do not
-    # want to allow external content like tracking pixels or even javascript.
-    command:
-      - "gotenberg"
-      - "--chromium-disable-javascript=true"
-      - "--chromium-allow-list=file:///tmp/.*"
-
-  tika:
-    image: docker.io/apache/tika:3.2.3.0
-    deploy:
+      <<: *no
       resources:
         limits:
           cpus: '0.5'
-          memory: 500M
-      placement:
-        constraints: [node.role == manager]
-    networks:
-      - paperless
+          memory: 256M
+          pids: 64
 
   db:
-    image: docker.io/library/postgres:18.0-bookworm
-    volumes:
-      - /srv/containers/paperless-ngx/pgdata:/var/lib/postgresql/data
-    networks:
-      - paperless
-    deploy:
-      placement:
-        constraints: [node.role == manager]
+    image: ghcr.io/gleitoncampos/postgres:18.7-trixie-r10@sha256:3d34326e7f41fe4213b87455faebe3ea8ef4c948faf8346b326c5e2948ee1f46
     environment:
       POSTGRES_DB: paperless
       POSTGRES_USER: paperless
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD} #Define in portainer
-      TZ: America/Sao_Paulo
-
-  webserver:
-    image: ghcr.io/paperless-ngx/paperless-ngx:2.18.4
-    #ports:
-    #  - 8010:8000
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}"
+    # Postgres 18: PGDATA em /var/lib/postgresql/18/docker; o bind é a pasta-mãe.
     volumes:
-      - /srv/containers/paperless-ngx/webserver-data:/usr/src/paperless/data
-      - /srv/containers/paperless-ngx/webserver-media:/usr/src/paperless/media
-      - /srv/containers/paperless-ngx/webserver-export:/usr/src/paperless/export
-      - /srv/containers/paperless-ngx/webserver-consume:/usr/src/paperless/consume
-    environment:
-      USERMAP_UID: 1000
-      USERMAP_GID: 1000
-      PAPERLESS_REDIS: redis://tasks.broker:6379
-      PAPERLESS_DBHOST: tasks.db
-      PAPERLESS_TIKA_ENABLED: 1
-      PAPERLESS_TIKA_GOTENBERG_ENDPOINT: http://tasks.gotenberg:3000
-      PAPERLESS_TIKA_ENDPOINT: http://tasks.tika:9998
-      PAPERLESS_URL: https://${FQDN} #Define in Portainer
-      PAPERLESS_SECRET_KEY: ${PAPERLESS_SECRET_KEY} #Define in Portainer
-      PAPERLESS_TIME_ZONE: America/Sao_Paulo
-      PAPERLESS_DBPASS: ${POSTGRES_PASSWORD} #Define in Portainer
+      - /srv/containers/paperless-ngx/pgdata:/var/lib/postgresql
+    networks: [paperless]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paperless -d paperless"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      # O Swarm mata task unhealthy: o initdb da primeira subida não pode ser cortado.
+      start_period: 60s
     deploy:
+      <<: *no
       resources:
         limits:
-          cpus: '0.5'
-          memory: 1024M
-      placement:
-        constraints: [node.role == manager]
+          cpus: '1.0'
+          memory: 512M
+          pids: 128
+
+  webserver:
+    image: ghcr.io/gleitoncampos/paperless-ngx:3.6.3-r10@sha256:10e65547cef281ac79768a3bb43fb519ed33fa252ca8f0fc64273a9766a7451b
+    user: "1000:1000"
+    environment:
+      PAPERLESS_DBENGINE: postgresql
+      PAPERLESS_DBHOST: tasks.db
+      PAPERLESS_DBPASS: "${POSTGRES_PASSWORD}"
+      PAPERLESS_REDIS: redis://tasks.broker:6379
+      PAPERLESS_SECRET_KEY: "${PAPERLESS_SECRET_KEY}"
+      PAPERLESS_URL: "https://${FQDN}"
+      # Rede do Traefik: o IP do visitante vem no X-Forwarded-For.
+      PAPERLESS_TRUSTED_PROXIES: "${TRUSTED_PROXIES}"
+      PAPERLESS_TIME_ZONE: America/Sao_Paulo
+      PAPERLESS_OCR_LANGUAGE: por+eng
+      PAPERLESS_WEBSERVER_WORKERS: "1"
+      PAPERLESS_TASK_WORKERS: "1"
+      PAPERLESS_THREADS_PER_WORKER: "1"
+      PAPERLESS_CONSUMER_POLLING_INTERVAL: "60"
+      PAPERLESS_CONSUMER_RECURSIVE: "true"
+      PAPERLESS_CONSUMER_SUBDIRS_AS_TAGS: "true"
+    volumes:
+      - /srv/containers/paperless-ngx/data:/usr/src/paperless/data
+      - /mnt/paperless/media:/usr/src/paperless/media
+      - /mnt/paperless/consume:/usr/src/paperless/consume
+      - /mnt/paperless/export:/usr/src/paperless/export
+    networks: [traefik_public, paperless]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "2", "http://127.0.0.1:8000"]
+      interval: 30s
+      timeout: 10s
+      # Primeira subida roda as migrações antes de abrir a porta.
+      start_period: 180s
+      retries: 5
+    deploy:
+      <<: *no
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2048M
+          pids: 512
       labels:
         - "traefik.enable=true"
-        - "traefik.http.routers.paperless.rule=Host(\"${FQDN}\")" #Define in Portainer
+        - "traefik.http.routers.paperless.rule=Host(\"${FQDN}\")"
         - "traefik.http.routers.paperless.entrypoints=websecure"
         - "traefik.http.services.paperless.loadbalancer.server.port=8000"
         - "traefik.http.routers.paperless.service=paperless"
         - "traefik.http.routers.paperless.tls.certresolver=cloudflare"
-    networks:
-      - traefik_public
-      - paperless
+        - "traefik.http.routers.paperless.middlewares=rede-admin@file"
+
 networks:
   traefik_public:
     external: true
   paperless:
     driver: overlay
-    name: paperless

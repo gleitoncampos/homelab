@@ -20,9 +20,19 @@
     metube_no: docker-swarm-node02
     metube_dir: /srv/containers/metube
     metube_fila_mountpoint: /mnt/vibe-fila
+    # paperless: o nó é o literal da constraint do compose e o share é o destino
+    # do group_vars/proxmox (mp0 do 12); o gates_paperless confere os dois.
+    paperless_no: docker-swarm-node01
+    paperless_dir: /srv/containers/paperless-ngx
+    paperless_share_mountpoint: /mnt/paperless
   pre_tasks:
+    # `apply` leva a tag às tasks incluídas: sem ele, `--tags paperless` roda o
+    # include e pula tudo de dentro (ver 00-proxmox-setup.yml).
     - name: Validar segredos do Vault exigidos por este play
-      ansible.builtin.include_tasks: "../tasks/validate_vault.yml"
+      ansible.builtin.include_tasks:
+        file: "../tasks/validate_vault.yml"
+        apply:
+          tags: [always]
       vars:
         required_secrets:
           - portainer_admin_password
@@ -32,6 +42,9 @@
           - securo_agents_mcp_jwt_secret
           - securo_plugins_runner_token
           - securo_plugins_egress_secret
+          - paperless_secret_key
+          - paperless_postgres_password
+      tags: [always]
   tasks:
     # Backup antes de trocar de imagem, fail-closed: a migração 0.24–0.27 muda o
     # schema e o redis 8.12 grava RDB que o 8.4 não lê. Sem a cópia não há volta.
@@ -322,7 +335,11 @@
         label: "{{ item.path }}"
 
     - name: Fazer Login na API do Portainer
-      ansible.builtin.include_tasks: "../tasks/portainer_login.yml"
+      ansible.builtin.include_tasks:
+        file: "../tasks/portainer_login.yml"
+        apply:
+          tags: [always]
+      tags: [always]
 
     # SMTP_PORT nunca chega vazio (int no backend): `default(587, true)` cobre
     # ausente e "". OLLAMA_URL é "" de propósito (05/12/2026): o Securo roda sem IA,
@@ -554,6 +571,140 @@
         portainer_url: "http://localhost:9000"
         portainer_endpoint_id: "{{ endpoint_id }}"
       no_log: true
+
+    # paperless: share e binds no node01, alcançado como o nó do MeTube. Só esta
+    # parte tem tag: `--tags paperless` não toca Securo nem MeTube.
+    - name: Deploy do paperless-ngx
+      tags: [paperless]
+      block:
+        - name: Ler o endereço do nó do paperless
+          ansible.builtin.command:
+            argv:
+              - docker
+              - node
+              - inspect
+              - --format
+              - '{{ "{{" }}.Status.Addr{{ "}}" }}'
+              - "{{ paperless_no }}"
+          register: _paperless_node_addr
+          changed_when: false
+          check_mode: false
+
+        - name: Achar no inventário o nó do paperless
+          ansible.builtin.set_fact:
+            _paperless_nos: >-
+              {{ groups['homelab'] | default([]) | map('extract', hostvars) | selectattr('ansible_host', 'defined')
+              | selectattr('ansible_host', 'equalto', _paperless_node_addr.stdout | trim)
+              | map(attribute='inventory_hostname') | list }}
+
+        - name: Exigir o nó do paperless no inventário
+          ansible.builtin.assert:
+            that:
+              - _paperless_nos | length == 1
+            fail_msg: >-
+              Nó {{ paperless_no }} ({{ _paperless_node_addr.stdout | trim }}) sem host único no grupo homelab
+              (achados: {{ _paperless_nos }}): confira o ansible_host do nó.
+            quiet: true
+
+        # Mesma leitura da fila do MeTube: sem o mp0 dá rc 1; CT que subiu sem o
+        # NAS mostra o fs do host, não cifs.
+        - name: Ler o fstype do share paperless no nó
+          delegate_to: "{{ _paperless_nos | first }}"
+          ansible.builtin.command:
+            argv:
+              - findmnt
+              - -rn
+              - -o
+              - FSTYPE
+              - --mountpoint
+              - "{{ paperless_share_mountpoint }}"
+          register: _paperless_share
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Exigir o share paperless montado do NAS
+          ansible.builtin.assert:
+            that:
+              - _paperless_share.rc == 0
+              - _paperless_share.stdout | trim in ['cifs', 'smb3']
+            fail_msg: >-
+              {{ paperless_share_mountpoint }} no {{ paperless_no }} não é o share do NAS (rc={{ _paperless_share.rc }},
+              fstype='{{ _paperless_share.stdout | trim }}'): rode o 12-nas-documentos-galeria.yml; se o NAS
+              acabou de voltar, o CT pode precisar de `pct reboot` para enxergar o share.
+            quiet: true
+
+        # No share o dono e o modo vêm do mount (uid 1000, dir_mode 02775 do 12).
+        - name: Criar media, consume e export no share paperless
+          delegate_to: "{{ _paperless_nos | first }}"
+          ansible.builtin.file:
+            path: "{{ paperless_share_mountpoint }}/{{ item }}"
+            state: directory
+            owner: "1000"
+            group: "1000"
+            mode: '02775'
+          loop: [media, consume, export]
+
+        # Dono = USER de cada imagem da fábrica (paperless 1000, postgres 999, valkey 999:1000).
+        - name: Criar os binds locais do paperless no nó
+          delegate_to: "{{ _paperless_nos | first }}"
+          ansible.builtin.file:
+            path: "{{ paperless_dir }}/{{ item.path }}"
+            state: directory
+            owner: "{{ item.owner }}"
+            group: "{{ item.group }}"
+            mode: '0700'
+          loop:
+            - { path: data, owner: "1000", group: "1000" }
+            - { path: pgdata, owner: "999", group: "999" }
+            - { path: broker, owner: "999", group: "1000" }
+          loop_control:
+            label: "{{ item.path }}"
+
+        # O X-Forwarded-For só é aceito vindo da rede do Traefik; a sub-rede é
+        # lida do Swarm, não versionada.
+        - name: Ler a sub-rede da traefik_public
+          ansible.builtin.command:
+            argv:
+              - docker
+              - network
+              - inspect
+              - --format
+              - '{{ "{{" }}range .IPAM.Config{{ "}}" }}{{ "{{" }}.Subnet{{ "}}" }} {{ "{{" }}end{{ "}}" }}'
+              - traefik_public
+          register: _traefik_subnet
+          changed_when: false
+          check_mode: false
+
+        - name: Exigir a sub-rede da traefik_public
+          ansible.builtin.assert:
+            that:
+              - _traefik_subnet.stdout | trim | length > 0
+            fail_msg: traefik_public sem sub-rede no IPAM; o paperless não saberia em que proxy confiar.
+            quiet: true
+
+        - name: Deploy da Stack paperless
+          ansible.builtin.include_tasks:
+            file: "../tasks/portainer_stack.yml"
+            apply:
+              tags: [paperless]
+          vars:
+            stack_name: "paperless"
+            stack_repo_url: "{{ github_repo_url }}"
+            stack_repo_ref: "{{ github_repo_branch }}"
+            stack_compose_path: "docker/_catalog/paperless-ngx/swarm/compose.yml"
+            stack_env:
+              - name: "FQDN"
+                value: "{{ fqdn_paperless }}"
+              - name: "POSTGRES_PASSWORD"
+                value: "{{ paperless_postgres_password }}"
+              - name: "PAPERLESS_SECRET_KEY"
+                value: "{{ paperless_secret_key }}"
+              - name: "TRUSTED_PROXIES"
+                value: "{{ _traefik_subnet.stdout | trim | split(' ') | join(',') }}"
+            portainer_url: "http://localhost:9000"
+            portainer_endpoint_id: "{{ endpoint_id }}"
+          no_log: true
 
     - name: Exibir status da Gestão e Finanças
       ansible.builtin.debug:
