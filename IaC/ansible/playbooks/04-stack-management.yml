@@ -51,6 +51,11 @@
           - paperless_secret_key
           - paperless_postgres_password
           - galeria_db_password
+          - paperless_admin_user
+          - paperless_admin_password
+          - galeria_admin_email
+          - galeria_admin_name
+          - galeria_admin_password
       tags: [always]
   tasks:
     # Backup antes de trocar de imagem, fail-closed: a migração 0.24–0.27 muda o
@@ -690,6 +695,25 @@
             fail_msg: traefik_public sem sub-rede no IPAM; o paperless não saberia em que proxy confiar.
             quiet: true
 
+        # Docker secret é imutável e só o primeiro boot o lê: depois do
+        # superusuário criado, a senha vive no banco. Por isso só cria se faltar.
+        - name: Ler se existe o secret da senha do admin do paperless
+          ansible.builtin.command:
+            argv: [docker, secret, inspect, --format, '{{ "{{" }}.ID{{ "}}" }}', paperless_admin_password]
+          register: _paperless_admin_secret
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Criar o secret da senha do admin do paperless
+          ansible.builtin.command:
+            argv: [docker, secret, create, paperless_admin_password, "-"]
+            stdin: "{{ paperless_admin_password }}"
+            stdin_add_newline: false
+          when: _paperless_admin_secret.rc != 0
+          changed_when: true
+          no_log: true
+
         - name: Deploy da Stack paperless
           ansible.builtin.include_tasks:
             file: "../tasks/portainer_stack.yml"
@@ -707,6 +731,8 @@
                 value: "{{ paperless_postgres_password }}"
               - name: "PAPERLESS_SECRET_KEY"
                 value: "{{ paperless_secret_key }}"
+              - name: "ADMIN_USER"
+                value: "{{ paperless_admin_user }}"
               - name: "TRUSTED_PROXIES"
                 value: "{{ _traefik_subnet.stdout | trim | split(' ') | join(',') }}"
             portainer_url: "http://localhost:9000"
@@ -840,6 +866,53 @@
                 value: "{{ _galeria_traefik_subnet.stdout | trim | split(' ') | join(',') }}"
             portainer_url: "http://localhost:9000"
             portainer_endpoint_id: "{{ endpoint_id }}"
+          no_log: true
+
+        - name: Esperar o server da galeria saudável no nó
+          delegate_to: "{{ _galeria_nos | first }}"
+          ansible.builtin.command:
+            argv: [docker, ps, -q, --filter, label=com.docker.swarm.service.name=galeria_server, --filter, health=healthy]
+          register: _galeria_server_ctr
+          until: _galeria_server_ctr.stdout | trim | length > 0
+          retries: 40
+          delay: 15
+          changed_when: false
+          check_mode: false
+
+        # Cadastro inicial pela API de dentro do container (não depende da
+        # allowlist de onde o Ansible roda). Idempotente: com o servidor já
+        # inicializado não faz nada. Credenciais pelo stdin, fora do argv.
+        - name: Cadastrar o admin da galeria se o servidor ainda não tiver
+          delegate_to: "{{ _galeria_nos | first }}"
+          ansible.builtin.command:
+            argv:
+              - docker
+              - exec
+              - -i
+              - "{{ _galeria_server_ctr.stdout_lines | first }}"
+              - node
+              - -e
+              - |
+                let s = '';
+                process.stdin.on('data', (d) => { s += d; }).on('end', async () => {
+                  const b = 'http://127.0.0.1:2283/api';
+                  const c = await (await fetch(b + '/server/config')).json();
+                  if (c.isInitialized) { console.log('inicializado'); return; }
+                  const r = await fetch(b + '/auth/admin-sign-up', {
+                    method: 'POST', headers: { 'content-type': 'application/json' }, body: s,
+                  });
+                  if (r.status !== 201) { console.error('admin-sign-up HTTP ' + r.status); process.exit(1); }
+                  console.log('criado');
+                });
+            stdin: "{{ _galeria_admin_corpo | to_json }}"
+          vars:
+            _galeria_admin_corpo:
+              email: "{{ galeria_admin_email }}"
+              password: "{{ galeria_admin_password }}"
+              name: "{{ galeria_admin_name }}"
+          register: _galeria_admin
+          changed_when: _galeria_admin.stdout | trim == 'criado'
+          failed_when: _galeria_admin.rc != 0 or (_galeria_admin.stdout | trim) not in ['criado', 'inicializado']
           no_log: true
 
     - name: Exibir status da Gestão e Finanças

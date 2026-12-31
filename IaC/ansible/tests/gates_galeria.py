@@ -8,7 +8,8 @@ Trava o que, se mudar, quebra em silêncio:
 - a triagem entra só leitura no container e o 04 recusa o deploy se o mount
   não for cifs ro (e o da galeria cifs rw);
 - o serviço de ML com o nome da URL padrão do servidor;
-- nenhum admin automático: o primeiro acesso pela web cadastra o admin;
+- admin cadastrado pelo 04 depois do deploy, pela API de dentro do container,
+  idempotente, com as credenciais do vault pelo stdin e no_log;
 - só a parte da galeria tem a tag `galeria` (`--tags galeria` não redeploya
   outra stack).
 Os asserts do 04 são avaliados com o Jinja, como o Ansible avalia `that`.
@@ -140,7 +141,8 @@ checar(binds(svcs.get("redis") or {}) == {"/data": f"{local}/redis"}, "redis: da
 pre = play.get("pre_tasks") or []
 t04 = play.get("tasks") or []
 val = next((t for t in pre if "validate_vault.yml" in str(modulo(t, "include_tasks"))), {})
-checar("galeria_db_password" in ((val.get("vars") or {}).get("required_secrets") or []), "04: galeria_db_password no required_secrets")
+checar({"galeria_db_password", "galeria_admin_email", "galeria_admin_name", "galeria_admin_password"}
+       <= set((val.get("vars") or {}).get("required_secrets") or []), "04: segredos da galeria no required_secrets")
 
 blocos = [t for t in t04 if t.get("tags") == ["galeria"]]
 checar(len(blocos) == 1 and isinstance(blocos[0].get("block"), list), "04: um bloco com a tag galeria")
@@ -196,6 +198,30 @@ checar(all(t.get("delegate_to") == "{{ _galeria_nos | first }}" for t in [fm] + 
 
 inv = yaml.safe_load(ler(RAIZ / "inventories/_common/all.yml", "inventories/_common/all.yml")) or {}
 checar(inv.get("fqdn_galeria") == "galeria.{{ homelab_domain }}", "inventário: fqdn_galeria")
+
+depois = blk[blk.index(dep_t) + 1:] if dep_t in blk else []
+esp = next((t for t in depois if "health=healthy" in (modulo(t, "command") or {}).get("argv", [])), {})
+cad = next((t for t in depois if "/auth/admin-sign-up" in str((modulo(t, "command") or {}).get("argv"))), {})
+ca = (modulo(cad, "command") or {}).get("argv") or []
+checar(bool(esp) and esp.get("until") and esp.get("delegate_to") == "{{ _galeria_nos | first }}"
+       and "label=com.docker.swarm.service.name=galeria_server" in (modulo(esp, "command") or {}).get("argv", []),
+       "04: espera o server saudável no nó antes do cadastro")
+checar(bool(cad) and depois.index(esp) < depois.index(cad) if cad and esp else False, "04: cadastro do admin depois do deploy e da espera")
+js = str(ca[-1]) if ca else ""
+checar(ca[:3] == ["docker", "exec", "-i"] and ca[4:6] == ["node", "-e"] and "isInitialized" in js
+       and js.index("isInitialized") < js.index("/auth/admin-sign-up") and "127.0.0.1:2283" in js,
+       "04: cadastro por docker exec, só se o servidor não estiver inicializado")
+cv = (cad.get("vars") or {}).get("_galeria_admin_corpo") or {}
+cs = str((modulo(cad, "command") or {}).get("stdin"))
+checar(cs == "{{ _galeria_admin_corpo | to_json }}" and set(cv) == {"email", "password", "name"}
+       and all(str(cv.get(k)) == f"{{{{ galeria_admin_{k} }}}}" for k in cv), "04: corpo do cadastro = email, senha e nome do vault")
+cs += str(cv)
+checar(all(f"galeria_admin_{k}" in cs for k in ("email", "password", "name")) and not any("galeria_admin_" in str(a) for a in ca)
+       and cad.get("no_log") is True and cad.get("delegate_to") == "{{ _galeria_nos | first }}",
+       "04: credenciais do vault só pelo stdin, fora do argv, com no_log")
+fw = str(cad.get("failed_when"))
+checar("rc != 0" in fw and "'criado'" in fw and "'inicializado'" in fw and "'criado'" in str(cad.get("changed_when")),
+       "04: cadastro falha fora de criado/inicializado e só muda ao criar")
 
 if falhas:
     print(f"\n{len(falhas)} falha(s)")

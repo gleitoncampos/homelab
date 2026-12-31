@@ -530,15 +530,17 @@ ansible-playbook playbooks/12-nas-documentos-galeria.yml
 ```
 
 O paperless-ngx sobe pelo `04` (`--tags paperless` deploya só ele) e recusa o
-deploy sem o share montado. Não há superusuário por comando: com o banco vazio,
-o primeiro cadastro pela página de login vira o admin. Faça o cadastro antes
-de pôr qualquer arquivo em `consume/`; com um documento no banco o cadastro
-fecha.
+deploy sem o share montado. O superusuário nasce no primeiro boot:
+`paperless_admin_user` do vault, senha `paperless_admin_password` entregue por
+docker secret (`paperless_admin_password`, criado pelo `04` só se faltar). Trocar a
+senha depois é pela interface: o secret só vale para a criação.
 
 A galeria (Noodle Gallery) sobe pelo `04` (`--tags galeria` deploya só ela) e
 recusa o deploy se `/mnt/galeria` não for o share gravável ou `/mnt/triagem`
-não for o share só leitura. O admin nasce no primeiro acesso pela web; a
-biblioteca externa (`/mnt/triagem`) é configurada pela interface depois dele.
+não for o share só leitura. Depois do deploy o `04` cadastra o admin pela API
+se o servidor ainda não tiver um: login `galeria_admin_email`, senha
+`galeria_admin_password` e nome `galeria_admin_name`, todos do vault. A
+biblioteca externa (`/mnt/triagem`) é configurada pela interface.
 
 ## Conferência
 
