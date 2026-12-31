@@ -58,6 +58,8 @@ modules:
   # Serviço do próprio Swarm, sondado por dentro da overlay pelo nome do serviço
   # (`http://<stack>_<serviço>:<porta>`): sem TLS, que termina no Traefik. O gate
   # gates-monitoring só aceita este módulo com alvo nesse formato.
+  # Host: localhost porque o Django (paperless) recusa com 400 o Host com "_"
+  # (RFC 1034) e sempre aceita localhost; a galeria ignora o Host.
   http_interno:
     prober: http
     timeout: 10s
@@ -65,6 +67,8 @@ modules:
       preferred_ip_protocol: ip4
       ip_protocol_fallback: false
       follow_redirects: true
+      headers:
+        Host: localhost
 
   # API que exige chave: sem credencial ela responde 401, e isso É a API no ar
   # (DNS, TLS e aplicação respondendo). Sem seguir redirect, para medir o próprio
