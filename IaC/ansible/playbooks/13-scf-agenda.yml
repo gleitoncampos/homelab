@@ -18,7 +18,8 @@
 # Tags (uma de cada vez, um sim por tag):
 #   acesso    sshd, sudo e acl no CT (a imagem não traz) e a chave do root
 #   nas       shares NEW e gdrive no nó, mp0/mp1 e hookscript do CT
-#   ssh       chave do CT, autorizada no hulk e no node1 com from=<IP do CT>
+#   ssh       chave do CT no usuário scf-agenda do hulk e do node1 (from=,
+#             restrict, command= com o wrapper dos comandos da agenda)
 #   feeder    clones do feeder e do DarkHold, maquina.conf e imagens scf-*
 #   claude    versão do Claude em /etc/default/scf-agenda + scf-primeiro-acesso
 #   cron      crontab do feeder (scf_agenda_ligada) ou nenhum
@@ -377,10 +378,13 @@
         scf_agenda_chave_publica: "{{ _scf_pub.content | b64decode | trim }}"
 
 # ------------------------------------------- ssh: autorizar no hulk e node1 --
-# Só a pública, com from=<IP do CT>: a origem fica presa, os comandos não (o
-# escriba usa docker e sudo no hulk). Lê a chave de host de cada um para o
-# known_hosts do CT (sem confiar no primeiro contato).
-- name: "13 - hulk e node1: autorizar a chave do CT da agenda (from=)"
+# Usuário próprio (scf-agenda) em cada host, sem senha e sem sudo geral. A chave
+# do CT entra só nele, com from=<IP do CT>, restrict e command= apontando para
+# o wrapper, que executa só os comandos que o disparar-hulk.sh do feeder manda
+# (node1: hulk-wake; hulk: docker/nvidia-smi/keepalive do escriba). Quem tomar
+# o CT não ganha shell no hulk nem no node1. Lê a chave de host de cada um para
+# o known_hosts do CT (sem confiar no primeiro contato).
+- name: "13 - hulk e node1: usuário scf-agenda com a chave do CT presa ao wrapper"
   # Os mesmos hosts que o feeder chama de `hulk` e `node1` (ssh config abaixo).
   hosts: "gpu[0]:homelab_managers[0]"
   become: true
@@ -388,6 +392,8 @@
   tags: [ssh]
   vars:
     _scf_host: "{{ groups['scf_agenda'][0] }}"
+    _scf_papel: "{{ 'hulk' if inventory_hostname == groups['gpu'][0] else 'node1' }}"
+    _scf_usuario: "{{ hostvars[_scf_host].scf_agenda_ssh_usuario }}"
   tasks:
     - name: Exigir a chave pública do CT lida neste run
       ansible.builtin.assert:
@@ -395,24 +401,67 @@
           - hostvars[_scf_host].scf_agenda_chave_publica is defined
           - hostvars[_scf_host].scf_agenda_chave_publica is match('^ssh-ed25519 ')
           - hostvars[_scf_host].ansible_host | default('') is match('^[0-9.]+$')
+          - hostvars[_scf_host].scf_agenda_escriba_root is match('^/[A-Za-z0-9/._-]+$')
+          - hostvars[_scf_host].scf_agenda_escriba_imagem is match('^[a-z0-9./_-]+:[A-Za-z0-9._-]+$')
+          # O disparar-hulk.sh fixa esta pasta; outra faria o wrapper negar tudo.
+          - _scf_papel != 'hulk' or gpu_dir | default('') == '/srv/containers/gpu'
         fail_msg: >-
-          Sem a chave pública do CT (o play anterior não rodou) ou sem o
-          ansible_host do CT em IPv4 no hosts.ini.
+          Sem a chave pública do CT (o play anterior não rodou), sem o
+          ansible_host do CT em IPv4 no hosts.ini, escriba_root/imagem fora
+          do formato (vão literais no wrapper) ou gpu_dir do hulk diferente de
+          /srv/containers/gpu (fixo no feeder).
         quiet: true
 
-    # Recriar o CT gera chave nova: a anterior (mesmo comentário, outro valor) sai.
-    - name: Remover chave antiga do CT (mesmo comentário, outra chave)
+    # A versão anterior deste play punha a chave do CT no ansible_user (shell com
+    # sudo total). Sai de lá, inclusive a de um CT recriado (mesmo comentário).
+    - name: Remover a chave do CT do ansible_user
       ansible.builtin.lineinfile:
         path: "~{{ ansible_user }}/.ssh/authorized_keys"
-        regexp: '^(?!.*{{ hostvars[_scf_host].scf_agenda_chave_publica.split()[1] | regex_escape }}).*\s{{ hostvars[_scf_host].scf_agenda_chave_publica.split()[2] | regex_escape }}$'
+        regexp: '\sscf-agenda$'
         state: absent
-      when: hostvars[_scf_host].scf_agenda_chave_publica.split() | length > 2
 
-    - name: Autorizar a chave do CT, só a partir do IP dele
+    - name: Criar o usuário scf-agenda (sem senha; docker só no hulk)
+      ansible.builtin.user:
+        name: "{{ _scf_usuario }}"
+        system: true
+        shell: /bin/sh
+        create_home: true
+        groups: "{{ ['docker'] if _scf_papel == 'hulk' else [] }}"
+        append: true
+
+    - name: Instalar o wrapper dos comandos da agenda  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/scf_agenda/scf-agenda-ssh.sh.j2"
+        dest: /usr/local/sbin/scf-agenda-ssh
+        owner: root
+        group: root
+        mode: "0755"
+      vars:
+        scf_ssh_papel: "{{ _scf_papel }}"
+        scf_ssh_root: "{{ hostvars[_scf_host].scf_agenda_escriba_root }}"
+        scf_ssh_imagem: "{{ hostvars[_scf_host].scf_agenda_escriba_imagem }}"
+        scf_ssh_gpu_dir: "{{ gpu_dir | default('') }}"
+
+    # Só o keepalive do escriba: o monitor de ociosidade não desliga o hulk no meio.
+    - name: Sudo do scf-agenda só para o keepalive do escriba (hulk)
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/scf-agenda
+        content: |
+          Cmnd_Alias SCF_AGENDA = /usr/bin/touch /run/hulk-keepalive.escriba, /usr/bin/rm -f /run/hulk-keepalive.escriba
+          {{ _scf_usuario }} ALL=(root) NOPASSWD: SCF_AGENDA{# betterleaks:allow: alias do sudo #}
+        owner: root
+        group: root
+        mode: "0440"
+        validate: "visudo -cf %s"
+      when: _scf_papel == 'hulk'
+
+    # exclusive: o arquivo do scf-agenda tem só esta chave (recriar o CT troca).
+    - name: Autorizar a chave do CT no scf-agenda, presa ao IP e ao wrapper
       ansible.posix.authorized_key:
-        user: "{{ ansible_user }}"
+        user: "{{ _scf_usuario }}"
         key: "{{ hostvars[_scf_host].scf_agenda_chave_publica }}"
-        key_options: 'from="{{ hostvars[_scf_host].ansible_host }}",no-agent-forwarding,no-port-forwarding,no-X11-forwarding'
+        key_options: 'from="{{ hostvars[_scf_host].ansible_host }}",restrict,command="/usr/local/sbin/scf-agenda-ssh"'
+        exclusive: true
         state: present
 
     - name: Ler a chave de host ed25519
@@ -455,7 +504,7 @@
           {% for a in _alvos %}
           Host {{ a.alias }}
             HostName {{ hostvars[a.host].ansible_host }}
-            User {{ hostvars[a.host].ansible_user }}
+            User {{ scf_agenda_ssh_usuario }}
             IdentityFile ~/.ssh/id_ed25519
             IdentitiesOnly yes
             StrictHostKeyChecking yes
@@ -564,6 +613,7 @@
           export SCF_AGENDA_DADOS={{ _dados }}
           export SCF_AGENDA_RESUMO={{ scf_agenda_resumo }}
           export ESCRIBA_ROOT={{ scf_agenda_escriba_root }}
+          export ESCRIBA_IMAGEM={{ scf_agenda_escriba_imagem }}
           export SCF_VAULT={{ scf_agenda_vault }}
           export SCF_AGENDA_PROVIDER=claude
           export CLAUDE_CRED_HOST={{ _conf_dir }}/claude-redator

@@ -35,6 +35,12 @@ scf_agenda_raspagem: [generico, github]
 # Variáveis do maquina.conf (agenda/maquina.conf.exemplo do feeder). Caminhos
 # do NAS no CT: mp0 = /mnt/kamartaj (share NEW), mp1 = /mnt/gdrive-meu (Drive).
 scf_agenda_escriba_root: /mnt/kamartaj/vibe
+
+# Usuário do hulk e do node1 que recebe a chave do CT (from=, restrict,
+# command= /usr/local/sbin/scf-agenda-ssh). O wrapper fixa a raiz do escriba
+# acima e esta imagem: o docker run com outro valor é negado.
+scf_agenda_ssh_usuario: scf-agenda
+scf_agenda_escriba_imagem: "escriba:local"
 scf_agenda_resumo: TROCAR
 scf_agenda_vault: TROCAR
 scf_agenda_vault_origem: TROCAR
