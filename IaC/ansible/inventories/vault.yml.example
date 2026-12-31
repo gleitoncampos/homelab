@@ -84,6 +84,20 @@ cloudflare_api_token: "TROCAR-token-cloudflare"
 postgres_paperless_password: "TROCAR-openssl-rand-base64-32"
 # Assina sessões e tokens de reset do Django. Trocar invalida todas as sessões.
 paperless_secret_key: "TROCAR-openssl-rand-hex-32"
+# Senha do Postgres do paperless-ngx v3 (substitui postgres_paperless_password).
+paperless_postgres_password: "TROCAR-openssl-rand-base64-32"
+# Usuário SMB com que o host monta o share `paperless` do NAS (CIFS). Cadastre a
+# MESMA senha no usuário SMB do OMV.
+paperless_smb_password: "TROCAR-senha-do-usuario-smb-do-nas"
+# Usuário SMB só leitura do share `triagem` (biblioteca externa da galeria).
+# Mesma senha no OMV.
+triagem_ro_smb_password: "TROCAR-senha-do-usuario-smb-do-nas"
+
+# --- Noodle Gallery ---------------------------------------------------------
+galeria_db_password: "TROCAR-openssl-rand-base64-32"
+# Usuário SMB com que o host monta o share `galeria` do NAS (CIFS). Mesma senha
+# no OMV.
+galeria_smb_password: "TROCAR-senha-do-usuario-smb-do-nas"
 
 # --- Vikunja ----------------------------------------------------------------
 postgres_vikunja_password: "TROCAR-openssl-rand-base64-32"
