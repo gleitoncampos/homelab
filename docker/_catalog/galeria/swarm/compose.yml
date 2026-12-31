@@ -10,7 +10,7 @@
 # - Imagens da fábrica, sem root.
 # - O serviço de ML se chama immich-machine-learning porque é a URL padrão do
 #   servidor (http://immich-machine-learning:3003): sem configuração extra.
-# - Sem admin criado aqui: o primeiro acesso pela web cadastra o admin.
+# - Admin cadastrado pelo 04 depois do deploy, pela API, com credenciais do vault.
 # - Biblioteca externa (/mnt/triagem) é configurada pela web depois do admin.
 # - Variáveis `${...}` vêm do playbook 04, sem padrão.
 

@@ -6,7 +6,8 @@ Trava o que, se mudar, quebra em silêncio:
 - tudo no node01, o único nó com o share paperless (mp0 do 12); banco, índice e
   broker no disco local, media/consume/export no share;
 - OCR em português da imagem (sem PAPERLESS_OCR_LANGUAGES, que instala como root);
-- nenhum superusuário automático: o primeiro cadastro pela web vira o admin;
+- superusuário do init da imagem: usuário pelo env, senha só por docker secret
+  externo, criado pelo 04 do vault e sem newline;
 - o 04 confere o fstype do share antes de criar qualquer coisa e só a parte do
   paperless tem a tag `paperless` (`--tags paperless` não redeploya outra stack).
 Os asserts do 04 são avaliados com o Jinja, como o Ansible avalia `that`.
@@ -103,10 +104,14 @@ ESP_ENV = {"PAPERLESS_DBENGINE": "postgresql", "PAPERLESS_DBHOST": "tasks.db", "
            "PAPERLESS_TIME_ZONE": "America/Sao_Paulo", "PAPERLESS_OCR_LANGUAGE": "por+eng",
            "PAPERLESS_WEBSERVER_WORKERS": "1", "PAPERLESS_TASK_WORKERS": "1", "PAPERLESS_THREADS_PER_WORKER": "1",
            "PAPERLESS_CONSUMER_POLLING_INTERVAL": "60", "PAPERLESS_CONSUMER_RECURSIVE": "true",
-           "PAPERLESS_CONSUMER_SUBDIRS_AS_TAGS": "true"}
+           "PAPERLESS_CONSUMER_SUBDIRS_AS_TAGS": "true", "PAPERLESS_ADMIN_USER": "${ADMIN_USER}",
+           "PAPERLESS_ADMIN_PASSWORD_FILE": "/run/secrets/paperless_admin_password"}
 checar(env == ESP_ENV, f"webserver: environment (sobra/diverge: {sorted(set(env.items()) ^ set(ESP_ENV.items()))})")
-checar(not any(re.match(r"PAPERLESS_(ADMIN_|OCR_LANGUAGES|ACCOUNT_ALLOW_SIGNUPS)", k) for s in svcs.values() for k in s.get("environment") or {}),
-       "sem superusuário automático, sem OCR_LANGUAGES e sem cadastro aberto além do primeiro")
+checar(not any(re.match(r"PAPERLESS_(ADMIN_PASSWORD$|OCR_LANGUAGES|ACCOUNT_ALLOW_SIGNUPS)", k) for s in svcs.values() for k in s.get("environment") or {}),
+       "senha do admin só por arquivo, sem OCR_LANGUAGES e sem cadastro aberto")
+checar(w.get("secrets") == ["paperless_admin_password"] and all(not (svcs.get(n) or {}).get("secrets") for n in ("broker", "db"))
+       and compose.get("secrets") == {"paperless_admin_password": {"external": True}},
+       "webserver: secret externo paperless_admin_password, só nele")
 dbenv = {k: str(v) for k, v in ((svcs.get("db") or {}).get("environment") or {}).items()}
 checar(dbenv == {"POSTGRES_DB": "paperless", "POSTGRES_USER": "paperless", "POSTGRES_PASSWORD": "${POSTGRES_PASSWORD}"},
        "db: banco e usuário paperless, senha do 04")
@@ -137,7 +142,8 @@ for nome, t in (("validate_vault", val), ("portainer_login", login)):
     checar(t.get("tags") == ["always"] and isinstance(inc, dict) and (inc.get("apply") or {}).get("tags") == ["always"],
            f"04: {nome} com tag always no include e no apply (roda com --tags paperless)")
 req = (val.get("vars") or {}).get("required_secrets") or []
-checar({"paperless_secret_key", "paperless_postgres_password"} <= set(req), "04: segredos do paperless no required_secrets")
+checar({"paperless_secret_key", "paperless_postgres_password", "paperless_admin_user", "paperless_admin_password"} <= set(req),
+       "04: segredos do paperless no required_secrets")
 checar(not any("postgres_paperless_password" in str(t) for t in pre + t04), "04: nada usa o nome antigo postgres_paperless_password")
 
 blocos = [t for t in t04 if t.get("tags") == ["paperless"]]
@@ -157,11 +163,26 @@ checar(dv.get("stack_compose_path") == f"{DIR}/compose.yml" and dv.get("stack_re
        and dv.get("stack_repo_ref") == "{{ github_repo_branch }}", "04: compose, repo e ref do paperless")
 se = {e.get("name"): str(e.get("value")) for e in dv.get("stack_env") or []}
 checar(se.get("FQDN") == "{{ fqdn_paperless }}" and se.get("POSTGRES_PASSWORD") == "{{ paperless_postgres_password }}"
-       and se.get("PAPERLESS_SECRET_KEY") == "{{ paperless_secret_key }}" and "_traefik_subnet" in se.get("TRUSTED_PROXIES", ""),
+       and se.get("PAPERLESS_SECRET_KEY") == "{{ paperless_secret_key }}" and "_traefik_subnet" in se.get("TRUSTED_PROXIES", "")
+       and se.get("ADMIN_USER") == "{{ paperless_admin_user }}",
        f"04: stack_env FQDN, senhas do vault e sub-rede lida do Swarm (achado: {sorted(se)})")
 checar(set(se) == interp, f"04: stack_env = interpolações do compose ({sorted(set(se) ^ interp)})")
 
 antes = blk[:blk.index(dep_t)] if dep_t in blk else []
+sec = next((t for t in antes if (modulo(t, "command") or {}).get("argv", [])[:3] == ["docker", "secret", "create"]), {})
+sc = modulo(sec, "command") or {}
+sreg = next((t.get("register") for t in antes if (modulo(t, "command") or {}).get("argv", [])[:3] == ["docker", "secret", "inspect"]
+             and (modulo(t, "command") or {}).get("argv", [])[-1] == "paperless_admin_password" and t.get("failed_when") is False), None)
+
+
+def cria(rc):
+    return bool(sreg) and avalia(sec.get("when"), **{sreg: {"rc": rc}})
+
+
+checar(sc.get("argv") == ["docker", "secret", "create", "paperless_admin_password", "-"]
+       and sc.get("stdin") == "{{ paperless_admin_password }}" and sc.get("stdin_add_newline") is False and sec.get("no_log") is True,
+       "04: secret criado do vault pelo stdin, sem newline e com no_log, antes do deploy")
+checar(cria(1) and not cria(0), "04: secret só é criado se o inspect não achar (imutável, não recria)")
 fm = next((t for t in antes if (modulo(t, "command") or {}).get("argv", [None])[0] == "findmnt"), {})
 checar((modulo(fm, "command") or {}).get("argv") == ["findmnt", "-rn", "-o", "FSTYPE", "--mountpoint", "{{ paperless_share_mountpoint }}"]
        and fm.get("failed_when") is False, "04: findmnt --mountpoint do share antes do deploy")

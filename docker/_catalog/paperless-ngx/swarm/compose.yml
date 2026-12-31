@@ -10,8 +10,9 @@
 # - Imagens da fábrica, sem root. A do paperless já traz o tesseract-ocr-por
 #   (o PAPERLESS_OCR_LANGUAGES instalaria no boot, o que exige root).
 # - Sem tika/gotenberg (decisão D5): .docx e corpo de e-mail não entram.
-# - Sem superusuário criado aqui: com o banco vazio (nenhum usuário e nenhum
-#   documento, lixeira inclusa) o primeiro cadastro pela web vira superusuário.
+# - Superusuário criado no boot pelo init-superuser da imagem: usuário pelo env
+#   e senha pelo docker secret externo que o 04 cria do vault. Idempotente: não
+#   cria se o usuário ou qualquer superusuário já existe.
 # - O inotify não vê mudança em CIFS: o consumer varre a pasta a cada 60 s.
 # - Variáveis `${...}` vêm do playbook 04, sem padrão.
 
@@ -91,6 +92,9 @@ services:
       PAPERLESS_CONSUMER_POLLING_INTERVAL: "60"
       PAPERLESS_CONSUMER_RECURSIVE: "true"
       PAPERLESS_CONSUMER_SUBDIRS_AS_TAGS: "true"
+      PAPERLESS_ADMIN_USER: "${ADMIN_USER}"
+      PAPERLESS_ADMIN_PASSWORD_FILE: /run/secrets/paperless_admin_password
+    secrets: [paperless_admin_password]
     volumes:
       - /srv/containers/paperless-ngx/data:/usr/src/paperless/data
       - /mnt/paperless/media:/usr/src/paperless/media
@@ -126,3 +130,7 @@ networks:
     external: true
   paperless:
     driver: overlay
+
+secrets:
+  paperless_admin_password:
+    external: true

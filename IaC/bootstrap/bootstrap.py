@@ -107,6 +107,10 @@ GENERATED = [
     ("grafana_admin_password", "senha", True, "Grafana — admin"),
     ("paperless_postgres_password", "senha", False, ""),
     ("galeria_db_password", "senha", False, ""),
+    # Administradores do paperless e da galeria, criados pelo 04. Ficam só no
+    # vault (decisão do dono): não vão para o arquivo de credenciais.
+    ("paperless_admin_password", "senha", False, ""),
+    ("galeria_admin_password", "senha", False, ""),
     ("postgres_vikunja_password", "senha", False, ""),
     ("postgres_linkwarden_password", "senha", False, ""),
     ("paperless_secret_key", "hex", False, ""),
@@ -285,6 +289,8 @@ POR_AMBIENTE = {
     "cloudflare_api_token",
     "paperless_postgres_password",
     "galeria_db_password",
+    "paperless_admin_password",
+    "galeria_admin_password",
     "postgres_vikunja_password",
     "postgres_linkwarden_password",
     "portainer_admin_password",
@@ -1018,6 +1024,12 @@ def render_vault(env: str, resp: dict, seg: dict, ssh_pub: str) -> str:
         "unbound_host_overrides_extra: []",
         "",
         f"proxmox_alert_email: {resp['alerta_email']!r}",
+        "",
+        "# Administradores do paperless e da galeria (04): o usuário do sistema e o",
+        "# e-mail de alerta, que é o login da galeria.",
+        f"paperless_admin_user: {resp['ssh_user']!r}",
+        f"galeria_admin_email: {resp['alerta_email']!r}",
+        f"galeria_admin_name: {resp['ssh_user']!r}",
         "",
     ]
     return "\n".join(linhas)
