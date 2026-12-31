@@ -91,6 +91,7 @@ orca_arquivos_locais:
   - IaC/ansible/inventories/prod/group_vars/omv/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/orca/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/proxmox/99-local.yml
+  - IaC/ansible/inventories/prod/group_vars/scf_agenda/99-local.yml
   - IaC/ansible/inventories/prod/hosts.ini
   - IaC/bootstrap/CREDENCIAIS.local.txt
   - IaC/homelab.local.yml

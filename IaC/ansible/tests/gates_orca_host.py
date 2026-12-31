@@ -238,6 +238,12 @@ for arq in sorted((RAIZ / "playbooks").rglob("*.yml")):
         for secao in ("pre_tasks", "tasks", "post_tasks", "handlers"):
             for t in todas_tasks(play.get(secao)):
                 mod = t.get("ansible.posix.authorized_key") or t.get("authorized_key")
+                # Exceção única: a chave de serviço do CT da agenda no hulk e no
+                # node1 (13-scf-agenda.yml), presa por from= ao IP do CT. Não é
+                # acesso de administração; o gate da agenda trava o from=.
+                if (mod is not None and arq.name == "13-scf-agenda.yml"
+                        and "from=" in str(mod.get("key_options", ""))):
+                    continue
                 if mod is not None:
                     sites.append((arq.relative_to(RAIZ), t.get("name"), str(mod.get("key", ""))))
 checar(len(sites) >= 6, f"varredura achou os sites de authorized_key (veio {len(sites)})")
@@ -507,7 +513,8 @@ if trava and i_cfg is not None:
     checar(trava_de({}, {}, 200, cfg.format("x")) == "pula", "trava docker_ct: sem o grupo orca, nada a travar")
     checar(t_tr.get("tags") in ("docker_ct", ["docker_ct"]), "trava docker_ct: com a tag docker_ct (a invocação do guia)")
 # Lista local que omite o CT do Orca: ele fica sem nesting+keyctl, em silêncio.
-aviso = [(i, t) for i, t in enumerate(dct) if modulo(t, "debug") and "proxmox_docker_ctids is defined" in str(t.get("when"))]
+aviso = [(i, t) for i, t in enumerate(dct) if modulo(t, "debug") and "proxmox_docker_ctids is defined" in str(t.get("when"))
+         and "orca_vmid" in str(t.get("when"))]
 checar(len(aviso) == 1 and i_cfg is not None and aviso[0][0] < i_cfg,
        "00-proxmox-setup docker_ct: AVISO quando proxmox_docker_ctids omite o CT do Orca")
 if aviso:

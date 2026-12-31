@@ -1,0 +1,46 @@
+# CT da agenda do segundo-cerebro-feeder (CT LXC da imagem OCI scf-agenda).
+# CAMADA VERSIONADA.
+#
+# ⚠️ Sem dado real neste arquivo (repo público): hostname, VMID, commit do
+# feeder e caminhos do vault vivem no `99-local.yml` ao lado (gitignorado), que
+# carrega depois e sobrescreve. O 13 recusa TROCAR.
+#
+# FORA do grupo `homelab` de propósito, como o Orca e o Hermes: o
+# 01-bootstrap-os e o Swarm não se aplicam a ele.
+
+# Hostname e VMID: os mesmos `scf_agenda_hostname`/`scf_agenda_vm_id` do
+# terraform.tfvars (o 13 confere no pct config do nó).
+scf_agenda_hostname: TROCAR
+scf_agenda_vmid: TROCAR
+# Usuário da imagem (uid 1000 no CT = 101000 no nó, CT sem privilégio).
+scf_agenda_usuario: scf
+scf_agenda_uid_no_no: 101000
+
+# Versão do @anthropic-ai/claude-code instalada no primeiro acesso. Trocar aqui
+# e rodar a tag `claude` (o autoupdate é desligado na imagem).
+scf_agenda_claude_versao: "2.1.332"
+
+# false: a tag `cron` tira o crontab do usuário (nada roda; estado preservado).
+scf_agenda_ligada: false
+
+# Código do feeder: commit fixo, clonado do bare do NAS (sem data/ nem secrets/).
+scf_agenda_commit: TROCAR
+scf_agenda_feeder_origem: /mnt/kamartaj/git/segundo-cerebro-feeder.git
+scf_agenda_darkhold_origem: /mnt/kamartaj/git/DarkHold.git
+# Imagens do feeder construídas no CT (containers/build.sh <nome>) e as da
+# raspagem (raspagem/build.sh <fonte>).
+scf_agenda_containers: [curador, ordenador, copista, peregrino, explorador, redator]
+scf_agenda_raspagem: [generico, github]
+
+# Variáveis do maquina.conf (agenda/maquina.conf.exemplo do feeder). Caminhos
+# do NAS no CT: mp0 = /mnt/kamartaj (share NEW), mp1 = /mnt/gdrive-meu (Drive).
+scf_agenda_escriba_root: /mnt/kamartaj/vibe
+
+# Usuário do hulk e do node1 que recebe a chave do CT (from=, restrict,
+# command= /usr/local/sbin/scf-agenda-ssh). O wrapper fixa a raiz do escriba
+# acima e esta imagem: o docker run com outro valor é negado.
+scf_agenda_ssh_usuario: scf-agenda
+scf_agenda_escriba_imagem: "escriba:local"
+scf_agenda_resumo: TROCAR
+scf_agenda_vault: TROCAR
+scf_agenda_vault_origem: TROCAR

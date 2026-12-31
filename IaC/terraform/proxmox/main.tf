@@ -885,3 +885,89 @@ resource "proxmox_virtual_environment_container" "hermes_node" {
     ignore_changes = [started]
   }
 }
+
+# ------------------------------------------------------------------------------
+# CT da agenda do segundo-cerebro-feeder (scf-agenda)
+# ------------------------------------------------------------------------------
+# Não crítico: vai para o nó secundário. Nasce da imagem OCI da fábrica
+# (`ghcr.io/gleitoncampos/scf-agenda`, systemd como PID 1, dockerd e cron),
+# baixada pelo próprio PVE (`oci-registry-pull`) para o storage de arquivos.
+# Trocar o digest RECRIA o CT (rootfs, logins do Claude e estado): o SO é
+# atualizado no lugar pelo 13-scf-agenda.yml (tag `atualizar`); imagem nova só
+# na troca de base.
+resource "proxmox_oci_image" "scf_agenda" {
+  provider = proxmox.secondary
+
+  node_name    = var.proxmox_node_secondary
+  datastore_id = var.file_datastore_id
+  reference    = var.scf_agenda_imagem
+}
+
+resource "proxmox_virtual_environment_container" "scf_agenda" {
+  node_name = var.proxmox_node_secondary
+  provider  = proxmox.secondary
+  vm_id     = var.scf_agenda_vm_id
+
+  unprivileged = true
+
+  initialization {
+    hostname = var.scf_agenda_hostname
+
+    ip_config {
+      ipv4 {
+        address = var.scf_agenda_node_ip
+        gateway = var.swarm_gateway
+      }
+    }
+
+    dns {
+      domain  = var.guest_search_domain
+      servers = [var.swarm_gateway]
+    }
+
+    user_account {
+      keys = [var.ssh_public_key]
+    }
+  }
+
+  cpu {
+    cores = var.scf_agenda_cores
+  }
+
+  memory {
+    dedicated = var.scf_agenda_memory
+    swap      = var.scf_agenda_swap
+  }
+
+  network_interface {
+    name    = "eth0"
+    bridge  = var.network_bridge
+    vlan_id = var.vlan_homelab
+  }
+
+  disk {
+    datastore_id = var.vm_datastore_id
+    size         = var.scf_agenda_disk_size
+  }
+
+  operating_system {
+    template_file_id = proxmox_oci_image.scf_agenda.id
+    type             = "debian"
+  }
+
+  started = true
+
+  # Mesma ordem/tempo de desligamento dos CTs do nó secundário (ver CT 210).
+  startup {
+    order      = 3
+    down_delay = 30
+  }
+
+  # mp0/mp1 e hookscript: do 13-scf-agenda.yml (shares do NAS montados no nó).
+  # features (nesting+keyctl, para o dockerd): do 00-proxmox-setup --tags
+  # docker_ct, como no CT do Orca. `started`: um apply não religa o CT que
+  # alguém desligou de propósito.
+  lifecycle {
+    ignore_changes = [mount_point, hook_script_file_id, features, started]
+  }
+}

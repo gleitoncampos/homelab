@@ -1,0 +1,48 @@
+---
+# Plays de nó do 13-scf-agenda.yml: acha o CT da agenda neste nó e confere que
+# é ele antes de qualquer mutação. Espera `_scf` = hostvars do host do grupo
+# scf_agenda. Devolve `_cfg` (pct config). Nó sem o CT: encerra o host.
+- name: Exigir o grupo scf_agenda no inventário
+  ansible.builtin.assert:
+    that:
+      - groups['scf_agenda'] | default([]) | length > 0
+    fail_msg: o 13 lê VMID e hostname do grupo scf_agenda (hosts.ini)
+    quiet: true
+
+- name: Exigir hostname e VMID reais do CT (99-local.yml)
+  ansible.builtin.assert:
+    that:
+      - _scf.scf_agenda_hostname != 'TROCAR'
+      - _scf.scf_agenda_hostname is match('^[a-z0-9][a-z0-9-]*$')
+      - _scf.scf_agenda_vmid | string is match('^[0-9]+$')
+    fail_msg: >-
+      scf_agenda_hostname/scf_agenda_vmid ainda é TROCAR: defina em
+      group_vars/scf_agenda/99-local.yml (os mesmos do terraform.tfvars).
+    quiet: true
+
+# Os nós não são cluster: o .conf do CT só existe no nó dono.
+- name: Ver se o CT da agenda reside neste nó
+  ansible.builtin.stat:
+    path: "/etc/pve/lxc/{{ _scf.scf_agenda_vmid }}.conf"
+  register: _conf
+
+- name: Encerrar nos nós que não hospedam o CT
+  ansible.builtin.meta: end_host
+  when: not _conf.stat.exists
+
+- name: Ler a configuração do CT
+  ansible.builtin.command: "pct config {{ _scf.scf_agenda_vmid }}"
+  register: _cfg
+  changed_when: false
+  check_mode: false
+
+# O mesmo VMID pode ser outro CT em outro nó.
+- name: Exigir hostname esperado e CT sem privilégio (uid/gid deslocados)
+  ansible.builtin.assert:
+    that:
+      - _cfg.stdout is search('(?m)^hostname:\s*' ~ (_scf.scf_agenda_hostname | regex_escape) ~ '$')
+      - _cfg.stdout is search('(?m)^unprivileged:\s*1$')
+    fail_msg: >-
+      O CT {{ _scf.scf_agenda_vmid }} não tem o hostname {{ _scf.scf_agenda_hostname }}
+      ou é privilegiado: confira o 99-local.yml contra o terraform.tfvars.
+    quiet: true

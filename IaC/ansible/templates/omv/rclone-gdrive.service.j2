@@ -1,0 +1,30 @@
+# Google Drive montado por rclone sobre a pasta {{ omv_gdrive_share }} do pool,
+# exportada por SMB ao CT da agenda. Gerado pelo playbooks/00-omv-setup.yml.
+#
+# O token do Drive vive só em {{ omv_gdrive_rclone_conf }} (root, 0600), criado
+# à mão pelo dono com `rclone config`. `notify`: o rclone avisa o systemd só
+# depois de montar. Sem o mount, a pasta do pool fica imutável e o SMB recusa
+# gravação em vez de escrever no disco.
+[Unit]
+Description=Google Drive (rclone) em {{ omv_gdrive_dir }}
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor={{ omv_gdrive_dir | dirname }}
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/rclone mount {{ omv_gdrive_remote }},{{ omv_gdrive_remote_opcoes }}: {{ omv_gdrive_dir }} \
+  --config {{ omv_gdrive_rclone_conf }} \
+  --allow-other \
+  --uid {{ _uid }} --gid {{ _gid }} --umask 0007 \
+  --vfs-cache-mode full \
+  --cache-dir {{ omv_gdrive_cache_dir }} \
+  --vfs-cache-max-size {{ omv_gdrive_cache_max }} \
+  --log-level NOTICE
+ExecStop=/bin/fusermount3 -uz {{ omv_gdrive_dir }}
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
