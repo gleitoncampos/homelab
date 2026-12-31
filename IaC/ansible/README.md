@@ -69,7 +69,7 @@ ansible/
     ├── 01-bootstrap-os.yml       # Setup do SO, Docker CE, UFW, Fail2ban e diretórios /srv
     ├── 02-bootstrap-cluster.yml  # Swarm + Portainer Native + Traefik Ingress (Bootstrap Base)
     ├── 03-stack-monitoring.yml   # Deploy de Observabilidade (Grafana/Loki/Prometheus/Alloy/Alertmanager/ntfy)
-    ├── 04-stack-management.yml  # Deploy de Gestão & Finanças (Securo, MeTube)
+    ├── 04-stack-management.yml  # Deploy de Gestão & Finanças (Securo, MeTube, paperless-ngx; `--tags paperless` só ele)
     ├── 05-stack-utilities.yml   # Deploy de Utilitários (Cronicle/Linkwarden/Stirling-PDF/ByteStash/IT-Tools)
     ├── 06-backup.yml            # Backup agendado dos convidados do Proxmox que sustentam o Swarm
     ├── 07-nut-ups.yml           # Nobreak (NUT): driver no nó com o cabo USB, upsmon nos demais

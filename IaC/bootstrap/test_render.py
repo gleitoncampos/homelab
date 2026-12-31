@@ -93,7 +93,7 @@ print("  OK exporter do Proxmox: prometheus@pve com senha gerada, sem token")
 # prod e dev precisam ter senha de banco DIFERENTE (isolamento)
 p = yaml.safe_load(bs.render_vault("prod", resp, seg, pub))
 v = yaml.safe_load(bs.render_vault("dev", resp, seg, pub))
-assert p["postgres_paperless_password"] != v["postgres_paperless_password"], "prod e dev com a MESMA senha de banco"
+assert p["paperless_postgres_password"] != v["paperless_postgres_password"], "prod e dev com a MESMA senha de banco"
 print("  OK isolamento prod/dev: senhas de banco distintas")
 
 # Securo: cinco segredos gerados (hex, de máquina) e quatro externos opcionais.
@@ -234,7 +234,7 @@ print("  OK secret-patterns: 2 padroes, formato %%, regex casam")
 
 # 5) credenciais -> so as humanas, e nenhuma senha de banco
 cred = bs.render_credenciais(humanas)
-assert seg["postgres_paperless_password"] not in cred, "VAZOU senha de banco no arquivo de credenciais"
+assert seg["paperless_postgres_password"] not in cred, "VAZOU senha de banco no arquivo de credenciais"
 assert seg["portainer_admin_password"] in cred, "senha do Portainer deveria estar"
 print(f"  OK credenciais: {len(humanas)} humanas, nenhum segredo de maquina vazado")
 print("\n  TODOS OS RENDERS PASSARAM")

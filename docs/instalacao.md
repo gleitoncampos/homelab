@@ -529,6 +529,12 @@ usuários. Na 1ª vez reinicia cada CT (um nó por vez, `serial: 1`):
 ansible-playbook playbooks/12-nas-documentos-galeria.yml
 ```
 
+O paperless-ngx sobe pelo `04` (`--tags paperless` deploya só ele) e recusa o
+deploy sem o share montado. Não há superusuário por comando: com o banco vazio,
+o primeiro cadastro pela página de login vira o admin. Faça o cadastro antes
+de pôr qualquer arquivo em `consume/`; com um documento no banco o cadastro
+fecha.
+
 ## Conferência
 
 ```bash
@@ -555,6 +561,7 @@ isso restringe o **passo**. `--limit` restringe **hosts**, nunca playbooks:
 | stacks de observabilidade | `ansible-playbook playbooks/03-stack-monitoring.yml` | `homelab_managers` |
 | nobreak (NUT) | `ansible-playbook playbooks/07-nut-ups.yml` | `proxmox` |
 | stacks de gestão | `ansible-playbook playbooks/04-stack-management.yml` | `homelab_managers` |
+| só o paperless-ngx | `ansible-playbook playbooks/04-stack-management.yml --tags paperless` | `homelab_managers` |
 | stacks de utilitários | `ansible-playbook playbooks/05-stack-utilities.yml` | `homelab_managers` |
 | backup dos convidados | `ansible-playbook playbooks/06-backup.yml` | `proxmox` |
 | host de GPU | `ansible-playbook playbooks/08-gpu-host.yml --limit gpu,homelab_managers` | `gpu` |

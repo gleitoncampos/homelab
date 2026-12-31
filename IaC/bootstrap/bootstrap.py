@@ -105,7 +105,7 @@ def die(msg: str, *, hint: str = "") -> None:
 GENERATED = [
     ("portainer_admin_password", "senha", True, "Portainer — admin do cluster"),
     ("grafana_admin_password", "senha", True, "Grafana — admin"),
-    ("postgres_paperless_password", "senha", False, ""),
+    ("paperless_postgres_password", "senha", False, ""),
     ("postgres_vikunja_password", "senha", False, ""),
     ("postgres_linkwarden_password", "senha", False, ""),
     ("paperless_secret_key", "hex", False, ""),
@@ -282,7 +282,7 @@ MINIMO_ADMIN = 12
 # não o separa sozinho.
 POR_AMBIENTE = {
     "cloudflare_api_token",
-    "postgres_paperless_password",
+    "paperless_postgres_password",
     "postgres_vikunja_password",
     "postgres_linkwarden_password",
     "portainer_admin_password",
