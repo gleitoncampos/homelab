@@ -1,5 +1,5 @@
-# Nós Proxmox — CAMADA VERSIONADA. Só o que o 11-metube-nas.yml e o
-# 12-nas-documentos-galeria.yml consomem.
+# Nós Proxmox — CAMADA VERSIONADA. Só o que o 11-metube-nas.yml, o
+# 12-nas-documentos-galeria.yml e o 13-scf-agenda.yml consomem.
 #
 # ⚠️ Sem dado real neste arquivo (repo público): endereço do NAS e usuário SMB
 # vivem no `99-local.yml` ao lado (gitignorado), que carrega depois e
@@ -59,3 +59,21 @@ nas_docs_cts:
         mp: mp2
         destino: /mnt/triagem
         ro: true
+
+# --- 13: shares NEW e gdrive montados no nó e entregues ao CT da agenda -------
+# Mesmo NAS do MeTube. CT SEM privilégio: uid/gid 101000 no CIFS = scf (1000)
+# no CT. A origem do mpN fica sob /mnt/nas- (o hookscript espera esse prefixo).
+# `destino`: caminhos fixos no código do feeder.
+scf_agenda_nas_shares:
+  - share: NEW
+    origem: /mnt/nas-scf-new
+    user: "{{ metube_nas_user }}"
+    segredo: kamartaj_smb_password
+    mp: mp0
+    destino: /mnt/kamartaj
+  - share: gdrive
+    origem: /mnt/nas-scf-gdrive
+    user: scf-agenda
+    segredo: scf_agenda_smb_password
+    mp: mp1
+    destino: /mnt/gdrive-meu
