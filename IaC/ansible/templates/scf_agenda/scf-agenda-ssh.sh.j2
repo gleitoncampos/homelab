@@ -1,0 +1,73 @@
+#!/bin/bash
+# Gerado por Ansible (13-scf-agenda.yml). Comando forçado da chave do CT da
+# agenda (authorized_keys do usuário scf-agenda: from=, restrict, command=).
+# Só passam os comandos que o transcricao/hulk/disparar-hulk.sh do feeder manda
+# a este host ({{ scf_ssh_papel }}), comparados pela string inteira do
+# SSH_ORIGINAL_COMMAND; o resto sai com 126. Lista conferida contra o feeder
+# no commit 7bf3692: ao trocar scf_agenda_commit, reconferir os `ssh` do
+# disparar-hulk.sh (string mudada lá vira 126 aqui). Nada do pedido passa por shell:
+# cada caso executa um argv fixo. Negado vai ao syslog (tag scf-agenda-ssh).
+set -euo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+pedido="${SSH_ORIGINAL_COMMAND:-}"
+
+negar() {
+  local limpo="${pedido//[^[:print:]]/?}"
+  logger -t scf-agenda-ssh -- "negado: ${limpo:0:300}" 2>/dev/null || true
+  echo "scf-agenda-ssh: comando não permitido" >&2
+  exit 126
+}
+{% if scf_ssh_papel == 'node1' %}
+
+[ "$pedido" = "/usr/local/bin/hulk-wake" ] || negar
+exec /usr/local/bin/hulk-wake
+{% else %}
+
+R='{{ scf_ssh_root }}'
+IMAGEM='{{ scf_ssh_imagem }}'
+GPU='{{ scf_ssh_gpu_dir }}'
+KEEPALIVE=/run/hulk-keepalive.escriba
+{% raw %}
+PS_ESCRIBA="docker ps -a --filter name=^escriba\$ --format '{{.Names}}'"
+INSPECT_ESCRIBA="docker inspect -f '{{.State.Health.Status}}' escriba"
+{% endraw %}
+
+case "$pedido" in
+  "docker info") exec docker info ;;
+  "test -f $R/.vibe-root") exec test -f "$R/.vibe-root" ;;
+  "$PS_ESCRIBA") exec docker ps -a --filter 'name=^escriba$' --format '{{ '{{' }}.Names{{ '}}' }}' ;;
+  "$INSPECT_ESCRIBA") exec docker inspect -f '{{ '{{' }}.State.Health.Status{{ '}}' }}' escriba ;;
+  "docker stop -t 30 escriba") exec docker stop -t 30 escriba ;;
+  "docker rm -f escriba") exec docker rm -f escriba ;;
+  "sudo touch $KEEPALIVE") exec sudo -n /usr/bin/touch "$KEEPALIVE" ;;
+  "sudo rm -f $KEEPALIVE") exec sudo -n /usr/bin/rm -f "$KEEPALIVE" ;;
+  "nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits")
+    exec nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits ;;
+  "nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv")
+    exec nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv ;;
+esac
+
+# Serviços de transcrição que o disparo derruba para liberar a GPU (nunca o ollama).
+for t in speaches whisperasr whispercpp; do
+  case "$pedido" in
+    "cd $GPU/$t && docker compose ps -q") cd "$GPU/$t"; exec docker compose ps -q ;;
+    "cd $GPU/$t && docker compose down") cd "$GPU/$t"; exec docker compose down ;;
+  esac
+done
+
+# docker run do escriba: tudo fixo menos o id da rodada (<data>_<hora>-hulk).
+ANTES="docker run -d --rm --gpus all --name escriba --hostname escriba -e ESCRIBA_ROOT=$R -e ESCRIBA_RODADA_ID="
+DEPOIS=" -v $R:$R -v $R/app:/feeder:ro -v $GPU/whispercpp/modelos:/models:ro -v /tmp/escriba $IMAGEM"
+if [[ "$pedido" == "$ANTES"*"$DEPOIS" ]]; then
+  id="${pedido#"$ANTES"}"
+  id="${id%"$DEPOIS"}"
+  [[ "$id" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}-hulk$ ]] || negar
+  exec docker run -d --rm --gpus all --name escriba --hostname escriba \
+    -e ESCRIBA_ROOT="$R" -e ESCRIBA_RODADA_ID="$id" \
+    -v "$R:$R" -v "$R/app:/feeder:ro" -v "$GPU/whispercpp/modelos:/models:ro" -v /tmp/escriba \
+    "$IMAGEM"
+fi
+
+negar
+{% endif %}

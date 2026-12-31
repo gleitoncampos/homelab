@@ -139,6 +139,9 @@ GENERATED = [
     # 00-omv-setup.yml cria o usuário com ela e o 09-orca-host.yml a grava na
     # credencial do CIFS).
     ("homelab_local_smb_password", "senha", False, ""),
+    # Usuário SMB `scf-agenda` do OMV, dono do share gdrive (Drive montado pelo
+    # rclone no NAS); o 13-scf-agenda.yml monta o share com ela no nó do CT.
+    ("scf_agenda_smb_password", "senha", False, ""),
     # Usuários SMB dos shares `paperless`, `galeria` e `triagem` (este só
     # leitura). Mesmo molde: o 00-omv-setup.yml cria os usuários com elas e o
     # host que monta o share as grava na credencial do CIFS.
@@ -1254,6 +1257,7 @@ def render_tfvars(resp: dict, seg: dict, ssh_pub: str) -> str:
 
     orca = resp.get("orca") or {}
     hermes = resp.get("hermes") or {}
+    scf_agenda = resp.get("scf_agenda") or {}
 
     return f"""\
 # Gerado por IaC/bootstrap/bootstrap.py em {date.today().isoformat()}
@@ -1294,6 +1298,12 @@ hermes_node_ip         = "{ip("hermes")}"
 # CT do Hermes: mesma regra do Orca.
 hermes_vm_id           = {hermes.get("vmid", 0)}
 hermes_hostname        = "{hermes.get("hostname", "")}"
+# CT da agenda (13-scf-agenda.yml): mesma regra do Orca. A imagem (tag e digest
+# publicados pela fábrica) é preenchida à mão: sem ela, a validation falha.
+scf_agenda_node_ip     = "{ip("scf_agenda")}"
+scf_agenda_vm_id       = {scf_agenda.get("vmid", 0)}
+scf_agenda_hostname    = "{scf_agenda.get("hostname", "")}"
+scf_agenda_imagem      = ""
 swarm_gateway          = "{alvo["gateway"]}"
 """
 

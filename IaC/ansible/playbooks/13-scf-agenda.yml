@@ -1,0 +1,779 @@
+---
+# =============================================================================
+# 13 - CT da agenda do segundo-cerebro-feeder (imagem OCI scf-agenda, sem
+#      privilégio, nó secundário)
+# =============================================================================
+# FORA do site.yml DE PROPÓSITO: o CT não está no grupo `homelab`.
+#
+# Antes deste playbook, num CT novo: `terraform apply` e
+# `00-proxmox-setup.yml --tags docker_ct` (nesting+keyctl para o dockerd).
+# O Drive do NAS (share gdrive) é do 00-omv-setup.yml, com o login do rclone
+# feito pelo dono no NAS.
+#
+# Repo público: hostname, VMID, commit do feeder e caminhos do vault vivem no
+# group_vars/scf_agenda/99-local.yml; os defaults versionados são TROCAR. As
+# senhas SMB vêm do vault. O login do Claude é do dono, no primeiro acesso
+# (`su - scf`, `scf-primeiro-acesso` e os dois `claude auth login`).
+#
+# Tags (uma de cada vez, um sim por tag):
+#   acesso    sshd, sudo e acl no CT (a imagem não traz) e a chave do root
+#   nas       shares NEW e gdrive no nó, mp0/mp1 e hookscript do CT
+#   ssh       chave do CT no usuário scf-agenda do hulk e do node1 (from=,
+#             restrict, command= com o wrapper dos comandos da agenda)
+#   feeder    clones do feeder e do DarkHold, maquina.conf e imagens scf-*
+#   claude    versão do Claude em /etc/default/scf-agenda + scf-primeiro-acesso
+#   cron      crontab do feeder (scf_agenda_ligada) ou nenhum
+#   atualizar apt no lugar + feeder no commit fixado
+# As tags do CT recusam rodar na janela da agenda (23:00-06:00).
+# =============================================================================
+
+# ----------------------------------------------------------------- acesso --
+# A imagem da fábrica não traz sshd, sudo nem acl (Ansible: conexão e
+# become_user). Entram pelo nó, com `pct exec`, e ficam no CT (SO no lugar).
+- name: "13 - nó do CT da agenda: sshd, sudo, acl e chave do root no CT"
+  hosts: proxmox
+  become: true
+  serial: 1
+  gather_facts: false
+  tags: [acesso]
+  vars:
+    _scf: "{{ hostvars[groups['scf_agenda'][0]] }}"
+    _chaves: "{{ ([ssh_public_key] + (admin_chaves_extras | default([]))) | join('\n') ~ '\n' }}"
+  tasks:
+    - name: Achar e conferir o CT da agenda neste nó
+      ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/scf_agenda_ct_no_no.yml"
+
+    - name: Exigir o CT ligado
+      ansible.builtin.command: "pct status {{ _scf.scf_agenda_vmid }}"
+      register: _status
+      changed_when: false
+      failed_when: _status.stdout is not search('status:\s*running')
+      check_mode: false
+
+    - name: Ver se o CT já tem sshd, sudo e acl
+      ansible.builtin.command:
+        argv: [pct, exec, "{{ _scf.scf_agenda_vmid }}", --, dpkg-query, -W, -f, "${Status}\n", openssh-server, sudo, acl]
+      register: _pacotes
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Instalar sshd, sudo e acl no CT
+      ansible.builtin.command:
+        argv: [pct, exec, "{{ _scf.scf_agenda_vmid }}", --, sh, -c,
+               "apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends openssh-server sudo acl && systemctl enable --now ssh"]
+      when: _pacotes.rc != 0 or (_pacotes.stdout_lines | select('search', 'install ok installed') | list | length) != 3
+      changed_when: true
+
+    # Chaves públicas (não segredo): as mesmas do root dos outros CTs.
+    - name: Ler a authorized_keys do root no CT
+      ansible.builtin.command:
+        argv: [pct, exec, "{{ _scf.scf_agenda_vmid }}", --, cat, /root/.ssh/authorized_keys]
+      register: _ak
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Gravar a authorized_keys do root no CT
+      when: _ak.stdout ~ '\n' != _chaves
+      block:
+        - name: Preparar a authorized_keys no nó
+          ansible.builtin.copy:
+            dest: "/root/.scf-agenda-authorized_keys"
+            content: "{{ _chaves }}"
+            owner: root
+            group: root
+            mode: "0600"
+
+        - name: Criar a pasta .ssh do root no CT
+          ansible.builtin.command:
+            argv: [pct, exec, "{{ _scf.scf_agenda_vmid }}", --, install, -d, -m, "0700", /root/.ssh]
+          changed_when: true
+
+        - name: Enviar a authorized_keys ao CT
+          ansible.builtin.command:
+            argv: [pct, push, "{{ _scf.scf_agenda_vmid }}", /root/.scf-agenda-authorized_keys, /root/.ssh/authorized_keys, --perms, "0600"]
+          changed_when: true
+
+# -------------------------------------------------------------------- nas --
+- name: "13 - nó do CT da agenda: shares NEW e gdrive montados no host e entregues ao CT (mpN)"
+  hosts: proxmox
+  become: true
+  serial: 1
+  gather_facts: false
+  tags: [nas]
+  vars:
+    _hook_espera_s: 300
+    _hookscript: scf-agenda-pre-start.sh
+    _scf: "{{ hostvars[groups['scf_agenda'][0]] }}"
+  pre_tasks:
+    - name: Achar e conferir o CT da agenda neste nó
+      ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/scf_agenda_ct_no_no.yml"
+
+    - name: Exigir o endereço e o usuário do NAS (group_vars/proxmox/99-local.yml)
+      ansible.builtin.assert:
+        that:
+          - metube_nas_host != 'TROCAR'
+          - metube_nas_user != 'TROCAR'
+        fail_msg: metube_nas_host/metube_nas_user ainda é TROCAR.
+        quiet: true
+
+    - name: Validar segredos do Vault exigidos por este play
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../tasks/validate_vault.yml"
+        apply:
+          tags: [nas]
+      tags: [nas]
+      vars:
+        required_secrets:
+          - kamartaj_smb_password
+          - scf_agenda_smb_password
+
+  tasks:
+    - name: Instalar o cliente CIFS
+      ansible.builtin.apt:
+        name: cifs-utils
+        state: present
+
+    # `no_log` e `diff: false`: a senha não pode aparecer na saída nem no --diff.
+    # Mesmo arquivo e mesmo conteúdo do 11/12 quando o usuário coincide.
+    - name: Gravar a credencial de cada share (root, 0600)
+      ansible.builtin.copy:
+        dest: "/root/.smb-{{ item.user }}"
+        content: |
+          username={{ item.user }}
+          password={{ lookup('ansible.builtin.vars', item.segredo) }}
+        owner: root
+        group: root
+        mode: "0600"
+      loop: "{{ scf_agenda_nas_shares }}"
+      no_log: true
+      diff: false
+
+    # findmnt (só mountinfo, sem stat): não trava num CIFS pendurado.
+    - name: Ver se cada share já está montado no nó
+      ansible.builtin.command: "findmnt -rn --mountpoint {{ item.origem }}"
+      loop: "{{ scf_agenda_nas_shares }}"
+      loop_control:
+        label: "{{ item.share }}"
+      register: _montado
+      changed_when: false
+      failed_when: _montado.rc not in [0, 1]
+      check_mode: false
+
+    # Imutável (+i) enquanto desmontado: é a origem do mpN, e sem NAS o CT sobe
+    # com ele; gravar ali falha em vez de encher o disco do nó.
+    - name: Criar o ponto de montagem no nó, imutável enquanto desmontado
+      ansible.builtin.file:
+        path: "{{ item.item.origem }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+        attributes: "+i"
+      loop: "{{ _montado.results }}"
+      loop_control:
+        label: "{{ item.item.share }}"
+      when: item.rc != 0
+
+    # `noauto`: quem monta é a unit com retentativa. uid/gid 101000 = scf no CT
+    # sem privilégio. dir_mode com o 0 na frente (o kernel 7.0 lê 2775 como
+    # decimal).
+    - name: Declarar cada share no fstab do nó
+      ansible.posix.mount:
+        src: "//{{ metube_nas_host }}/{{ item.share }}"
+        path: "{{ item.origem }}"
+        fstype: cifs
+        opts: >-
+          credentials=/root/.smb-{{ item.user }},uid={{ _scf.scf_agenda_uid_no_no }},gid={{ _scf.scf_agenda_uid_no_no }},file_mode=0664,dir_mode=02775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev
+        state: present
+      loop: "{{ scf_agenda_nas_shares }}"
+      loop_control:
+        label: "{{ item.share }}"
+
+    - name: Instalar a unit que monta cada share com retentativa  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/nas/nas-share-mount.service.j2"
+        dest: "/etc/systemd/system/{{ item.origem | basename }}-mount.service"
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        _share: "{{ item.origem | basename | regex_replace('^nas-', '') }}"
+        _dir: "{{ item.origem }}"
+        _vmid: "{{ _scf.scf_agenda_vmid }}"
+        _mp: "{{ item.mp }}"
+      loop: "{{ scf_agenda_nas_shares }}"
+      loop_control:
+        label: "{{ item.share }}"
+
+    - name: Habilitar a montagem de cada share
+      ansible.builtin.systemd:
+        name: "{{ item.origem | basename }}-mount.service"
+        enabled: true
+        daemon_reload: true
+      loop: "{{ scf_agenda_nas_shares }}"
+      loop_control:
+        label: "{{ item.share }}"
+      when: not ansible_check_mode
+
+    - name: Iniciar a montagem de cada share (só se desmontado)
+      ansible.builtin.systemd:
+        name: "{{ item.item.origem | basename }}-mount.service"
+        state: started
+      loop: "{{ _montado.results }}"
+      loop_control:
+        label: "{{ item.item.share }}"
+      when: item.rc != 0 and not ansible_check_mode
+
+    - name: Esperar cada share montado no nó
+      ansible.builtin.command: "findmnt -rn --mountpoint {{ item.origem }}"
+      loop: "{{ scf_agenda_nas_shares }}"
+      loop_control:
+        label: "{{ item.share }}"
+      register: _agora
+      until: _agora.rc == 0
+      retries: 20
+      delay: 3
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Exigir cada share montado no nó
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+        fail_msg: >-
+          {{ item.item.origem }} não montou em 60 s (journalctl -u
+          {{ item.item.origem | basename }}-mount): confira o NAS, o share e o usuário.
+        quiet: true
+      loop: "{{ _agora.results }}"
+      loop_control:
+        label: "{{ item.item.share }}"
+      when: not ansible_check_mode
+
+    # mpN pelo root do nó (o main.tf ignora `mount_point`). Só grava se livre;
+    # um mpN diferente é de outra pessoa, e falha em vez de sobrescrever.
+    - name: Exigir cada mpN livre ou já apontando para o share
+      ansible.builtin.assert:
+        that: >-
+          not (_cfg.stdout is search('(?m)^' ~ item.mp ~ ': '))
+          or (_cfg.stdout is search('(?m)^' ~ item.mp ~ ': ' ~ ((item.origem ~ ',mp=' ~ item.destino) | regex_escape) ~ '$'))
+        fail_msg: "O CT {{ _scf.scf_agenda_vmid }} já tem outro {{ item.mp }}; não sobrescrevo."
+        quiet: true
+      loop: "{{ scf_agenda_nas_shares }}"
+      loop_control:
+        label: "{{ item.mp }}"
+
+    - name: Entregar cada share ao CT por bind mount (mpN)
+      ansible.builtin.command: >-
+        pct set {{ _scf.scf_agenda_vmid }} -{{ item.mp }} {{ item.origem }},mp={{ item.destino }}
+      when: not (_cfg.stdout is search('(?m)^' ~ item.mp ~ ':\s'))
+      changed_when: true
+      loop: "{{ scf_agenda_nas_shares }}"
+      loop_control:
+        label: "{{ item.mp }}"
+
+    # Hookscript: o pre-start espera os shares montados no nó, com teto. Mesmo
+    # template do 11/12; o storage.cfg é do 00-proxmox-setup.
+    - name: Ler os storages que aceitam snippets
+      ansible.builtin.command: pvesm status --content snippets
+      register: _snippets
+      changed_when: false
+      check_mode: false
+
+    - name: Ligar snippets no storage local (mesmo valor do proxmox_storage.j2)
+      ansible.builtin.command: pvesm set local --content iso,vztmpl,backup,snippets
+      when: not (_snippets.stdout is search('(?m)^local\s'))
+      changed_when: true
+
+    - name: Garantir a pasta de snippets do storage local
+      ansible.builtin.file:
+        path: /var/lib/vz/snippets
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Instalar o hookscript do CT  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/nas/nas-pre-start.sh.j2"
+        dest: "/var/lib/vz/snippets/{{ _hookscript }}"
+        owner: root
+        group: root
+        mode: "0755"
+      vars:
+        nas_hook_espera_s: "{{ _hook_espera_s }}"
+
+    - name: Exigir hookscript livre ou já o esperado
+      ansible.builtin.assert:
+        that: >-
+          not (_cfg.stdout is search('(?m)^hookscript:\s'))
+          or (_cfg.stdout is search('(?m)^hookscript:\s' ~ (('local:snippets/' ~ _hookscript) | regex_escape) ~ '$'))
+        fail_msg: "O CT {{ _scf.scf_agenda_vmid }} já tem outro hookscript; não sobrescrevo."
+        quiet: true
+
+    - name: Associar o hookscript ao CT (vale no próximo start)
+      ansible.builtin.command: "pct set {{ _scf.scf_agenda_vmid }} --hookscript local:snippets/{{ _hookscript }}"
+      when: not (_cfg.stdout is search('(?m)^hookscript:\s'))
+      changed_when: true
+
+    - name: Ler a configuração em vigor do CT (sem o pendente)
+      ansible.builtin.command: "pct config {{ _scf.scf_agenda_vmid }} --current"
+      register: _atual
+      changed_when: false
+      check_mode: false
+
+    # mpN PENDENTE (CT ligado quando o pct set rodou): sem o reboot, o share não
+    # existe no CT. Só dispara na 1ª vez, e nunca na janela da agenda (hora do nó).
+    - name: Reiniciar o CT para os mpN pendentes valerem
+      when: >-
+        scf_agenda_nas_shares | map(attribute='mp')
+        | difference(_atual.stdout | regex_findall('(?m)^(mp\d+):')) | length > 0
+      block:
+        - name: Ler a hora do nó
+          ansible.builtin.setup:
+            gather_subset: [min]
+            filter: [ansible_date_time]
+
+        - name: Recusar o reboot na janela da agenda
+          ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/scf_agenda_fora_da_janela.yml"
+
+        - name: Reiniciar o CT
+          ansible.builtin.command: "pct reboot {{ _scf.scf_agenda_vmid }}"
+          changed_when: true
+
+# -------------------------------------------------------- ssh: chave do CT --
+- name: "13 - CT da agenda: chave ssh do usuário da agenda"
+  hosts: scf_agenda
+  become: true
+  tags: [ssh]
+  tasks:
+    - name: Recusar a janela da agenda (23:00-06:00)
+      ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/scf_agenda_fora_da_janela.yml"
+
+    - name: Criar a pasta .ssh do usuário da agenda
+      ansible.builtin.file:
+        path: "/home/{{ scf_agenda_usuario }}/.ssh"
+        state: directory
+        owner: "{{ scf_agenda_usuario }}"
+        group: "{{ scf_agenda_usuario }}"
+        mode: "0700"
+
+    # A privada nasce e fica no CT; só a pública sai daqui.
+    - name: Gerar a chave ed25519 do usuário da agenda
+      ansible.builtin.command:
+        argv: [ssh-keygen, -q, -t, ed25519, -N, "", -C, "scf-agenda", -f, "/home/{{ scf_agenda_usuario }}/.ssh/id_ed25519"]
+        creates: "/home/{{ scf_agenda_usuario }}/.ssh/id_ed25519"
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+
+    - name: Ler a chave pública do usuário da agenda
+      ansible.builtin.slurp:
+        src: "/home/{{ scf_agenda_usuario }}/.ssh/id_ed25519.pub"
+      register: _scf_pub
+
+    - name: Guardar a chave pública
+      ansible.builtin.set_fact:
+        scf_agenda_chave_publica: "{{ _scf_pub.content | b64decode | trim }}"
+
+# ------------------------------------------- ssh: autorizar no hulk e node1 --
+# Usuário próprio (scf-agenda) em cada host, sem senha e sem sudo geral. A chave
+# do CT entra só nele, com from=<IP do CT>, restrict e command= apontando para
+# o wrapper, que executa só os comandos que o disparar-hulk.sh do feeder manda
+# (node1: hulk-wake; hulk: docker/nvidia-smi/keepalive do escriba). Quem tomar
+# o CT não ganha shell no hulk nem no node1. Lê a chave de host de cada um para
+# o known_hosts do CT (sem confiar no primeiro contato).
+- name: "13 - hulk e node1: usuário scf-agenda com a chave do CT presa ao wrapper"
+  # Os mesmos hosts que o feeder chama de `hulk` e `node1` (ssh config abaixo).
+  hosts: "gpu[0]:homelab_managers[0]"
+  become: true
+  gather_facts: false
+  tags: [ssh]
+  vars:
+    _scf_host: "{{ groups['scf_agenda'][0] }}"
+    _scf_papel: "{{ 'hulk' if inventory_hostname == groups['gpu'][0] else 'node1' }}"
+    _scf_usuario: "{{ hostvars[_scf_host].scf_agenda_ssh_usuario }}"
+  tasks:
+    - name: Exigir a chave pública do CT lida neste run
+      ansible.builtin.assert:
+        that:
+          - hostvars[_scf_host].scf_agenda_chave_publica is defined
+          - hostvars[_scf_host].scf_agenda_chave_publica is match('^ssh-ed25519 ')
+          - hostvars[_scf_host].ansible_host | default('') is match('^[0-9.]+$')
+          - hostvars[_scf_host].scf_agenda_escriba_root is match('^/[A-Za-z0-9/._-]+$')
+          - hostvars[_scf_host].scf_agenda_escriba_imagem is match('^[a-z0-9./_-]+:[A-Za-z0-9._-]+$')
+          # O disparar-hulk.sh fixa esta pasta; outra faria o wrapper negar tudo.
+          - _scf_papel != 'hulk' or gpu_dir | default('') == '/srv/containers/gpu'
+        fail_msg: >-
+          Sem a chave pública do CT (o play anterior não rodou), sem o
+          ansible_host do CT em IPv4 no hosts.ini, escriba_root/imagem fora
+          do formato (vão literais no wrapper) ou gpu_dir do hulk diferente de
+          /srv/containers/gpu (fixo no feeder).
+        quiet: true
+
+    # A versão anterior deste play punha a chave do CT no ansible_user (shell com
+    # sudo total). Sai de lá, inclusive a de um CT recriado (mesmo comentário).
+    - name: Remover a chave do CT do ansible_user
+      ansible.builtin.lineinfile:
+        path: "~{{ ansible_user }}/.ssh/authorized_keys"
+        regexp: '\sscf-agenda$'
+        state: absent
+
+    - name: Criar o usuário scf-agenda (sem senha; docker só no hulk)
+      ansible.builtin.user:
+        name: "{{ _scf_usuario }}"
+        system: true
+        shell: /bin/sh
+        create_home: true
+        groups: "{{ ['docker'] if _scf_papel == 'hulk' else [] }}"
+        append: true
+
+    - name: Instalar o wrapper dos comandos da agenda  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/scf_agenda/scf-agenda-ssh.sh.j2"
+        dest: /usr/local/sbin/scf-agenda-ssh
+        owner: root
+        group: root
+        mode: "0755"
+      vars:
+        scf_ssh_papel: "{{ _scf_papel }}"
+        scf_ssh_root: "{{ hostvars[_scf_host].scf_agenda_escriba_root }}"
+        scf_ssh_imagem: "{{ hostvars[_scf_host].scf_agenda_escriba_imagem }}"
+        scf_ssh_gpu_dir: "{{ gpu_dir | default('') }}"
+
+    # Só o keepalive do escriba: o monitor de ociosidade não desliga o hulk no meio.
+    - name: Sudo do scf-agenda só para o keepalive do escriba (hulk)
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/scf-agenda
+        content: |
+          Cmnd_Alias SCF_AGENDA = /usr/bin/touch /run/hulk-keepalive.escriba, /usr/bin/rm -f /run/hulk-keepalive.escriba
+          {{ _scf_usuario }} ALL=(root) NOPASSWD: SCF_AGENDA{# betterleaks:allow: alias do sudo #}
+        owner: root
+        group: root
+        mode: "0440"
+        validate: "visudo -cf %s"
+      when: _scf_papel == 'hulk'
+
+    # exclusive: o arquivo do scf-agenda tem só esta chave (recriar o CT troca).
+    - name: Autorizar a chave do CT no scf-agenda, presa ao IP e ao wrapper
+      ansible.posix.authorized_key:
+        user: "{{ _scf_usuario }}"
+        key: "{{ hostvars[_scf_host].scf_agenda_chave_publica }}"
+        key_options: 'from="{{ hostvars[_scf_host].ansible_host }}",restrict,command="/usr/local/sbin/scf-agenda-ssh"'
+        exclusive: true
+        state: present
+
+    - name: Ler a chave de host ed25519
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      register: _hostkey
+
+    - name: Guardar a chave de host
+      ansible.builtin.set_fact:
+        scf_agenda_hostkey: "{{ (_hostkey.content | b64decode).split()[:2] | join(' ') }}"
+
+# ----------------------------------------------- ssh: config e known_hosts --
+- name: "13 - CT da agenda: ssh config e known_hosts para hulk e node1"
+  hosts: scf_agenda
+  become: true
+  gather_facts: false
+  tags: [ssh]
+  vars:
+    _alvos:
+      - alias: hulk
+        host: "{{ groups['gpu'][0] }}"
+      - alias: node1
+        host: "{{ groups['homelab_managers'][0] }}"
+  tasks:
+    - name: Gravar o known_hosts com a chave de host lida de cada um
+      ansible.builtin.known_hosts:
+        path: "/home/{{ scf_agenda_usuario }}/.ssh/known_hosts"
+        name: "{{ hostvars[item.host].ansible_host }}"
+        key: "{{ hostvars[item.host].ansible_host }} {{ hostvars[item.host].scf_agenda_hostkey }}"
+        state: present
+      loop: "{{ _alvos }}"
+      loop_control:
+        label: "{{ item.alias }}"
+
+    - name: Gravar o ssh config com os aliases que o feeder usa (hulk, node1)
+      ansible.builtin.copy:
+        dest: "/home/{{ scf_agenda_usuario }}/.ssh/config"
+        content: |
+          # Gerado pelo 13-scf-agenda.yml. Aliases fixos do disparar-hulk.sh.
+          {% for a in _alvos %}
+          Host {{ a.alias }}
+            HostName {{ hostvars[a.host].ansible_host }}
+            User {{ scf_agenda_ssh_usuario }}
+            IdentityFile ~/.ssh/id_ed25519
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          {% endfor %}
+        owner: "{{ scf_agenda_usuario }}"
+        group: "{{ scf_agenda_usuario }}"
+        mode: "0600"
+
+    - name: Acertar o dono do known_hosts
+      ansible.builtin.file:
+        path: "/home/{{ scf_agenda_usuario }}/.ssh/known_hosts"
+        owner: "{{ scf_agenda_usuario }}"
+        group: "{{ scf_agenda_usuario }}"
+        mode: "0644"
+
+# ------------------------------------- feeder, claude, cron, atualizar (CT) --
+- name: "13 - CT da agenda: SO, feeder, Claude e cron"
+  hosts: scf_agenda
+  become: true
+  vars:
+    _home: "/home/{{ scf_agenda_usuario }}"
+    _repo: "/home/{{ scf_agenda_usuario }}/git/segundo-cerebro-feeder-agenda"
+    _conf_dir: "/home/{{ scf_agenda_usuario }}/.config/scf-agenda"
+    _dados: "/home/{{ scf_agenda_usuario }}/.local/share/scf-agenda"
+  pre_tasks:
+    - name: Exigir os valores reais (99-local.yml)
+      ansible.builtin.assert:
+        that:
+          - scf_agenda_hostname != 'TROCAR'
+          - scf_agenda_commit is match('^[0-9a-f]{40}$')
+          - scf_agenda_resumo != 'TROCAR'
+          - scf_agenda_vault != 'TROCAR'
+          - scf_agenda_vault_origem != 'TROCAR'
+        fail_msg: >-
+          scf_agenda_hostname, scf_agenda_commit (sha de 40), scf_agenda_resumo,
+          scf_agenda_vault ou scf_agenda_vault_origem ainda é TROCAR. Defina em
+          group_vars/scf_agenda/99-local.yml.
+        quiet: true
+      tags: [feeder, claude, cron, atualizar]
+
+    - name: Recusar a janela da agenda (23:00-06:00)
+      ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/scf_agenda_fora_da_janela.yml"
+
+  tasks:
+    # ------------------------------------------------------- atualizar (SO) --
+    # SO no lugar: trocar a imagem recria o CT (e os logins do Claude).
+    - name: Atualizar o SO do CT no lugar (apt)
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: safe
+      tags: [atualizar]
+
+    # ------------------------------------------------------------- feeder --
+    # Os dois clones vêm do NAS (mp0); sem ele o play para aqui.
+    - name: Exigir o bare do feeder no share NEW montado no CT
+      ansible.builtin.stat:
+        path: "{{ scf_agenda_feeder_origem }}/HEAD"
+        get_checksum: false
+      register: _bare
+      failed_when: not _bare.stat.exists
+      tags: [feeder, atualizar]
+
+    - name: Clonar o feeder no commit fixado (sem data/ e sem secrets/, que não são versionados)
+      ansible.builtin.git:
+        repo: "{{ scf_agenda_feeder_origem }}"
+        dest: "{{ _repo }}"
+        version: "{{ scf_agenda_commit }}"
+        force: false
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+      register: _feeder
+      tags: [feeder, atualizar]
+
+    # Remote `nas` (o vault-gravar faz `git push nas main`, sem force).
+    - name: Clonar o DarkHold com o remote nas
+      ansible.builtin.git:
+        repo: "{{ scf_agenda_darkhold_origem }}"
+        dest: "{{ _home }}/DarkHold"
+        remote: nas
+        version: main
+        update: false
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+      tags: [feeder]
+
+    - name: Criar as pastas de configuração e de estado (disco local, não CIFS)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ scf_agenda_usuario }}"
+        group: "{{ scf_agenda_usuario }}"
+        mode: "0700"
+      loop:
+        - "{{ _conf_dir }}"
+        - "{{ _dados }}"
+      tags: [feeder]
+
+    # Só caminhos e nomes, nunca segredo. CLAUDE_CONFIG_DIR: a pasta de login
+    # do verificar (o claude do host); o redator usa CLAUDE_CRED_HOST.
+    - name: Gravar o maquina.conf
+      ansible.builtin.copy:
+        dest: "{{ _conf_dir }}/maquina.conf"
+        content: |
+          # Gerado pelo 13-scf-agenda.yml (modelo: agenda/maquina.conf.exemplo do feeder).
+          export SCF_REPO={{ _repo }}
+          export SCF_AGENDA_DADOS={{ _dados }}
+          export SCF_AGENDA_RESUMO={{ scf_agenda_resumo }}
+          export ESCRIBA_ROOT={{ scf_agenda_escriba_root }}
+          export ESCRIBA_IMAGEM={{ scf_agenda_escriba_imagem }}
+          export SCF_VAULT={{ scf_agenda_vault }}
+          export SCF_AGENDA_PROVIDER=claude
+          export CLAUDE_CRED_HOST={{ _conf_dir }}/claude-redator
+          export CLAUDE_CONFIG_DIR={{ _conf_dir }}/claude-verificar
+          export SCF_VAULT_ORIGEM={{ scf_agenda_vault_origem }}
+          export SCF_DARKHOLD={{ _home }}/DarkHold
+        owner: "{{ scf_agenda_usuario }}"
+        group: "{{ scf_agenda_usuario }}"
+        mode: "0600"
+      tags: [feeder]
+
+    - name: Ler a árvore do orquestrador no commit fixado  # noqa: command-instead-of-module
+      ansible.builtin.command:
+        cmd: git -C {{ _repo }} rev-parse HEAD:orquestrador
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+      register: _arvore
+      changed_when: false
+      check_mode: false
+      tags: [feeder, atualizar]
+
+    - name: Ler o label scf.arvore de cada imagem do feeder
+      ansible.builtin.command:
+        argv: [docker, image, inspect, -f, '{{ "{{" }} index .Config.Labels "scf.arvore" {{ "}}" }}', "scf-{{ item }}:v1"]
+      loop: "{{ scf_agenda_containers }}"
+      register: _labels
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [feeder, atualizar]
+
+    # Guarda a anterior antes do rebuild: voltar é `docker tag scf-<c>:v1-anterior scf-<c>:v1`.
+    - name: Guardar a imagem atual como v1-anterior
+      ansible.builtin.command:
+        argv: [docker, tag, "scf-{{ item.item }}:v1", "scf-{{ item.item }}:v1-anterior"]
+      loop: "{{ _labels.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.rc == 0 and item.stdout | trim != _arvore.stdout | trim
+      changed_when: true
+      tags: [feeder, atualizar]
+
+    - name: Construir as imagens do feeder cuja árvore mudou
+      ansible.builtin.command:
+        argv: ["{{ _repo }}/containers/build.sh", "{{ item.item }}"]
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+      loop: "{{ _labels.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.rc != 0 or item.stdout | trim != _arvore.stdout | trim
+      changed_when: true
+      tags: [feeder, atualizar]
+
+    # Sem label de árvore: reconstrói quando o commit muda ou a imagem falta.
+    - name: Ver as imagens da raspagem
+      ansible.builtin.command:
+        argv: [docker, image, inspect, "raspagem-{{ item }}"]
+      loop: "{{ scf_agenda_raspagem }}"
+      register: _rasp
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [feeder, atualizar]
+
+    - name: Construir as imagens da raspagem
+      ansible.builtin.command:
+        argv: ["{{ _repo }}/raspagem/build.sh", "{{ item.item }}"]
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+      loop: "{{ _rasp.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.rc != 0 or _feeder is changed
+      changed_when: true
+      tags: [feeder, atualizar]
+
+    # ------------------------------------------------------------- claude --
+    # A imagem traz só o instalador; o binário e os logins ficam no HOME.
+    - name: Fixar a versão do Claude do primeiro acesso
+      ansible.builtin.copy:
+        dest: /etc/default/scf-agenda
+        content: |
+          # Gerado pelo 13-scf-agenda.yml (scf_agenda_claude_versao).
+          CLAUDE_CODE_VERSION={{ scf_agenda_claude_versao }}
+        owner: root
+        group: root
+        mode: "0644"
+      tags: [claude]
+
+    - name: Ler a versão do Claude antes do primeiro acesso
+      ansible.builtin.command:
+        argv: [env, -i, "HOME={{ _home }}", PATH=/usr/bin:/bin, claude, --version]
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+      register: _versao_antes
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [claude]
+
+    # Idempotente: com a versão já instalada, não chama o npm.
+    - name: Instalar o Claude na versão fixada (scf-primeiro-acesso, sem login)
+      ansible.builtin.command:
+        cmd: /usr/local/bin/scf-primeiro-acesso
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+      changed_when: scf_agenda_claude_versao not in (_versao_antes.stdout | default(''))
+      tags: [claude]
+
+    - name: Conferir a versão do Claude pelo PATH do cron
+      ansible.builtin.command:
+        argv: [env, -i, "HOME={{ _home }}", PATH=/usr/bin:/bin, claude, --version]
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+      register: _versao
+      changed_when: false
+      failed_when: _versao.rc != 0 or scf_agenda_claude_versao not in _versao.stdout
+      check_mode: false
+      tags: [claude]
+
+    # --------------------------------------------------------------- cron --
+    # O crontab do repo do feeder é a fonte (`crontab <arquivo>` substitui o do
+    # usuário inteiro: o scf não tem outra linha).
+    - name: Ler o crontab em vigor
+      ansible.builtin.command:
+        argv: [crontab, -l]
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+      register: _cron
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [cron]
+
+    - name: Ler o crontab do feeder
+      ansible.builtin.slurp:
+        src: "{{ _repo }}/agenda/crontab"
+      register: _cron_repo
+      when: scf_agenda_ligada | bool
+      tags: [cron]
+
+    - name: Instalar o crontab do feeder (agenda ligada, só se diferente)
+      ansible.builtin.command:
+        argv: [crontab, "{{ _repo }}/agenda/crontab"]
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+      when:
+        - scf_agenda_ligada | bool
+        - _cron.stdout | trim != (_cron_repo.content | b64decode | trim)
+      changed_when: true
+      tags: [cron]
+
+    - name: Remover o crontab (agenda desligada)
+      ansible.builtin.command:
+        argv: [crontab, -r]
+      become: true
+      become_user: "{{ scf_agenda_usuario }}"
+      when:
+        - not (scf_agenda_ligada | bool)
+        - _cron.rc | default(1) == 0
+      changed_when: true
+      tags: [cron]
