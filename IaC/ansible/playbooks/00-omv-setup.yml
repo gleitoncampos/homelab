@@ -116,11 +116,40 @@
     # host de GPU com o mesmo usuário SMB do backup. Nasceram à mão, em disco
     # cru e fora do pool; em 2026-12-28 a NEW foi reapontada para o pool (os
     # dados já estavam no branch dele) e o HD-3TB migrado para o pool por rsync.
+    # `user` (opcional) dá a pasta a um usuário de serviço de omv_service_users
+    # em vez do usuário do backup: só ele lê e escreve.
     omv_pool_shares:
       - name: NEW
         comment: ""
       - name: HD-3TB
         comment: ""
+      - name: paperless
+        comment: "Documentos do paperless-ngx"
+        user: paperless
+      - name: galeria
+        comment: "Biblioteca da galeria"
+        user: galeria
+
+    # Um usuário SMB por serviço, como o homelab-local. `segredo` é o nome da
+    # chave do vault com a senha; o host que monta o share usa a mesma chave.
+    omv_service_users:
+      - name: paperless
+        segredo: paperless_smb_password
+        comment: "paperless-ngx - share paperless"
+      - name: galeria
+        segredo: galeria_smb_password
+        comment: "Galeria - share galeria"
+      - name: triagem-ro
+        segredo: triagem_ro_smb_password
+        comment: "Galeria - leitura do share triagem"
+
+    # Share `triagem`: nasceu à mão num disco avulso fora do pool, com o
+    # conteúdo em triagem. O play ADOTA a pasta (nunca cria nem reaponta, porque
+    # o disco não é do pool) e fixa os privilégios: o usuário do backup segue
+    # com leitura e escrita, e `triagem-ro` só lê (a galeria o monta como
+    # biblioteca externa).
+    omv_triagem_share: triagem
+    omv_triagem_ro_user: triagem-ro
 
     # Segundo administrador do NAS, além do `admin` que o OMV cria. Vive no
     # grupo `openmediavault-admin`, que é o que dá acesso à interface de
@@ -182,6 +211,9 @@
           - proxmox_backup_share_password
           - omv_admin_password
           - homelab_local_smb_password
+          - paperless_smb_password
+          - galeria_smb_password
+          - triagem_ro_smb_password
   tasks:
     # Lido antes do apt: depois de instalado, as fontes do Debian passam a ser
     # do OMV (ver "Entregar as fontes do Debian ao OMV", mais abaixo).
@@ -634,6 +666,29 @@
       changed_when: true
       no_log: true
 
+    - name: "Criar os usuários SMB dos serviços"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - UserMgmt
+          - setUser
+          - "{{ {'name': item.name,
+                 'password': lookup('ansible.builtin.vars', item.segredo),
+                 'shell': '/usr/sbin/nologin', 'groups': [],
+                 'comment': item.comment, 'email': '',
+                 'disallowusermod': true, 'sshpubkeys': []} | to_json }}"
+      loop: "{{ omv_service_users }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when:
+        - omv_bin.stat.exists
+        - item.name not in (omv_users.stdout | default('[]') | from_json
+                            | map(attribute='name') | list)
+      changed_when: true
+      no_log: true
+
     # ⚠️ `groups` recebe `openmediavault-admin`, e é só isso que separa este
     # usuário do de compartilhamento: é o grupo que dá acesso à interface de
     # administração do OMV. `disallowusermod: false` porque um administrador
@@ -963,7 +1018,7 @@
       check_mode: false
       when: omv_bin.stat.exists
 
-    - name: "Dar leitura e escrita só ao usuário do backup na pasta {{ item.name }}"
+    - name: "Dar leitura e escrita só ao usuário da pasta {{ item.name }}"
       ansible.builtin.command:
         argv:
           - omv-rpc
@@ -972,7 +1027,7 @@
           - ShareMgmt
           - setPrivileges
           - "{{ {'uuid': omv_pasta.uuid,
-                 'privileges': [{'type': 'user', 'name': omv_backup_user, 'perms': 7}]} | to_json }}"
+                 'privileges': [{'type': 'user', 'name': omv_dono, 'perms': 7}]} | to_json }}"
       loop: "{{ omv_pool_shares }}"
       loop_control:
         label: "{{ item.name }}"
@@ -981,9 +1036,10 @@
         - not ansible_check_mode
         - not (omv_privs | length == 1
                and omv_privs[0].type == 'user'
-               and omv_privs[0].name == omv_backup_user
+               and omv_privs[0].name == omv_dono
                and omv_privs[0].perms | int == 7)
       vars:
+        omv_dono: "{{ item.user | default(omv_backup_user) }}"
         omv_pasta: >-
           {{ (omv_pastas_pool.stdout | from_json).data
              | selectattr('name', 'equalto', item.name) | first }}
@@ -1020,6 +1076,80 @@
         omv_pasta: >-
           {{ (omv_pastas_pool.stdout | from_json).data
              | selectattr('name', 'equalto', item.name) | first }}
+      changed_when: true
+
+    # Adoção, não criação: a pasta vive num disco avulso fora do pool, com o
+    # conteúdo em triagem. Faltando, o play para em vez de criar uma pasta vazia
+    # em outro disco com o mesmo nome.
+    - name: "Exigir a pasta da triagem, criada à mão fora do pool: {{ omv_triagem_share }}"
+      ansible.builtin.assert:
+        that:
+          - omv_triagem_share in ((omv_pastas_pool.stdout | from_json).data | map(attribute='name') | list)
+        fail_msg: >-
+          A pasta compartilhada '{{ omv_triagem_share }}' não existe no OMV. Ela é
+          adotada, não criada: crie-a pela interface no disco da triagem e rode de novo.
+        quiet: true
+      when: omv_bin.stat.exists
+
+    # `setPrivileges` grava só os privilégios do OMV, que viram `valid users`,
+    # `read list` e `write list` no smb.conf; não mexe em arquivo nem em ACL do
+    # disco. O usuário do backup mantém a escrita que já tinha.
+    - name: "Dar leitura e escrita ao usuário do backup e só leitura ao da galeria na pasta {{ omv_triagem_share }}"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - ShareMgmt
+          - setPrivileges
+          - "{{ {'uuid': omv_pasta.uuid,
+                 'privileges': [{'type': 'user', 'name': omv_backup_user, 'perms': 7},
+                                {'type': 'user', 'name': omv_triagem_ro_user, 'perms': 5}]} | to_json }}"
+      when:
+        - omv_bin.stat.exists
+        - not ansible_check_mode
+        - omv_privs_atual != ['user:' ~ omv_backup_user ~ ':7', 'user:' ~ omv_triagem_ro_user ~ ':5'] | sort
+      vars:
+        omv_pasta: >-
+          {{ (omv_pastas_pool.stdout | from_json).data
+             | selectattr('name', 'equalto', omv_triagem_share) | first }}
+        omv_privs_atual: >-
+          {%- set s = [] -%}
+          {%- for p in omv_pasta.privileges.privilege | default([], true) -%}
+          {%- set _ = s.append(p.type ~ ':' ~ p.name ~ ':' ~ (p.perms | int)) -%}
+          {%- endfor -%}
+          {{ s | sort }}
+      changed_when: true
+
+    # Só cria se faltar, com os parâmetros com que o share nasceu à mão; o share
+    # que existe não é tocado.
+    - name: "Criar, se faltar, o compartilhamento SMB {{ omv_triagem_share }}"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - SMB
+          - setShare
+          - "{{ {'uuid': mergerfs_new_object_uuid, 'enable': true,
+                 'sharedfolderref': omv_pasta.uuid,
+                 'comment': 'Triagem do backup',
+                 'guest': 'no', 'readonly': false, 'browseable': true,
+                 'recyclebin': false, 'recyclemaxsize': 0, 'recyclemaxage': 0,
+                 'hidedotfiles': false, 'inheritacls': false,
+                 'inheritpermissions': false, 'easupport': false,
+                 'storedosattributes': false, 'hostsallow': '', 'hostsdeny': '',
+                 'audit': false, 'timemachine': false,
+                 'extraoptions': ''} | to_json }}"
+      when:
+        - omv_bin.stat.exists
+        - not ansible_check_mode
+        - omv_pasta.uuid not in ((omv_smb_shares.stdout | from_json).data
+                                 | map(attribute='sharedfolderref') | list)
+      vars:
+        omv_pasta: >-
+          {{ (omv_pastas_pool.stdout | from_json).data
+             | selectattr('name', 'equalto', omv_triagem_share) | first }}
       changed_when: true
 
     - name: Ler a configuração do Samba
