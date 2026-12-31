@@ -243,8 +243,14 @@ services:
           memory: 64M
       restart_policy:
         condition: any
+    # paperless_paperless e galeria_galeria: a sonda de paperless e galeria vai
+    # por dentro (módulo `http_interno`), porque as rotas públicas exigem a rede
+    # de administração (rede-admin) e a sonda não abre acesso. Essas redes são
+    # das stacks paperless e galeria: elas sobem antes da monitoring.
     networks:
       - monitoring
+      - paperless_paperless
+      - galeria_galeria
 
   # Painel "o que está fora", fase 2: lê as status pages OFICIAIS dos
   # fornecedores (Statuspage e cState). Os módulos estão em json_exporter.yml;
@@ -409,3 +415,7 @@ networks:
   monitoring:
     driver: overlay
     name: monitoring
+  paperless_paperless:
+    external: true
+  galeria_galeria:
+    external: true

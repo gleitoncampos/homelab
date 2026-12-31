@@ -171,6 +171,10 @@ def _alvos_validos(alvos, origem):
     checar({a.get("modulo") for a in alvos} <= _modulos, f"{origem}: todo módulo existe no blackbox.yml")
     checar({a.get("grupo") for a in alvos} <= _dash_grupos, f"{origem}: todo grupo é um dos do dashboard ({sorted(_dash_grupos)})")
     checar(_dash_nomes <= {a.get("nome") for a in alvos}, f"{origem}: tem os nomes que o dashboard compara ({sorted(_dash_nomes)})")
+    # Módulo sem TLS só para serviço do Swarm pela overlay, nunca para host de fora.
+    checar(all(re.fullmatch(r"http://[a-z0-9-]+_[a-z0-9_-]+:\d+(/\S*)?", a.get("alvo", ""))
+               for a in alvos if a.get("modulo") == "http_interno"),
+           f"{origem}: http_interno só com alvo http://<stack>_<serviço>:<porta>")
     nomes = [a.get("nome") for a in alvos]
     checar(len(nomes) == len(set(nomes)), f"{origem}: nome de alvo sem duplicata")
 
