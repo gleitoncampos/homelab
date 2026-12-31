@@ -218,7 +218,8 @@
 
     # Hookscript: no boot do nó o CT sobe (startup.order 3) logo depois da VM do
     # OMV (order 2), antes de a fila montar. O pre-start espera a montagem no
-    # nó, com teto. O storage.cfg é do 00-proxmox-setup (template com snippets
+    # nó, com teto. O template é o mesmo do 12 (espera todo mpN sob /mnt/nas-):
+    # os dois plays gravam o mesmo conteúdo, e o rerun de um não desfaz o outro. O storage.cfg é do 00-proxmox-setup (template com snippets
     # no `local`); aqui só se liga o mesmo valor, sem rodar aquele play inteiro.
     - name: Ler os storages que aceitam snippets
       ansible.builtin.command: pvesm status --content snippets
@@ -241,13 +242,13 @@
 
     - name: Instalar o hookscript do CT do node02  # noqa: no-relative-paths
       ansible.builtin.template:
-        src: "{{ playbook_dir }}/../templates/metube/metube-pre-start.sh.j2"
+        src: "{{ playbook_dir }}/../templates/nas/nas-pre-start.sh.j2"
         dest: /var/lib/vz/snippets/metube-pre-start.sh
         owner: root
         group: root
         mode: "0755"
       vars:
-        metube_hook_espera_s: "{{ _hook_espera_s }}"
+        nas_hook_espera_s: "{{ _hook_espera_s }}"
 
     - name: Exigir hookscript livre ou já o do MeTube
       ansible.builtin.assert:

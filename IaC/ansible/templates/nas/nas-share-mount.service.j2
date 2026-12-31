@@ -1,0 +1,23 @@
+# Monta no nó o share {{ _share }} do NAS; ele vai ao CT {{ _vmid }} por bind
+# mount ({{ _mp }}). Gerado pelo playbooks/12-nas-documentos-galeria.yml.
+#
+# Mesma forma da nas-vibe-fila-mount.service do 11: o NAS é convidado de um nó
+# e no boot ainda não existe, a entrada do fstab é `noauto`, e esta unit repete
+# a cada 15 s até montar. `simple` (não oneshot): o multi-user.target não
+# espera por ela. ⚠️ SEM `After=pve-guests.service`: o hookscript do CT espera
+# esta montagem DENTRO do pve-guests (impasse).
+[Unit]
+Description=Share {{ _share }} do NAS para o CT {{ _vmid }} (monta com retentativa)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecCondition=/bin/sh -c '! /usr/bin/findmnt -rn --mountpoint {{ _dir }} >/dev/null'
+ExecStart=/bin/sh -c '/usr/bin/mount {{ _dir }}; /usr/bin/findmnt -rn --mountpoint {{ _dir }} >/dev/null'
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

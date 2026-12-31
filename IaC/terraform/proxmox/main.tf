@@ -321,9 +321,13 @@ resource "proxmox_virtual_environment_container" "docker_swarm_node01" {
   # ignore_changes porque o provider frequentemente reporta um valor
   # derivado após import que não bate 1:1 com o que foi digitado aqui,
   # gerando diff perpétuo sem nenhuma mudança real no CT.
+  #
+  # O share paperless do NAS entra como bind mount (mp0) e o hookscript que
+  # espera por ele no pre-start, os dois pelo Ansible (12-nas-documentos-
+  # galeria.yml), pelo mesmo motivo do CT 201: sem ignorar, o plan os tiraria.
   lifecycle {
     prevent_destroy = true
-    ignore_changes  = [operating_system, features] # features: keyctl é do Ansible
+    ignore_changes  = [operating_system, features, mount_point, hook_script_file_id] # features: keyctl é do Ansible
   }
 }
 

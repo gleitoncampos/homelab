@@ -517,6 +517,18 @@ ansible-playbook playbooks/11-metube-nas.yml
 O download parcial fica em `.tmp`, dentro da própria fila: quem consome a fila
 deve ignorar dotdirs.
 
+## Shares do paperless e da galeria no NAS
+
+O `12-nas-documentos-galeria.yml` monta no nó os shares `paperless` (CT do
+node01, `/mnt/paperless`), `galeria` e `triagem` (CT do node02, `/mnt/galeria`
+e `/mnt/triagem`, este só leitura). Usa o mesmo `metube_nas_host` do
+`99-local.yml` e as senhas do vault com que o `00-omv-setup.yml` criou os
+usuários. Na 1ª vez reinicia cada CT (um nó por vez, `serial: 1`):
+
+```bash
+ansible-playbook playbooks/12-nas-documentos-galeria.yml
+```
+
 ## Conferência
 
 ```bash
@@ -549,6 +561,7 @@ isso restringe o **passo**. `--limit` restringe **hosts**, nunca playbooks:
 | CT do Orca | `ansible-playbook playbooks/09-orca-host.yml` | `orca` |
 | CT do Hermes | `ansible-playbook playbooks/10-hermes-host.yml` | `hermes` |
 | fila do MeTube no NAS | `ansible-playbook playbooks/11-metube-nas.yml` | `proxmox` |
+| shares do paperless e da galeria no NAS | `ansible-playbook playbooks/12-nas-documentos-galeria.yml` | `proxmox` |
 | firewall | `ansible-playbook playbooks/network/01-opnsense-setup.yml` | `opnsense` |
 | access point | `ansible-playbook playbooks/network/02-openwrt-setup.yml` | `openwrt` |
 | exportador do AP | `ansible-playbook playbooks/network/02-openwrt-exporter.yml` | `openwrt` |
@@ -584,7 +597,7 @@ storage pendentes (as duas passadas, acima), e o único aviso é o resumo final.
 Ficam **fora** de `site.yml`, disparados à mão: `00-node-bootstrap.yml`,
 `00-proxmox-api-token.yml`, `04-stack-management.yml`, `05-stack-utilities.yml`,
 `06-backup.yml`, `07-nut-ups.yml`, `08-gpu-host.yml`, `09-orca-host.yml`,
-`10-hermes-host.yml`, `11-metube-nas.yml` e os de `playbooks/network/`. O `04` e o `05`
+`10-hermes-host.yml`, `11-metube-nas.yml`, `12-nas-documentos-galeria.yml` e os de `playbooks/network/`. O `04` e o `05`
 estão fora porque o catálogo deles ainda sobe serviço sem autenticação: rodar só
 depois de revisá-lo.
 

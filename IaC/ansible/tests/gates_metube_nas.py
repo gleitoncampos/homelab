@@ -205,16 +205,20 @@ checar(len(rb) == 1 and bool(cur) and cur[0] < rb[0] and "_metube_ct_atual" in s
        and "^mp0:" in str(tasks[rb[0]].get("when")), "reboot do CT só se o mp0 não está em vigor (--current)")
 
 # --- Templates ---
-hook = ler("templates/metube/metube-pre-start.sh.j2")
+hook = ler("templates/nas/nas-pre-start.sh.j2")
 unit = ler("templates/metube/nas-vibe-fila-mount.service.j2")
 checar(re.search(r"\bexit\s+[1-9]", hook) is None, "hookscript nunca sai com erro (rc != 0 aborta o start)")
-checar("smb2" in hook and "DIR='{{ metube_pve_fila_dir }}'" in hook, "hookscript espera o tipo smb2 no ponto de montagem da fila")
+checar("smb2" in hook and '"/etc/pve/lxc/$1.conf"' in hook and "/mnt/nas-" in hook,
+       "hookscript espera o tipo smb2 em cada origem de mpN sob /mnt/nas- (a fila inclusa)")
+checar(pv.get("_hook_espera_s") is not None and "{{ nas_hook_espera_s }}" in hook
+       and (tpl_hk and (tpl_hk[0].get("vars") or {}).get("nas_hook_espera_s") == "{{ _hook_espera_s }}"),
+       "hookscript: template nas/nas-pre-start.sh.j2 com o teto do play")
 checar("--mountpoint {{ metube_pve_fila_dir }}" in unit and "metube_pve_nas_dir" not in unit, "unit monta metube_pve_fila_dir")
 checar(re.search(r"^After=.*pve-guests", unit, re.M) is None, "unit sem After=pve-guests (impasse com o hookscript)")
 checar(re.search(r"^Restart=on-failure\s*$", unit, re.M) is not None and re.search(r"^StartLimitIntervalSec=0\s*$", unit, re.M) is not None,
        "unit com retentativa sem limite")
 render = Environment(undefined=StrictUndefined, keep_trailing_newline=True).from_string(hook).render(
-    metube_vmid=201, metube_pve_fila_dir="/mnt/nas-vibe-fila", metube_hook_espera_s=300)
+    nas_hook_espera_s=300)
 checar(subprocess.run(["bash", "-n"], input=render, text=True).returncode == 0, "hookscript renderizado passa em bash -n")
 r = subprocess.run(["bash", "-s", "201", "post-stop"], input=render, text=True, capture_output=True)
 checar(r.returncode == 0 and not r.stderr, "hookscript: fase diferente de pre-start sai 0 sem esperar")
