@@ -134,6 +134,12 @@ GENERATED = [
     # 00-omv-setup.yml cria o usuário com ela e o 09-orca-host.yml a grava na
     # credencial do CIFS).
     ("homelab_local_smb_password", "senha", False, ""),
+    # Usuários SMB dos shares `paperless`, `galeria` e `triagem` (este só
+    # leitura). Mesmo molde: o 00-omv-setup.yml cria os usuários com elas e o
+    # host que monta o share as grava na credencial do CIFS.
+    ("paperless_smb_password", "senha", False, ""),
+    ("galeria_smb_password", "senha", False, ""),
+    ("triagem_ro_smb_password", "senha", False, ""),
     # Dois usuários do NUT, duas senhas. Separar não é zelo: o usuário
     # `upsmon` primary pode declarar FSD e derrubar o parque inteiro, e o
     # secondary só obedece. Não há terceira para o exportador do Prometheus —
