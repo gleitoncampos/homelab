@@ -25,6 +25,12 @@
     paperless_no: docker-swarm-node01
     paperless_dir: /srv/containers/paperless-ngx
     paperless_share_mountpoint: /mnt/paperless
+    # galeria: idem, no node02 (mp1 gravável e mp2 só leitura do 12); o
+    # gates_galeria confere.
+    galeria_no: docker-swarm-node02
+    galeria_dir: /srv/containers/galeria
+    galeria_share_mountpoint: /mnt/galeria
+    galeria_triagem_mountpoint: /mnt/triagem
   pre_tasks:
     # `apply` leva a tag às tasks incluídas: sem ele, `--tags paperless` roda o
     # include e pula tudo de dentro (ver 00-proxmox-setup.yml).
@@ -44,6 +50,7 @@
           - securo_plugins_egress_secret
           - paperless_secret_key
           - paperless_postgres_password
+          - galeria_db_password
       tags: [always]
   tasks:
     # Backup antes de trocar de imagem, fail-closed: a migração 0.24–0.27 muda o
@@ -702,6 +709,135 @@
                 value: "{{ paperless_secret_key }}"
               - name: "TRUSTED_PROXIES"
                 value: "{{ _traefik_subnet.stdout | trim | split(' ') | join(',') }}"
+            portainer_url: "http://localhost:9000"
+            portainer_endpoint_id: "{{ endpoint_id }}"
+          no_log: true
+
+    # galeria: share gravável e triagem só leitura no node02. Só esta parte tem
+    # a tag galeria: `--tags galeria` não toca outra stack.
+    - name: Deploy da Noodle Gallery
+      tags: [galeria]
+      block:
+        - name: Ler o endereço do nó da galeria
+          ansible.builtin.command:
+            argv:
+              - docker
+              - node
+              - inspect
+              - --format
+              - '{{ "{{" }}.Status.Addr{{ "}}" }}'
+              - "{{ galeria_no }}"
+          register: _galeria_node_addr
+          changed_when: false
+          check_mode: false
+
+        - name: Achar no inventário o nó da galeria
+          ansible.builtin.set_fact:
+            _galeria_nos: >-
+              {{ groups['homelab'] | default([]) | map('extract', hostvars) | selectattr('ansible_host', 'defined')
+              | selectattr('ansible_host', 'equalto', _galeria_node_addr.stdout | trim)
+              | map(attribute='inventory_hostname') | list }}
+
+        - name: Exigir o nó da galeria no inventário
+          ansible.builtin.assert:
+            that:
+              - _galeria_nos | length == 1
+            fail_msg: >-
+              Nó {{ galeria_no }} ({{ _galeria_node_addr.stdout | trim }}) sem host único no grupo homelab
+              (achados: {{ _galeria_nos }}): confira o ansible_host do nó.
+            quiet: true
+
+        # Sem o mpN dá rc 1; CT que subiu sem o NAS mostra o fs do host, não cifs.
+        # A triagem também precisa estar só leitura.
+        - name: Ler fstype e opções dos shares da galeria no nó
+          delegate_to: "{{ _galeria_nos | first }}"
+          ansible.builtin.command:
+            argv:
+              - findmnt
+              - -rn
+              - -o
+              - FSTYPE,OPTIONS
+              - --mountpoint
+              - "{{ item }}"
+          loop:
+            - "{{ galeria_share_mountpoint }}"
+            - "{{ galeria_triagem_mountpoint }}"
+          register: _galeria_shares
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Exigir os shares da galeria montados do NAS e a triagem só leitura
+          ansible.builtin.assert:
+            that:
+              - _galeria_shares.results[0].rc == 0
+              - _galeria_shares.results[1].rc == 0
+              - (_galeria_shares.results[0].stdout | trim).split(' ')[0] in ['cifs', 'smb3']
+              - (_galeria_shares.results[1].stdout | trim).split(' ')[0] in ['cifs', 'smb3']
+              - "'rw' in ((_galeria_shares.results[0].stdout | trim).split(' ') + [''])[1].split(',')"
+              - "'ro' in ((_galeria_shares.results[1].stdout | trim).split(' ') + [''])[1].split(',')"
+            fail_msg: >-
+              Shares da galeria no {{ galeria_no }} fora do esperado
+              ({{ _galeria_shares.results | map(attribute='item') | zip(_galeria_shares.results | map(attribute='stdout')) | list }}):
+              {{ galeria_share_mountpoint }} tem de ser cifs rw e {{ galeria_triagem_mountpoint }} cifs ro; rode o
+              12-nas-documentos-galeria.yml; se o NAS acabou de voltar, o CT pode precisar de `pct reboot`.
+            quiet: true
+
+        # Dono = USER de cada imagem da fábrica (server e ml 1000, postgres 999, valkey 999:1000).
+        # No share galeria o servidor cria as próprias pastas.
+        - name: Criar os binds locais da galeria no nó
+          delegate_to: "{{ _galeria_nos | first }}"
+          ansible.builtin.file:
+            path: "{{ galeria_dir }}/{{ item.path }}"
+            state: directory
+            owner: "{{ item.owner }}"
+            group: "{{ item.group }}"
+            mode: '0700'
+          loop:
+            - { path: cache, owner: "1000", group: "1000" }
+            - { path: model-cache, owner: "1000", group: "1000" }
+            - { path: pgdata, owner: "999", group: "999" }
+            - { path: redis, owner: "999", group: "1000" }
+          loop_control:
+            label: "{{ item.path }}"
+
+        - name: Ler a sub-rede da traefik_public para a galeria
+          ansible.builtin.command:
+            argv:
+              - docker
+              - network
+              - inspect
+              - --format
+              - '{{ "{{" }}range .IPAM.Config{{ "}}" }}{{ "{{" }}.Subnet{{ "}}" }} {{ "{{" }}end{{ "}}" }}'
+              - traefik_public
+          register: _galeria_traefik_subnet
+          changed_when: false
+          check_mode: false
+
+        - name: Exigir a sub-rede da traefik_public para a galeria
+          ansible.builtin.assert:
+            that:
+              - _galeria_traefik_subnet.stdout | trim | length > 0
+            fail_msg: traefik_public sem sub-rede no IPAM; a galeria não saberia em que proxy confiar.
+            quiet: true
+
+        - name: Deploy da Stack galeria
+          ansible.builtin.include_tasks:
+            file: "../tasks/portainer_stack.yml"
+            apply:
+              tags: [galeria]
+          vars:
+            stack_name: "galeria"
+            stack_repo_url: "{{ github_repo_url }}"
+            stack_repo_ref: "{{ github_repo_branch }}"
+            stack_compose_path: "docker/_catalog/galeria/swarm/compose.yml"
+            stack_env:
+              - name: "FQDN"
+                value: "{{ fqdn_galeria }}"
+              - name: "DB_PASSWORD"
+                value: "{{ galeria_db_password }}"
+              - name: "TRUSTED_PROXIES"
+                value: "{{ _galeria_traefik_subnet.stdout | trim | split(' ') | join(',') }}"
             portainer_url: "http://localhost:9000"
             portainer_endpoint_id: "{{ endpoint_id }}"
           no_log: true
