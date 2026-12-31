@@ -82,7 +82,7 @@ checar(filhos is not None and "scf_agenda" not in filhos.group(1).split(), "scf_
 
 d = yaml.safe_load(ler(RAIZ / "inventories/prod/group_vars/scf_agenda/10-defaults.yml")) or {}
 for k in ("scf_agenda_hostname", "scf_agenda_vmid", "scf_agenda_commit", "scf_agenda_resumo",
-          "scf_agenda_vault", "scf_agenda_vault_origem"):
+          "scf_agenda_vault"):
     checar(d.get(k) == "TROCAR", f"{k} é TROCAR")
 checar(d.get("scf_agenda_uid_no_no") == 101000, "uid do scf no nó: 101000")
 checar(d.get("scf_agenda_ligada") is False, "agenda nasce desligada")
@@ -155,6 +155,8 @@ checar(sum("ansible_user" in str(t) for t in hn_tasks) == 1, "play do hulk/node1
 checar("_scf_papel != 'hulk' or gpu_dir | default('') == '/srv/containers/gpu'" in str(hn_tasks[0]),
        "hulk exige gpu_dir = /srv/containers/gpu (fixo no feeder)")
 checar("export ESCRIBA_IMAGEM={{ scf_agenda_escriba_imagem }}" in texto, "maquina.conf leva a mesma imagem do wrapper")
+checar("export SCF_CLAUDE_BIN={{ _home }}/.local/bin/claude" in texto, "maquina.conf leva SCF_CLAUDE_BIN (muse_pos exige)")
+checar("vault_origem" not in texto and "VAULT_ORIGEM" not in texto, "sem vault_origem (feeder bfaccfe removeu)")
 checar(d.get("scf_agenda_ssh_usuario") == "scf-agenda", "usuário dos hosts: scf-agenda")
 checar("User {{ scf_agenda_ssh_usuario }}" in texto, "ssh config do CT entra como scf-agenda")
 sudo = [t for p in plays for t in achatar(p.get("tasks"))
