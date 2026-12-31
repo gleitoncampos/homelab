@@ -77,6 +77,7 @@ ansible/
     ├── 09-orca-host.yml         # CT do Orca (fora do site.yml)
     ├── 10-hermes-host.yml       # CT do Hermes (fora do site.yml)
     ├── 11-metube-nas.yml        # Fila do share NEW montada no nó e entregue ao CT do MeTube (fora do site.yml)
+    ├── 12-nas-documentos-galeria.yml # Shares paperless, galeria e triagem (ro) montados no nó e entregues aos CTs do Swarm (fora do site.yml)
     └── network/
         ├── 01-opnsense-setup.yml   # Provisionamento do firewall (só roda contra o inventário de prod)
         ├── 02-openwrt-setup.yml    # Provisionamento do AP/roteador Wi-Fi

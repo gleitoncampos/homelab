@@ -1,0 +1,33 @@
+#!/bin/bash
+# Hookscript pre-start dos CTs que recebem share do NAS por bind mount, chamado
+# pelo PVE como `<script> <vmid> <fase>`. Gerado pelo playbooks/11-metube-nas.yml
+# (CT do MeTube) e pelo playbooks/12-nas-documentos-galeria.yml, com o mesmo
+# conteúdo: o script não leva VMID nem caminho, lê os mpN do próprio CT.
+#
+# No boot do nó o CT sobe logo depois da VM do OMV (startup.order), antes de os
+# shares estarem montados no nó. No pre-start, espera a montagem (tipo smb2) de
+# cada origem de mpN sob /mnt/nas-*. Estourou a espera, segue: o CT sobe sem o
+# share (o diretório existe vazio no nó, imutável, e a gravação no CT falha com
+# EPERM em vez de ir para o disco local). Com o NAS de volta, a unit monta no
+# nó; o CT provavelmente só o enxerga depois de `pct reboot <vmid>` (o bind foi
+# feito sobre o diretório vazio).
+# ⚠️ Nunca sair com erro: rc != 0 no pre-start ABORTA o start do CT.
+[ "${2:-}" = pre-start ] || exit 0
+
+ESPERA={{ nas_hook_espera_s }}
+# Origens dos mpN sob /mnt/nas- (inclui as pendentes, que valem neste start).
+DIRS=$(sed -n 's|^mp[0-9]*: \(/mnt/nas-[^,]*\),.*|\1|p' "/etc/pve/lxc/$1.conf" 2>/dev/null | sort -u)
+
+# `stat -f` num CIFS pendurado não volta e seguraria o pve-guests: 5 s por
+# tentativa (KILL 1 s depois); a espera total pode passar do teto em até ~6 s.
+fim=$((SECONDS + ESPERA))
+for DIR in $DIRS; do
+  until [ "$(timeout -k 1 5 stat -f -c %T "$DIR/." 2>/dev/null)" = smb2 ]; do
+    if [ "$SECONDS" -ge "$fim" ]; then
+      echo "nas pre-start: $DIR não montou em ${ESPERA}s; o CT $1 sobe sem ele (gravação falha). Com o NAS de volta: 'pct reboot $1'." >&2
+      continue 2
+    fi
+    sleep 1
+  done
+done
+exit 0
