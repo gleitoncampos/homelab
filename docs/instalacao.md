@@ -535,6 +535,11 @@ o primeiro cadastro pela página de login vira o admin. Faça o cadastro antes
 de pôr qualquer arquivo em `consume/`; com um documento no banco o cadastro
 fecha.
 
+A galeria (Noodle Gallery) sobe pelo `04` (`--tags galeria` deploya só ela) e
+recusa o deploy se `/mnt/galeria` não for o share gravável ou `/mnt/triagem`
+não for o share só leitura. O admin nasce no primeiro acesso pela web; a
+biblioteca externa (`/mnt/triagem`) é configurada pela interface depois dele.
+
 ## Conferência
 
 ```bash
@@ -562,6 +567,7 @@ isso restringe o **passo**. `--limit` restringe **hosts**, nunca playbooks:
 | nobreak (NUT) | `ansible-playbook playbooks/07-nut-ups.yml` | `proxmox` |
 | stacks de gestão | `ansible-playbook playbooks/04-stack-management.yml` | `homelab_managers` |
 | só o paperless-ngx | `ansible-playbook playbooks/04-stack-management.yml --tags paperless` | `homelab_managers` |
+| só a galeria | `ansible-playbook playbooks/04-stack-management.yml --tags galeria` | `homelab_managers` |
 | stacks de utilitários | `ansible-playbook playbooks/05-stack-utilities.yml` | `homelab_managers` |
 | backup dos convidados | `ansible-playbook playbooks/06-backup.yml` | `proxmox` |
 | host de GPU | `ansible-playbook playbooks/08-gpu-host.yml --limit gpu,homelab_managers` | `gpu` |
