@@ -146,13 +146,15 @@
     # o automount no start, e um NAS mudo travaria o start do CT. `nofail`:
     # nada no boot depende dele. uid/gid = dono da fila no NAS (smb:users), que
     # é o USER da imagem do MeTube; sem +100000 porque o CT é privilegiado.
+    # dir_mode com o 0 na frente: sem ele, o kernel lê 2775 como decimal e
+    # monta com 05327 (o dono perde a leitura do diretório).
     - name: Declarar a fila do share NEW no fstab do nó
       ansible.posix.mount:
         src: "//{{ metube_nas_host }}/{{ metube_nas_share }}/{{ metube_fila_subdir }}"
         path: "{{ metube_pve_fila_dir }}"
         fstype: cifs
         opts: >-
-          credentials={{ _credencial }},uid=1001,gid=100,file_mode=0664,dir_mode=2775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev
+          credentials={{ _credencial }},uid=1001,gid=100,file_mode=0664,dir_mode=02775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev
         state: present
 
     - name: Instalar a unit que monta a fila com retentativa  # noqa: no-relative-paths
