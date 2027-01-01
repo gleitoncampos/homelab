@@ -545,8 +545,10 @@ resource "proxmox_virtual_environment_container" "docker_swarm_node02" {
   }
 
   memory {
-    dedicated = 8192 # 8GB RAM (30/12/2026: Noodle Gallery pede 6 mínimo, 8 recomendado; plano D1)
-    swap      = 2048 # 2GB Swap ZRAM
+    # 31/12/2026: 12 GB para a stack vision (Orca, Hermes, Muse; plano de 25/12) somada à
+    # Noodle Gallery (30/12/2026: pede 6 mínimo, 8 recomendado; plano D1). Limite, não reserva.
+    dedicated = 12288 # 12GB RAM
+    swap      = 2048  # 2GB Swap ZRAM
   }
 
   # SEM bloco `features`: em CT privilegiado o PVE só aceita QUALQUER feature

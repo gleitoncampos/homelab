@@ -67,9 +67,14 @@ checar(set(por_vmid) == {200, 201}, "nas_docs_cts: CTs 200 e 201")
 for v, c in por_vmid.items():
     checar(literais.get(v) == c.get("hostname"), f"CT {v}: hostname = o do main.tf")
 shares = {s["share"]: (c["vmid"], s) for c in cts for s in c.get("shares", [])}
-checar(set(shares) == {"paperless", "galeria", "triagem"}, "shares: paperless, galeria, triagem")
+checar(set(shares) == {"paperless", "galeria", "triagem", "homelab-local"}, "shares: paperless, galeria, triagem, homelab-local")
 checar(shares.get("paperless", (0,))[0] == 200, "paperless vai ao CT 200")
 checar(shares.get("galeria", (0,))[0] == 201 and shares.get("triagem", (0,))[0] == 201, "galeria e triagem vão ao CT 201")
+# Stack vision (plano de 25/12/2026): o Orca no Swarm lê e grava no mesmo share do
+# CT do Orca, no mesmo caminho (orca_nas_mountpoint), com o usuário do 00-omv-setup.
+hl = shares.get("homelab-local", (0, {}))
+checar(hl[0] == 201 and hl[1].get("user") == "homelab-local" and hl[1].get("segredo") == "homelab_local_smb_password"
+       and hl[1].get("destino") == "/mnt/homelab-local", "homelab-local: CT 201, usuário do 00-omv-setup, em /mnt/homelab-local")
 tri = shares.get("triagem", (0, {}))[1]
 checar(tri.get("ro") is True and tri.get("user") == "triagem-ro" and tri.get("segredo") == "triagem_ro_smb_password",
        "triagem: ro, usuário triagem-ro")

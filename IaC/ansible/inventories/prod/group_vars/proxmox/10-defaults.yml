@@ -59,6 +59,15 @@ nas_docs_cts:
         mp: mp2
         destino: /mnt/triagem
         ro: true
+      # Stack vision (plano de 25/12/2026): o Orca no Swarm usa o mesmo share e o
+      # mesmo caminho do CT do Orca (orca_nas_mountpoint). Usuário e senha do
+      # 00-omv-setup.yml; a credencial no nó é a mesma que o 09 grava.
+      - share: homelab-local
+        user: homelab-local
+        segredo: homelab_local_smb_password
+        mp: mp3
+        destino: /mnt/homelab-local
+        ro: false
 
 # --- 13: shares NEW e gdrive montados no nó e entregues ao CT da agenda -------
 # Mesmo NAS do MeTube. CT SEM privilégio: uid/gid 101000 no CIFS = scf (1000)
