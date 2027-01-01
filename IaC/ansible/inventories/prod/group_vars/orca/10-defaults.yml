@@ -87,7 +87,8 @@ orca_arquivos_locais:
   - IaC/ansible/inventories/prod/group_vars/all/vault.yml
   - IaC/ansible/inventories/prod/group_vars/gpu/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/hermes/99-local.yml
-  - IaC/ansible/inventories/prod/group_vars/midia/99-local.yml
+  # group_vars/midia/99-local.yml volta aqui no rollout da mídia: hoje não existe
+  # no share, e o link sem force falha.
   - IaC/ansible/inventories/prod/group_vars/network/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/omv/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/orca/99-local.yml
