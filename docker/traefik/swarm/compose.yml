@@ -43,6 +43,12 @@ services:
       - --entrypoints.web.http.redirections.entryPoint.to=websecure
       - --entrypoints.web.http.redirections.entryPoint.scheme=https
       - --entryPoints.web.http.redirections.entrypoint.permanent=true
+      # Plugin do Sablier (ferramentas sob demanda, stack tools). A v1.6.0 exige
+      # Traefik >= 3.8: fica na v1.5.1 até o Traefik subir. O Traefik baixa o
+      # plugin na subida (GitHub) para ./plugins-storage, relativo ao cwd `/`;
+      # sem saída para a internet, só os middlewares sablier-* falham.
+      - --experimental.plugins.sablier.modulename=github.com/sablierapp/sablier-traefik-plugin
+      - --experimental.plugins.sablier.version=v1.5.1
     environment:
       - CF_DNS_API_TOKEN=${CLOUDFLARE_TOKEN} ## Passar essa env no Portainer
 
@@ -68,6 +74,10 @@ services:
       - /srv/containers/traefik/data/:/data #Certificate storage
       - /srv/containers/traefik/config:/config:ro #Configuration storage
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Download do plugin do Sablier: o uid 65532 não grava em `/`. tmpfs
+      # nasce 1777 e volta vazio a cada subida (o plugin é baixado de novo).
+      - type: tmpfs
+        target: /plugins-storage
     deploy:
       mode: replicated
       replicas: 1
@@ -87,8 +97,13 @@ services:
       # Só Traefik e Hermes (stack vision): o trusted_proxies do Hermes confia
       # só nesta sub-rede. Criada pelo 02.
       - traefik_hermes
+      # Só Traefik e Sablier (stack tools): a API do Sablier liga serviço e não
+      # fica na traefik_public. Criada pelo 02.
+      - traefik_sablier
 networks:
   traefik_public:
     external: true
   traefik_hermes:
+    external: true
+  traefik_sablier:
     external: true

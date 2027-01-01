@@ -1,0 +1,157 @@
+# Tools — ferramentas web sob demanda: IT-Tools, OmniTools e Stirling PDF,
+# ligadas pelo Sablier no primeiro acesso e desligadas depois de 30 min sem uso.
+# Trava em IaC/ansible/tests/gates_tools.py. Implantada pelo 15-stack-tools.yml.
+#
+# - Ferramentas com `replicas: 0`: o `docker stack deploy` volta as réplicas ao
+#   valor do compose; com 1, todo redeploy ligaria as três até a sessão vencer.
+#   Quem liga é o Sablier (label `sablier.enable`), escalando o serviço a 1.
+# - `traefik.swarm.lbswarm=true`: o Traefik roteia pelo VIP do serviço e não o
+#   descarta com 0 tasks; sem isso a rota some e o Sablier nunca é chamado.
+# - Middlewares do Sablier no file provider (docker/traefik/swarm/sablier.yml.j2),
+#   não em label: label de serviço a 0 réplicas some do Traefik, e label no
+#   próprio Sablier criaria rota padrão para a API dele.
+# - `rede-admin@file` antes do Sablier: quem não pode acessar nem acorda o serviço.
+# - Ferramentas no node02 (o que não é crítico vai para lá). O Sablier
+#   fica no manager: só manager responde a API de serviços do Swarm.
+# - Sablier fala com o Docker pelo socket-proxy (instância `sablier-api`), nunca
+#   pelo socket direto.
+# - Variáveis `${...}` vêm do playbook 15, sem padrão.
+
+services:
+  sablier:
+    image: sablierapp/sablier:1.22.2@sha256:407cb046b6b155bbc0f9b007ef36e5d77569e319478e8eb7561f607f29455f53
+    command:
+      - start
+      - --provider.name=docker_swarm
+    environment:
+      DOCKER_HOST: tcp://socket-proxy_sablier-api:2375
+    # Binário Go na porta 10000, sem estado em disco. ⚠️ read_only e cap_drop
+    # não foram testados com a imagem (não houve pull): conferir no 1º deploy.
+    read_only: true
+    cap_drop: [ALL]
+    networks:
+      - traefik_sablier
+      - socket_proxy_sablier
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: any
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M
+
+  it-tools:
+    image: ghcr.io/corentinth/it-tools:2024.10.22-7ca5933@sha256:8b8128748339583ca951af03dfe02a9a4d7363f61a216226fc28030731a5a61f
+    networks: [traefik_public]
+    deploy:
+      mode: replicated
+      replicas: 0
+      placement:
+        constraints:
+          - node.hostname == docker-swarm-node02
+      restart_policy:
+        condition: on-failure
+      # nginx estático; limite por estimativa, não medido.
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M
+      labels:
+        - "sablier.enable=true"
+        - "sablier.group=it-tools"
+        - "traefik.enable=true"
+        - "traefik.swarm.lbswarm=true"
+        - "traefik.http.routers.it-tools.rule=Host(\"${FQDN_ITTOOLS}\")"
+        - "traefik.http.routers.it-tools.entrypoints=websecure"
+        - "traefik.http.services.it-tools.loadbalancer.server.port=80"
+        - "traefik.http.routers.it-tools.service=it-tools"
+        - "traefik.http.routers.it-tools.tls.certresolver=cloudflare"
+        - "traefik.http.routers.it-tools.middlewares=rede-admin@file,sablier-it-tools@file"
+
+  omnitools:
+    image: iib0011/omni-tools:0.7.0@sha256:85f0e052a97326396c753e39de0ef74631c0783999ccca81ebc36262903ec9fa
+    networks: [traefik_public]
+    deploy:
+      mode: replicated
+      replicas: 0
+      placement:
+        constraints:
+          - node.hostname == docker-swarm-node02
+      restart_policy:
+        condition: on-failure
+      # nginx estático (o processamento é no navegador); limite por estimativa.
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M
+      labels:
+        - "sablier.enable=true"
+        - "sablier.group=omnitools"
+        - "traefik.enable=true"
+        - "traefik.swarm.lbswarm=true"
+        - "traefik.http.routers.omnitools.rule=Host(\"${FQDN_OMNITOOLS}\")"
+        - "traefik.http.routers.omnitools.entrypoints=websecure"
+        - "traefik.http.services.omnitools.loadbalancer.server.port=80"
+        - "traefik.http.routers.omnitools.service=omnitools"
+        - "traefik.http.routers.omnitools.tls.certresolver=cloudflare"
+        - "traefik.http.routers.omnitools.middlewares=rede-admin@file,sablier-omnitools@file"
+
+  # Sem volume: sem login não há usuário a guardar, e o settings.yml que ele
+  # gera em /configs sai dos env abaixo a cada subida. Imagem padrão (com OCR);
+  # a -fat só soma fontes e conversões de livro.
+  stirling-pdf:
+    image: stirlingtools/stirling-pdf:3.6.3@sha256:140fb187a1a4d6b3fc2d10713c24c52eced6f0898743ce277a77d14ca57d8667
+    environment:
+      SECURITY_ENABLELOGIN: "false"
+      SYSTEM_DEFAULTLOCALE: pt-BR
+      SYSTEM_ENABLEANALYTICS: "false"
+      SHOW_SURVEY: "false"
+    networks: [traefik_public]
+    # O Sablier só libera o acesso com a task saudável: sem healthcheck, a
+    # página de espera soltaria o usuário na JVM ainda subindo. Teste do
+    # compose oficial da v3.6.3.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8080/api/v1/info/status | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      start_period: 180s
+      retries: 3
+    deploy:
+      mode: replicated
+      replicas: 0
+      placement:
+        constraints:
+          - node.hostname == docker-swarm-node02
+      restart_policy:
+        condition: on-failure
+      # JVM com OCR; limite por estimativa (1–2 GB em uso), não medido.
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2048M
+      labels:
+        - "sablier.enable=true"
+        - "sablier.group=stirling-pdf"
+        - "traefik.enable=true"
+        - "traefik.swarm.lbswarm=true"
+        - "traefik.http.routers.stirling-pdf.rule=Host(\"${FQDN_STIRLING}\")"
+        - "traefik.http.routers.stirling-pdf.entrypoints=websecure"
+        - "traefik.http.services.stirling-pdf.loadbalancer.server.port=8080"
+        - "traefik.http.routers.stirling-pdf.service=stirling-pdf"
+        - "traefik.http.routers.stirling-pdf.tls.certresolver=cloudflare"
+        - "traefik.http.routers.stirling-pdf.middlewares=rede-admin@file,sablier-stirling-pdf@file"
+
+networks:
+  traefik_public:
+    external: true
+  # Só Traefik e Sablier; criada pelo 02.
+  traefik_sablier:
+    external: true
+  # Declarada na stack socket-proxy (02).
+  socket_proxy_sablier:
+    external: true

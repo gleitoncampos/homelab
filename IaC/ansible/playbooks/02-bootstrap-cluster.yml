@@ -132,6 +132,15 @@
         state: present
         attachable: false
 
+    # Só Traefik e Sablier (stack tools): a API do Sablier liga e desliga
+    # serviço e não fica exposta na traefik_public.
+    - name: Criar rede overlay traefik_sablier
+      community.docker.docker_network:
+        name: traefik_sablier
+        driver: overlay
+        state: present
+        attachable: false
+
     # Label da stack vision (Orca, Hermes, Muse): marca só os hosts com
     # `homelab_vision_node=true` na linha do inventário, sem hostname no
     # versionado. O nome do nó no Swarm é o hostname do host, não o nome do

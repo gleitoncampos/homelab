@@ -17,13 +17,16 @@
 # linha em branco nem comentário no meio: o regex do Renovate para na
 # primeira linha que não é item.
 imagens_pendentes_fabrica:
-  # docker/_catalog/{cronicle,linkwarden,stirling-pdf,bytestash,it-tools} (05)
+  # docker/_catalog/{cronicle,linkwarden,bytestash} (05)
   - cronicle/edge:v1.14.5
   - postgres:18.0-bookworm
   - ghcr.io/linkwarden/linkwarden:v2.13.0
-  - ghcr.io/stirling-tools/stirling-pdf:1.6.0-fat
   - ghcr.io/jordan-dalby/bytestash:1.5.12
+  # docker/tools/swarm/compose.yml (15)
+  - sablierapp/sablier:1.22.2
   - ghcr.io/corentinth/it-tools:2024.10.22-7ca5933
+  - iib0011/omni-tools:0.7.0
+  - stirlingtools/stirling-pdf:3.6.3
   # docker/_catalog/midia-tdarr/standalone/compose.yml (14)
   - ghcr.io/haveagitgat/tdarr:3.14.00
   - ghcr.io/haveagitgat/tdarr_node:3.14.00

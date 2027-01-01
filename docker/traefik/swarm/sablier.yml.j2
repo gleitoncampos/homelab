@@ -1,0 +1,32 @@
+{#
+  Middlewares do Sablier (ferramentas sob demanda da stack tools).
+
+  Renderizado por playbooks/02-bootstrap-cluster.yml em
+  /srv/containers/traefik/config/sablier.yml (file provider), pela lista
+  `traefik_sidecar_files`.
+
+  Aqui, e não em label: no Swarm o Traefik descarta as labels de serviço com
+  0 réplicas, e label no serviço do Sablier criaria uma rota padrão para a API
+  dele. Estratégia `dynamic` (página de espera): a `blocking` não é confiável
+  no Swarm (README do plugin, v1.5.1).
+
+  O nome `tools_sablier` é o do serviço na stack `tools`, alcançado pela rede
+  traefik_sablier. Um middleware por ferramenta: o grupo é o `sablier.group`
+  do serviço em docker/tools/swarm/compose.yml.
+#}
+http:
+  middlewares:
+{% for m in [
+  {'grupo': 'it-tools', 'nome': 'IT-Tools'},
+  {'grupo': 'omnitools', 'nome': 'OmniTools'},
+  {'grupo': 'stirling-pdf', 'nome': 'Stirling PDF'},
+] %}
+    sablier-{{ m.grupo }}:
+      plugin:
+        sablier:
+          sablierUrl: "http://tools_sablier:10000"
+          group: "{{ m.grupo }}"
+          sessionDuration: "30m"
+          dynamic:
+            displayName: "{{ m.nome }}"
+{% endfor %}
