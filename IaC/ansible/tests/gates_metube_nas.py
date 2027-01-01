@@ -146,8 +146,8 @@ checar(len(mnt) == 1, "uma entrada de fstab")
 if mnt:
     mm = mnt[0]["ansible.posix.mount"]
     opts = str(mm.get("opts", "")).strip()
-    checar(opts == "credentials={{ _credencial }},uid=1001,gid=100,file_mode=0664,dir_mode=2775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev",
-           "fstab: opções exatas (uid 1001/gid 100 sem +100000, noauto, nofail, sem senha)")
+    checar(opts == "credentials={{ _credencial }},uid=1001,gid=100,file_mode=0664,dir_mode=02775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev",
+           "fstab: opções exatas (uid 1001/gid 100 sem +100000, dir_mode octal com 0, noauto, nofail, sem senha)")
     checar(mm.get("state") == "present" and mm.get("fstype") == "cifs"
            and mm.get("path") == "{{ metube_pve_fila_dir }}"
            and mm.get("src") == "//{{ metube_nas_host }}/{{ metube_nas_share }}/{{ metube_fila_subdir }}",
