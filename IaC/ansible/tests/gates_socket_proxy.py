@@ -45,7 +45,7 @@ for n, s in svcs.items():
            f"{n}: tag + digest")
     checar("/var/run/docker.sock:/var/run/docker.sock:ro" in (s.get("volumes") or []), f"{n}: socket :ro")
     checar(s.get("read_only") is True and s.get("cap_drop") == ["ALL"], f"{n}: read_only e cap_drop ALL")
-    checar("no-new-privileges:true" in (s.get("security_opt") or []), f"{n}: no-new-privileges")
+    checar("security_opt" not in s, f"{n}: nenhum security_opt (o stack deploy descarta)")
     checar("ports" not in s, f"{n}: sem porta publicada")
     proibidas = {"EXEC", "SWARM", "SECRETS", "CONFIGS", "PLUGINS", "SYSTEM"}
     if n == "orca-api":

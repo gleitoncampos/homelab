@@ -11,12 +11,11 @@ x-endurecido: &endurecido
   volumes:
     - /var/run/docker.sock:/var/run/docker.sock:ro
   # O HAProxy roda como root (o socket é root:docker 0660 e o Swarm não aplica
-  # group_add); sem capability, rootfs só leitura, escrita só nos tmpfs.
+  # group_add); sem capability, rootfs só leitura, escrita só nos tmpfs. Sem
+  # `security_opt`: o `docker stack deploy` descarta a chave.
   read_only: true
   cap_drop:
     - ALL
-  security_opt:
-    - no-new-privileges:true
   tmpfs:
     - /run
     - /tmp
