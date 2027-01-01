@@ -266,6 +266,12 @@ checar(f"vision_nas: {NAS}" in play and f"vision_midia: {MIDIA}" in play
        and "{{ vision_nas }}/vision" not in play, "E5: nada da vision criado no homelab-local")
 checar(re.search(r"-\s*network\s*\n\s*-\s*inspect\s*\n\s*(-\s*.*\n\s*)*-\s*traefik_hermes", play),
        "trusted_proxies lido da traefik_hermes")
+_tarefas = (yaml.safe_load(play) or [{}])[0].get("tasks") or []
+_trf = [t for t in _tarefas if t.get("name") == "Exigir o Traefik na traefik_hermes"]
+checar("traefik_traefik" in bloco(play, "traefik_traefik") and ".Endpoint.VirtualIPs" in play and len(_trf) == 1
+       and (_trf[0].get("ansible.builtin.assert") or {}).get("that")
+       == ["_vision_hermes_rede_id.stdout | trim in _vision_traefik_redes.stdout.split()"],
+       "14 exige o Traefik na traefik_hermes")
 checar("follow: false" in bloco(play, "Dar o clone ao uid do Orca"), "chown recursivo do clone sem seguir link")
 checar("OPENROUTER_API_KEY='{{ hermes_api_key }}'" in env_blk
        and "MUSE4AI_API_KEY='{{ vision_muse4ai_api_key }}'" in env_blk, ".env com valores entre aspas")

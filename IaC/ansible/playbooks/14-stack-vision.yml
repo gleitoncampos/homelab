@@ -90,6 +90,41 @@
         fail_msg: "traefik_hermes sem sub-rede no IPAM: trusted_proxies ficaria vazio."
         quiet: true
 
+    # O 02 põe o Traefik na traefik_hermes a partir da branch do repo: rodado
+    # antes do merge, o Hermes fica sem rota. Confere pelo id da rede.
+    - name: Ler o id da traefik_hermes
+      ansible.builtin.command:
+        argv:
+          - docker
+          - network
+          - inspect
+          - --format
+          - '{{ "{{" }}.Id{{ "}}" }}'
+          - traefik_hermes
+      register: _vision_hermes_rede_id
+      changed_when: false
+      check_mode: false
+
+    - name: Ler as redes do serviço Traefik
+      ansible.builtin.command:
+        argv:
+          - docker
+          - service
+          - inspect
+          - --format
+          - '{{ "{{" }}range .Endpoint.VirtualIPs{{ "}}" }}{{ "{{" }}.NetworkID{{ "}}" }} {{ "{{" }}end{{ "}}" }}'
+          - traefik_traefik
+      register: _vision_traefik_redes
+      changed_when: false
+      check_mode: false
+
+    - name: Exigir o Traefik na traefik_hermes
+      ansible.builtin.assert:
+        that:
+          - _vision_hermes_rede_id.stdout | trim in _vision_traefik_redes.stdout.split()
+        fail_msg: "O Traefik não está na traefik_hermes: rode o 02 da main antes do 14."
+        quiet: true
+
     # findmnt lê só o mountinfo, sem stat: não trava em CIFS pendurado.
     # As opções contam: se o 12 falhar entre o fstab e o reboot do CT, a rodada
     # seguinte não remonta e o mount antigo (0664) segue no CT.

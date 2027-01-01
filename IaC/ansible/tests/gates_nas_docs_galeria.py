@@ -144,14 +144,34 @@ if mnt:
     checar(mm.get("state") == "present" and mm.get("fstype") == "cifs"
            and mm.get("path") == "/mnt/nas-{{ item.1.share }}" and mm.get("src") == "//{{ nas_docs_host }}/{{ item.1.share }}",
            "fstab: cifs //host/<share> em /mnt/nas-<share>, só declarado")
-    checar(mnt[0].get("register") == "_fstab", "fstab: registrado em _fstab")
+    checar("register" not in mnt[0], "fstab: sem register (o umount decide pelo que está montado)")
 
-# Opção nova num share montado: desmonta, a unit remonta e o CT reinicia.
-um = idx(lambda t: "umount /mnt/nas-{{ item.item.1.share }}" in str(modulo(t, "command") or ""))
-checar(len(um) == 1 and bool(mnt) and tasks.index(mnt[0]) < um[0]
-       and tasks[um[0]].get("loop") == "{{ _fstab.results }}" and tasks[um[0]].get("register") == "_desmontado"
-       and "item.changed" in str(tasks[um[0]].get("when")) and "_montado.results[_i].rc == 0" in str(tasks[um[0]].get("when")),
-       "desmonta só o share montado cuja entrada do fstab mudou")
+# Opção nova num share montado: desmonta, a unit remonta e o CT reinicia. A
+# decisão vem do que está montado (host e CT), não do fstab ter mudado: uma
+# rodada que cai no meio converge na seguinte.
+QUER = ("['ro' if _s.ro else 'rw', 'uid=' ~ (_s.uid | default(1000)), 'file_mode=' ~ (_s.file_mode | default('0664')), "
+        "'dir_mode=' ~ (_s.dir_mode | default('02775'))]")
+sonda = idx(lambda t: t.get("register") == "_montado")
+checar(len(sonda) == 1 and "findmnt -rn -o OPTIONS --mountpoint /mnt/nas-{{ item.1.share }}" in str(modulo(tasks[sonda[0]], "command")),
+       "sonda do host lê as opções do mount")
+um = idx(lambda t: "umount" in str(modulo(t, "command") or ""))
+if len(um) == 1:
+    tu = tasks[um[0]]
+    checar((modulo(tu, "command") or {}).get("argv") == ["timeout", "30", "umount", "/mnt/nas-{{ item.item.1.share }}"],
+           "umount com teto (timeout 30)")
+    checar(bool(mnt) and tasks.index(mnt[0]) < um[0] and tu.get("loop") == "{{ _montado.results }}"
+           and tu.get("register") == "_desmontado" and QUER in str((tu.get("vars") or {}).get("_quer"))
+           and "item.rc == 0" in str(tu.get("when"))
+           and "_quer | difference((item.stdout | trim).split(',')) | length > 0" in str(tu.get("when")),
+           "desmonta o share montado com opções diferentes das declaradas")
+else:
+    checar(False, "uma task de umount")
+noct = idx(lambda t: t.get("register") == "_no_ct")
+acc = idx(lambda t: "_remontados + [item.item.0.vmid]" in str((modulo(t, "set_fact") or {}).get("_remontados")))
+checar(len(noct) == 1 and "findmnt" in str(modulo(tasks[noct[0]], "command")) and "pct" in str(modulo(tasks[noct[0]], "command"))
+       and "{{ item.1.destino }}" in str(modulo(tasks[noct[0]], "command")), "lê as opções do share de dentro do CT")
+checar(len(acc) == 1 and bool(noct) and noct[0] < acc[0] and QUER in str((tasks[acc[0]].get("vars") or {}).get("_quer"))
+       and "item.rc == 0" in str(tasks[acc[0]].get("when")), "CT que ainda vê opção antiga entra em _remontados")
 ini = idx(lambda t: (modulo(t, "systemd") or {}).get("state") == "started")
 checar(len(ini) == 1 and bool(um) and um[0] < ini[0] and "_desmontado.results[_i].changed" in str(tasks[ini[0]].get("when")),
        "a unit monta de novo o share desmontado")
@@ -199,7 +219,8 @@ checar(len(set_hk) == 1 and bool(ass_hk) and ass_hk[0] < set_hk[0], "hookscript:
 cur = idx(lambda t: "--current" in str(modulo(t, "command") or ""))
 rb = idx(lambda t: "pct reboot" in str(modulo(t, "command") or ""))
 checar(len(rb) == 1 and bool(cur) and cur[0] < rb[0], "reboot só depois de ler o --current")
-checar(len(rb) == 1 and "item.item.vmid in _remontados" in str(tasks[rb[0]].get("when")), "reboot também do CT com share remontado")
+checar(len(rb) == 1 and "item.item.vmid in _remontados" in str(tasks[rb[0]].get("when"))
+       and bool(acc) and acc[0] < rb[0], "reboot também do CT com share remontado")
 sw = idx(lambda t: "Swarm.LocalNodeState" in str(modulo(t, "command") or ""))
 checar(bool(sw) and bool(rb) and rb[0] < sw[0], "espera o Swarm ativo no CT reiniciado antes do próximo nó")
 

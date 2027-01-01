@@ -108,9 +108,10 @@
       no_log: true
       diff: false
 
-    # findmnt (só mountinfo, sem stat): não trava num CIFS pendurado.
-    - name: Ver se cada share já está montado no nó
-      ansible.builtin.command: "findmnt -rn --mountpoint /mnt/nas-{{ item.1.share }}"
+    # findmnt (só mountinfo, sem stat): não trava num CIFS pendurado. As
+    # opções decidem o umount abaixo.
+    - name: Ver se cada share já está montado no nó, e com que opções
+      ansible.builtin.command: "findmnt -rn -o OPTIONS --mountpoint /mnt/nas-{{ item.1.share }}"
       loop: "{{ _meus | subelements('shares') }}"
       loop_control:
         label: "{{ item.1.share }}"
@@ -150,24 +151,26 @@
       loop: "{{ _meus | subelements('shares') }}"
       loop_control:
         label: "{{ item.1.share }}"
-      register: _fstab
 
     # Opção nova num share já montado (ex.: modo mais fechado) só vale
-    # desmontando: o cifs não troca uid nem modo no remount. A unit abaixo
-    # monta de novo; o CT segura a montagem antiga até reiniciar (no fim).
-    - name: Desmontar o share montado cujas opções mudaram
-      ansible.builtin.command: "umount /mnt/nas-{{ item.item.1.share }}"
-      when: item.changed and _montado.results[_i].rc == 0 and not ansible_check_mode
+    # desmontando: o cifs não troca uid nem modo no remount. Decide pelo que
+    # está montado, não pelo fstab ter mudado: uma rodada que caiu no meio
+    # desmonta na seguinte. A unit abaixo monta de novo; o CT segura a
+    # montagem antiga até reiniciar (no fim). timeout: CIFS pendurado não trava.
+    - name: Desmontar o share montado com opções diferentes das declaradas
+      ansible.builtin.command:
+        argv: [timeout, "30", umount, "/mnt/nas-{{ item.item.1.share }}"]
+      vars:
+        _s: "{{ item.item.1 }}"
+        _quer: "{{ ['ro' if _s.ro else 'rw', 'uid=' ~ (_s.uid | default(1000)), 'file_mode=' ~ (_s.file_mode | default('0664')), 'dir_mode=' ~ (_s.dir_mode | default('02775'))] }}"
+      when: >-
+        item.rc == 0 and not ansible_check_mode
+        and _quer | difference((item.stdout | trim).split(',')) | length > 0
       changed_when: true
-      loop: "{{ _fstab.results }}"
+      loop: "{{ _montado.results }}"
       loop_control:
         label: "{{ item.item.1.share }}"
-        index_var: _i
       register: _desmontado
-
-    - name: Guardar os CTs com share remontado
-      ansible.builtin.set_fact:
-        _remontados: "{{ _desmontado.results | selectattr('changed') | map(attribute='item.item.0.vmid') | list }}"
 
     - name: Instalar a unit que monta cada share com retentativa  # noqa: no-relative-paths
       ansible.builtin.template:
@@ -313,6 +316,35 @@
       loop: "{{ _meus }}"
       loop_control:
         label: "{{ item.vmid }}"
+
+    # O CT só vê a opção nova depois de reiniciar. Lido de dentro dele (CT
+    # parado: rc != 0, sobe já com a nova), para a rodada seguinte a uma que
+    # caiu antes do reboot ainda reiniciar.
+    - name: Ler as opções de cada share visto de dentro do CT
+      ansible.builtin.command:
+        argv: [pct, exec, "{{ item.0.vmid }}", --, findmnt, -rn, -o, OPTIONS, --mountpoint, "{{ item.1.destino }}"]
+      loop: "{{ _meus | subelements('shares') }}"
+      loop_control:
+        label: "{{ item.0.vmid }} {{ item.1.destino }}"
+      register: _no_ct
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Começar sem CT a reiniciar por share remontado
+      ansible.builtin.set_fact:
+        _remontados: []
+
+    - name: Guardar os CTs que ainda veem um share com opções antigas
+      ansible.builtin.set_fact:
+        _remontados: "{{ (_remontados + [item.item.0.vmid]) | unique }}"
+      vars:
+        _s: "{{ item.item.1 }}"
+        _quer: "{{ ['ro' if _s.ro else 'rw', 'uid=' ~ (_s.uid | default(1000)), 'file_mode=' ~ (_s.file_mode | default('0664')), 'dir_mode=' ~ (_s.dir_mode | default('02775'))] }}"
+      when: item.rc == 0 and _quer | difference((item.stdout | trim).split(',')) | length > 0
+      loop: "{{ _no_ct.results }}"
+      loop_control:
+        label: "{{ item.item.0.vmid }} {{ item.item.1.destino }}"
 
     - name: Ler a configuração em vigor dos CTs (sem o pendente)
       ansible.builtin.command: "pct config {{ item.vmid }} --current"
