@@ -379,7 +379,6 @@
         mode: '0750'
       loop:
         - traefik/config
-        - portainer
         - monitoring
         - alloy
         - prometheus
@@ -437,12 +436,14 @@
         group: "999"
         mode: '0700'
 
+    # O Traefik e o Portainer da fábrica rodam como 65532 (uid sem usuário no
+    # host, por isso o número).
     - name: Restringir ownership do diretório de dados do Traefik (contém certificados/ACME)
       ansible.builtin.file:
         path: "{{ containers_base_dir }}/traefik/data"
         state: directory
-        owner: root
-        group: root
+        owner: "65532"
+        group: "65532"
         mode: '0700'
 
     # O modo do acme.json passa a ser declarado, e não herdado do que o
@@ -462,10 +463,23 @@
       ansible.builtin.file:
         path: "{{ containers_base_dir }}/traefik/data/acme.json"
         state: file
-        owner: root
-        group: root
+        owner: "65532"
+        group: "65532"
         mode: '0600'
       when: traefik_acme_file.stat.exists
+
+    # Recursivo: o banco e os arquivos que o Portainer como root já criou também
+    # passam ao 65532, antes de o 02 reimplantar a stack. `follow: false`: um
+    # symlink nos dados não leva dono e modo para fora da árvore.
+    - name: Restringir ownership do diretório de dados do Portainer
+      ansible.builtin.file:
+        path: "{{ containers_base_dir }}/portainer"
+        state: directory
+        owner: "65532"
+        group: "65532"
+        mode: '0700'
+        recurse: true
+        follow: false
 
     # Ownership dedicado dos volumes de dados de monitoring/observabilidade,
     # no lugar do antigo workaround "chmod 777" que ainda aparece como
