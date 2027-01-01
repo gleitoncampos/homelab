@@ -6,7 +6,7 @@
 # render no nó vivem no `99-local.yml` ao lado (gitignorado), que carrega
 # depois e sobrescreve. O 14 recusa TROCAR.
 #
-# FORA do grupo `homelab` de propósito, como o Orca, o Hermes e a agenda: o
+# FORA do grupo `homelab` de propósito, como a agenda: o
 # 01-bootstrap-os e o Swarm não se aplicam a ele. As stacks sobem pelo
 # Portainer central, no endpoint do Portainer Agent deste CT.
 

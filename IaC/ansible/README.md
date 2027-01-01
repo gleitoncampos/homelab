@@ -74,7 +74,6 @@ ansible/
     ├── 06-backup.yml            # Backup agendado dos convidados do Proxmox que sustentam o Swarm
     ├── 07-nut-ups.yml           # Nobreak (NUT): driver no nó com o cabo USB, upsmon nos demais
     ├── 08-gpu-host.yml          # Host de GPU sob demanda (fora do site.yml)
-    ├── 09-orca-host.yml         # CT do Orca (fora do site.yml)
     ├── 11-metube-nas.yml        # Fila do share NEW montada no nó e entregue ao CT do MeTube (fora do site.yml)
     ├── 12-nas-documentos-galeria.yml # Shares paperless, galeria e triagem (ro) montados no nó e entregues aos CTs do Swarm (fora do site.yml)
     ├── 13-scf-agenda.yml        # CT da agenda do feeder: shares NEW/gdrive, chave presa a wrapper no hulk/node1, feeder, Claude e cron (fora do site.yml)

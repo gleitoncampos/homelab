@@ -598,9 +598,8 @@ vision_hermes_webapp_usuario: TROCAR
 vision_vnc_cidrs:
   - 100.64.0.0/10
 # Arquivos ignorados pelo git que viram symlink para o share homelab-local no
-# clone do homelab dentro do home do Orca. Cópia de orca_arquivos_locais
-# (group_vars/orca, do CT antigo, que sai no PR 5); o gates-vision exige as
-# duas iguais. Só nomes: o conteúdo nunca é lido.
+# clone do homelab dentro do home do Orca (HOMELAB_ARQUIVOS_LOCAIS, lida pelo
+# homelab-guard da imagem). Só nomes: o conteúdo nunca é lido.
 vision_orca_arquivos_locais:
   - .githooks/secret-patterns.local.txt
   - IaC/.bootstrap-state.local.json

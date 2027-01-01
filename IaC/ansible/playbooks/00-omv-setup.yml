@@ -106,10 +106,11 @@
     # com a que o 00-proxmox-setup.yml grava em
     # /etc/pve/priv/storage/<id>.pw — as duas saem da mesma chave do vault.
     omv_backup_user: smb
-    # Share e usuário SMB próprios do CT do Orca (servidor do Orca): o state do
+    # Share e usuário SMB próprios do Orca (stack vision): o state do
     # Terraform e os arquivos locais do repo vivem aqui, e só este usuário lê e
-    # escreve. O nome do usuário tem de bater com `orca_nas_user`
-    # (group_vars/orca/10-defaults.yml); a senha é a mesma chave do vault.
+    # escreve. O nome do usuário tem de bater com o `user` do share
+    # homelab-local (group_vars/proxmox/10-defaults.yml); a senha é a mesma
+    # chave do vault.
     omv_homelab_local_user: homelab-local
     omv_homelab_local_share: homelab-local
     # Pastas de uso pessoal no pool sem SSD, montadas pelas estações e pelo

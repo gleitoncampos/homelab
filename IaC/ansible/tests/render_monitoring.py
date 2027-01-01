@@ -34,7 +34,6 @@ GRUPOS = {
     "opnsense": ["fw-um"],
     "proxmox": ["hv-um", "hv-dois"],
     "gpu": ["gpu-um"],
-    "orca": ["orca-um"],
     "midia": ["midia-um"],
 }
 ENDERECOS = {
@@ -44,7 +43,6 @@ ENDERECOS = {
     "fw-um": "192.0.2.1",
     "hv-um": "192.0.2.40", "hv-dois": "192.0.2.41",
     "gpu-um": "192.0.2.50",
-    "orca-um": "192.0.2.60",
     "midia-um": "192.0.2.80",
 }
 # O AP saiu para a VLAN de gerência e o inventário segue no endereço antigo:
@@ -187,10 +185,6 @@ if prom:
     nome_gpu = {r["regex"]: r["replacement"] for r in node_job["relabel_configs"]
                 if r.get("target_label") == "instance"}
     checar(nome_gpu.get(f"{re.escape(ENDERECOS['gpu-um'])}:9100") == "GPU-UM", "gpu-um sai com instance em maiúsculas (HULK no real)")
-    # CT do Orca (grupo orca): mesmo job, role próprio e instance em maiúsculas.
-    checar(f"{ENDERECOS['orca-um']}:9100" in node_alvos, "orca-um é alvo do job node_exporter")
-    checar(papel.get(f"{re.escape(ENDERECOS['orca-um'])}:9100") == "orca", "orca-um sai com role=orca")
-    checar(nome_gpu.get(f"{re.escape(ENDERECOS['orca-um'])}:9100") == "ORCA-UM", "orca-um sai com instance em maiúsculas (hostname real)")
     # CT da mídia (grupo midia): idem, mais cAdvisor próprio e sondas das UIs.
     checar(f"{ENDERECOS['midia-um']}:9100" in node_alvos, "midia-um é alvo do job node_exporter")
     checar(papel.get(f"{re.escape(ENDERECOS['midia-um'])}:9100") == "midia", "midia-um sai com role=midia")

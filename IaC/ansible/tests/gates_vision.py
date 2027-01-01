@@ -284,10 +284,8 @@ checar(all(x in reinicio for x in ("_vision_hermes_cfg is changed", "_vision_her
                                    "vision_{{ item.svc }}", "not ansible_check_mode")),
        "14 reinicia Hermes e proxy quando arquivo muda")
 comum = yaml.safe_load(ler(RAIZ / "inventories" / "_common" / "all.yml")) or {}
-orca_def = yaml.safe_load(ler(RAIZ / "inventories" / "prod" / "group_vars" / "orca" / "10-defaults.yml")) or {}
-checar(bool(comum.get("vision_orca_arquivos_locais"))
-       and comum.get("vision_orca_arquivos_locais") == orca_def.get("orca_arquivos_locais"),
-       "vision_orca_arquivos_locais = orca_arquivos_locais do CT antigo (mesma lista do guard)")
+checar("IaC/ansible/.ansible_vault_pass" in (comum.get("vision_orca_arquivos_locais") or []),
+       "vision_orca_arquivos_locais traz a senha do vault (lista do guard)")
 for seg in ("hermes_api_key", "hermes_webapp_senha_hash", "hermes_webapp_segredo", "vision_muse_vnc_senha"):
     checar(f"- {seg}" in play, f"vault exige {seg}")
 
@@ -351,6 +349,17 @@ checar(not re.search(r"^\[hermes\]", hosts_example, re.M), "grupo hermes fora do
 checar(not re.search(r"groups\['hermes'\]", rastreados), "nenhum arquivo lê o grupo hermes")
 checar(not re.search(r"10-hermes-host|gates_hermes_host|hermes_vmid|hermes_node", rastreados),
        "nenhuma referência ao playbook, ao gate ou ao CT antigo do Hermes")
+
+# PR 5: o CT antigo do Orca saiu do código; a stack vision o substitui.
+print("\n== CT antigo do Orca fora do código ==")
+checar(not (RAIZ / "playbooks" / "09-orca-host.yml").exists(), "playbooks/09-orca-host.yml removido")
+checar(not (RAIZ / "inventories" / "prod" / "group_vars" / "orca").exists(), "group_vars/orca removido")
+checar(not (RAIZ / "templates" / "orca").exists(), "templates/orca removido")
+checar(not re.search(r"\borca_(node|vm_id|hostname)\b", tf), "CT do Orca fora do Terraform")
+checar(not re.search(r"^\[orca\]", hosts_example, re.M), "grupo orca fora do inventário de exemplo")
+checar(not re.search(r"groups\['orca'\]", rastreados), "nenhum arquivo lê o grupo orca")
+checar(not re.search(r"09-orca-host|gates_orca_host|orca-pre-start|orca_vmid|orca_hostname|orca_node", rastreados),
+       "nenhuma referência ao playbook, ao gate ou ao CT antigo do Orca")
 
 if falhas:
     sys.exit(f"\n✗ gates-vision: {len(falhas)} falha(s)")

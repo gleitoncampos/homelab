@@ -62,9 +62,8 @@ nas_docs_cts:
         destino: /mnt/triagem
         ro: true
       # Stack vision (plano de 25/12/2026): o Orca no Swarm usa o mesmo share e o
-      # mesmo caminho do CT do Orca (orca_nas_mountpoint). Usuário e senha do
-      # 00-omv-setup.yml; a credencial no nó é a mesma que o 09 grava. 0600/0700
-      # como no 09: só o uid do Orca (1000) lê; os outros uids do CT, não.
+      # mesmo caminho do antigo CT do Orca. Usuário e senha do 00-omv-setup.yml.
+      # 0600/0700: só o uid do Orca (1000) lê; os outros uids do CT, não.
       - share: homelab-local
         user: homelab-local
         segredo: homelab_local_smb_password

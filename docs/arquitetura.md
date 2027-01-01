@@ -15,7 +15,6 @@ flowchart TB
         nas["VM OpenMediaVault"]
         wrk["CT Swarm worker"]
         dev["CT dev"]
-        orca["CT Orca"]
     end
     ap["Access point OpenWrt"]
     gpu["Host de GPU"]

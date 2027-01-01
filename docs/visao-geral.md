@@ -16,7 +16,6 @@ Este documento descreve o que o repositório define. O estado em execução pode
 | Nó manager do Swarm | Docker Swarm manager | CT no primário | `main.tf`; `00-node-bootstrap.yml`, `01-bootstrap-os.yml`, `02-bootstrap-cluster.yml` |
 | Nó worker do Swarm | Docker Swarm worker | CT no secundário | idem |
 | Nó de desenvolvimento | ambiente `dev`, fora do Swarm de produção | CT no secundário | `main.tf`; inventário `IaC/ansible/inventories/dev/` |
-| Orca | servidor headless para agentes de código | CT não privilegiado no secundário | `main.tf`; `IaC/ansible/playbooks/09-orca-host.yml` |
 | Host de GPU | inferência sob demanda (Ollama, whisper.cpp, Speaches, Whisper ASR) | físico | `IaC/ansible/playbooks/08-gpu-host.yml` |
 | Nobreak (NUT) | desligamento coordenado em queda de energia | USB em um nó Proxmox | `IaC/ansible/playbooks/07-nut-ups.yml` |
 | Backup de convidados | backup das VMs e CTs para o NAS | nós Proxmox | `IaC/ansible/playbooks/06-backup.yml` |
