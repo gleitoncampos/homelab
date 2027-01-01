@@ -352,7 +352,7 @@ $EDITOR inventories/dev/hosts.ini    # idem, nós de dev
 ### Ainda fora do vault
 
 Estas stacks não têm playbook, então seus segredos existem apenas no banco do Portainer
-(digitados na UI), sem registro nem rotação: **firefly3, pricebuddy**
+(digitados na UI), sem registro nem rotação: **pricebuddy**
 e as demais anotadas no backlog de hardening, que fica fora do versionamento.
 Serão migradas aos poucos. (**cronicle** e **grafana** já saíram desta lista:
 `05-stack-utilities.yml` injeta `cronicle_secret_key` e `03-stack-monitoring.yml`
