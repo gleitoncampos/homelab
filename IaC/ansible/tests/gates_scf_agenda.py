@@ -160,11 +160,16 @@ checar(str(reboot.get("when", "")).strip().startswith("_atual.stdout is defined"
        "bloco do reboot exige _atual antes de lê-lo")
 ct_play = next((p for p in plays if "feeder, Claude e cron" in p.get("name", "")), {})
 ct_tasks = list(achatar(ct_play.get("tasks")))
-pac = next((i for i, t in enumerate(ct_tasks)
-            if {"docker-buildx-plugin", "python3-jsonschema"} <= set(t.get("ansible.builtin.apt", {}).get("name") or [])), None)
+# apt-get por command: o módulo apt exige python3-apt, que o CT não tem.
+pac = next((i for i, t in enumerate(ct_tasks) if "ansible.builtin.command" in t
+            and "apt-get install" in str(t["ansible.builtin.command"])
+            and "docker-buildx-plugin" in str(t["ansible.builtin.command"])
+            and "python3-jsonschema" in str(t["ansible.builtin.command"])), None)
 build = next((i for i, t in enumerate(ct_tasks) if "Construir as imagens do feeder" in t.get("name", "")), None)
 checar(pac is not None and build is not None and pac < build and "feeder" in ct_tasks[pac].get("tags", []),
-       "CT instala buildx e python3-jsonschema (tag feeder) antes do build")
+       "CT instala buildx e python3-jsonschema (apt-get, tag feeder) antes do build")
+checar(not any("ansible.builtin.apt" in t and "feeder" in t.get("tags", []) for t in ct_tasks),
+       "tag feeder sem o módulo apt (CT sem python3-apt)")
 aut = [t for p in plays for t in achatar(p.get("tasks")) if "ansible.posix.authorized_key" in t]
 ak = aut[0]["ansible.posix.authorized_key"] if len(aut) == 1 else {}
 opc = str(ak.get("key_options", ""))
