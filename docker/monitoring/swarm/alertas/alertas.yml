@@ -197,6 +197,34 @@ groups:
           summary: "Storage {{ $labels.storage }} quase cheio{{ if $labels.instance }} em {{ $labels.instance }}{{ end }}"
           description: "O storage {{ $labels.storage }}{{ if $labels.instance }} de {{ $labels.instance }}{{ end }} do PVE está com {{ $value | humanizePercentage }} de uso."
 
+      # Tendência do `local-lvm` (thin pool de cada nó), ao lado das faixas fixas acima.
+      # Em 31/12/2026 o pool do nó secundário foi de 57% a 93% em ~90 min (imagens de
+      # build gravadas num CT): a ~20 GB/h, os 10% acima do limiar de 90% duram ~15 min,
+      # e o PveStorageQuaseCheio avisou só ~20 min antes do pico. Esta regra projeta o uso
+      # da última hora 2 h à frente e dispara quando a projeção alcança o tamanho do pool.
+      # Janela de 1 h e horizonte de 2 h escolhidos contra 14 dias de série real: foi a
+      # única combinação (de 30m/1h × 2h/4h) que acusou só o evento de 31/12; com 30 min,
+      # um degrau isolado de ~5 GB (pull de imagem) também disparava. O valor é o uso
+      # ATUAL (o `and` só filtra), para a descrição dizer onde o pool está. Sem o NAS:
+      # backup cresce em degrau noturno previsível e tem a faixa de 80%/90%.
+      - alert: PveStorageEnchendoRapido
+        expr: |
+          max by (storage, instance) (
+            label_replace(
+              (pve_disk_usage_bytes{id=~"storage/[^/]+/local-lvm"} / (pve_disk_size_bytes{id=~"storage/[^/]+/local-lvm"} > 0))
+                and on (id, instance)
+              (predict_linear(pve_disk_usage_bytes{id=~"storage/[^/]+/local-lvm"}[1h], 7200)
+                >= on (id, instance) pve_disk_size_bytes{id=~"storage/[^/]+/local-lvm"}),
+              "storage", "$1", "id", "storage/[^/]+/(.*)")
+          )
+        for: 10m
+        keep_firing_for: 2m
+        labels:
+          severity: critico
+        annotations:
+          summary: "Storage {{ $labels.storage }} enchendo rápido em {{ $labels.instance }}"
+          description: "O storage {{ $labels.storage }} de {{ $labels.instance }} do PVE está com {{ $value | humanizePercentage }} de uso e, no ritmo da última hora, enche em menos de 2 horas."
+
       # Gateway que o OPNsense tirou do failover (`opnsense_gateway_down`, status do
       # pluginctl; `loss`/`delay` não contam, o gateway segue no failover). O tier vem de
       # `opnsense_gateway_tier` (1 = principal) e o join casa por `instance, gateway`:

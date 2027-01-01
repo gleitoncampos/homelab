@@ -136,6 +136,77 @@
         - docker_daemon_config.changed
         - docker_allow_restart | default(false) | bool
 
+    # Limpeza diária do que o Docker acumula e ninguém usa. Em 31/12/2026 imagens
+    # de build de teste e build cache num nó encheram o thin pool do hipervisor
+    # (de 57% a 99,5% em ~2 h); o `pct fstrim` semanal só devolve bloco APAGADO.
+    # Escopo fechado de propósito, e o gate (gates_docker_prune.py) recusa o resto:
+    #   - `builder prune --all`: todo build cache sem uso há mais que a idade
+    #     mínima, inclusive o das imagens internas do frontend do BuildKit (sem
+    #     `--all` sobram registros que nenhum build referencia). Cache em uso
+    #     por um build não é removido pelo BuildKit;
+    #   - `image prune` SEM `-a`: só imagens dangling (sem tag). Imagem com tag,
+    #     mesmo sem container, fica — o Swarm pode reagendar a task para este nó.
+    # Nunca `system prune`, `--volumes`, `container prune` nem `volume prune`:
+    # volume é estado, e container parado de task do Swarm é histórico de falha.
+    # A idade mínima (`until`) protege o build em andamento: a camada e a imagem
+    # intermediária recém-criadas ficam fora do corte.
+    # O assert confere o valor real do inventário (inclusive o 99-local.yml, que
+    # o gate do repo não enxerga): horas inteiras, no mínimo 1h.
+    - name: Conferir a idade mínima da limpeza do Docker (horas inteiras, pelo menos 1h)
+      ansible.builtin.assert:
+        that:
+          - docker_prune_idade_minima | default('24h') is match('^[1-9][0-9]*h$')
+        fail_msg: "docker_prune_idade_minima precisa ser horas inteiras >= 1 (ex.: 24h), achado: {{ docker_prune_idade_minima | default('24h') }}"
+        quiet: true
+
+    - name: Instalar o serviço de limpeza do Docker (build cache e imagens dangling)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/docker-prune.service
+        content: |
+          # Gerado pelo Ansible (01-bootstrap-os.yml). Não editar à mão.
+          [Unit]
+          Description=Limpeza do Docker: build cache e imagens dangling mais velhos que {{ docker_prune_idade_minima | default('24h') }}
+          After=docker.service
+          Requisite=docker.service
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/bin/docker builder prune --all --force --filter until={{ docker_prune_idade_minima | default('24h') }}
+          ExecStart=/usr/bin/docker image prune --force --filter until={{ docker_prune_idade_minima | default('24h') }}
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Agendar a limpeza do Docker (diária)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/docker-prune.timer
+        content: |
+          # Gerado pelo Ansible (01-bootstrap-os.yml). Não editar à mão.
+          [Unit]
+          Description=Limpeza diária do Docker (build cache e imagens dangling)
+
+          [Timer]
+          OnCalendar=daily
+          RandomizedDelaySec=1h
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+        owner: root
+        group: root
+        mode: '0644'
+
+    # Fora do --check: lá o copy acima é só simulado e o systemd falharia em
+    # "Could not find the requested service" (mesmo motivo do timer de trim
+    # dos CTs no 00-proxmox-setup.yml).
+    - name: Ativar o timer de limpeza do Docker
+      when: not ansible_check_mode
+      ansible.builtin.systemd:
+        name: docker-prune.timer
+        state: started
+        enabled: true
+        daemon_reload: true
+
     # O journal do systemd não tem teto por padrão: ele usa até 10% do disco.
     # Medido neste nó, 2,7 GB — encostado no teto de um disco de 32 GB. Reiniciar
     # o journald não derruba nada.
