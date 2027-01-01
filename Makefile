@@ -408,7 +408,7 @@ gates-imagens-fabrica-rede: ## (rede) cosign real contra imagem publicada da fá
 validate-alloy: ## Valida config.alloy com o binário do Alloy, na versão do compose
 	@if ! command -v docker >/dev/null 2>&1; then \
 	  echo -e "\033[33m  ! docker ausente — validação do Alloy pulada\033[0m"; exit 0; fi; \
-	img=$$(grep -oE 'grafana/alloy:[^"[:space:]]+' docker/monitoring/swarm/compose.yml | head -1); \
+	img=$$(grep -oE 'ghcr\.io/gleitoncampos/alloy:[^"[:space:]]+' docker/monitoring/swarm/compose.yml | head -1); \
 	if [ -z "$$img" ]; then echo "✗ não achei a imagem do Alloy no compose"; exit 1; fi; \
 	docker run --rm -v "$(CURDIR)/docker/monitoring/swarm:/c:ro" --entrypoint /bin/alloy "$$img" \
 	  validate /c/config.alloy && echo "✓ config.alloy válido ($$img)"

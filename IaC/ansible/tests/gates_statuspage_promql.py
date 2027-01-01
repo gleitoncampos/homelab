@@ -38,7 +38,7 @@ if shutil.which("docker") is None:
     print("  ! docker ausente — gate semântico das expressões pulado (localmente; no CI falha)")
     sys.exit(0)
 
-_img = re.search(r"quay\.io/prometheus/prometheus:v[0-9.]+", COMPOSE)
+_img = re.search(r"ghcr\.io/gleitoncampos/prometheus:v[0-9.]+@sha256:[0-9a-f]{64}", COMPOSE)
 if _img is None:
     sys.exit("✗ não achei a imagem do Prometheus no compose")
 IMG = _img.group(0)

@@ -213,7 +213,7 @@ for _i in AM.get("inhibit_rules", []):
 # --- serviço no compose ----------------------------------------------------
 _svc = yaml.safe_load(COMPOSE)["services"].get("alertmanager") or {}
 checar(bool(_svc), "serviço alertmanager no compose")
-checar(re.fullmatch(r"quay\.io/prometheus/alertmanager:v[0-9]+\.[0-9]+\.[0-9]+", _svc.get("image", "")) is not None,
+checar(re.fullmatch(r"ghcr\.io/gleitoncampos/alertmanager:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}", _svc.get("image", "")) is not None,
        f"imagem do Alertmanager com tag fixa ({_svc.get('image')})")
 checar("ports" not in _svc, "alertmanager sem `ports:` (só a overlay; o Prometheus o alcança por ela)")
 checar("container_name" not in _svc, "alertmanager sem container_name (Swarm)")
@@ -398,7 +398,7 @@ if shutil.which("docker") is None:
         sys.exit(f"\n✗ gates-alertas: {len(falhas)} falha(s)")
     sys.exit(0)
 
-_img = re.search(r"quay\.io/prometheus/prometheus:v[0-9.]+", COMPOSE)
+_img = re.search(r"ghcr\.io/gleitoncampos/prometheus:v[0-9.]+@sha256:[0-9a-f]{64}", COMPOSE)
 if _img is None:
     sys.exit("✗ não achei a imagem do Prometheus no compose")
 IMG = _img.group(0)
@@ -412,7 +412,7 @@ for etapa, args in (("check rules", ["check", "rules", "/t/alertas.yml"]),
     checar(r.returncode == 0 and ("SUCCESS" in saida), f"promtool {etapa} ({'ok' if r.returncode == 0 else saida[-1500:]})")
 
 print("amtool (Alertmanager):")
-_img_am = re.search(r"quay\.io/prometheus/alertmanager:v[0-9.]+", COMPOSE)
+_img_am = re.search(r"ghcr\.io/gleitoncampos/alertmanager:v[0-9.]+@sha256:[0-9a-f]{64}", COMPOSE)
 if _img_am is None:
     sys.exit("✗ não achei a imagem do Alertmanager no compose")
 IMG_AM = _img_am.group(0)

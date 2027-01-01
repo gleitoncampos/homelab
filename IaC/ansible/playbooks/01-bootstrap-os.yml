@@ -485,10 +485,10 @@
     # no lugar do antigo workaround "chmod 777" que ainda aparece como
     # comentário no compose.yml da stack monitoring. Os UIDs abaixo são os
     # que cada imagem usa internamente para gravar em disco; usamos o
-    # número (não o nome de usuário) porque 10001 e 472 não existem como
+    # número (não o nome de usuário) porque 10001, 472 e 473 não existem como
     # usuário no host — passar o nome faria o chown falhar com "failed to
-    # look up user". O Alloy roda como root dentro do container, então seu
-    # diretório de dados não precisa de chown (root já é o dono padrão).
+    # look up user". O 03 usa os mesmos números e é quem acerta, recursivo, o
+    # que já foi gravado.
     - name: Ajustar ownership dos diretórios de dados de monitoring/observabilidade
       ansible.builtin.file:
         path: "{{ containers_base_dir }}/{{ item.path }}"
@@ -497,10 +497,10 @@
         group: "{{ item.group }}"
         mode: "{{ item.mode }}"
       loop:
-        - { path: "prometheus/data", owner: "65534", group: "docker", mode: "0750" }
-        - { path: "grafana/data", owner: "472", group: "docker", mode: "0750" }
-        - { path: "loki/data", owner: "10001", group: "docker", mode: "0750" }
-        - { path: "alloy/data", owner: "root", group: "docker", mode: "0750" }
+        - { path: "prometheus/data", owner: "65534", group: "65534", mode: "0750" }
+        - { path: "grafana/data", owner: "472", group: "0", mode: "0750" }
+        - { path: "loki/data", owner: "10001", group: "10001", mode: "0750" }
+        - { path: "alloy/data", owner: "473", group: "473", mode: "0750" }
       loop_control:
         label: "{{ item.path }}"
 
