@@ -35,7 +35,7 @@ TFLINT_IMAGE     := ghcr.io/terraform-linters/tflint:v0.66.0@sha256:65b9944a9274
         render-proxmox-ifaces render-openwrt-led render-openwrt-network render-openwrt-wifi-neighbors render-opnsense-kea render-opnsense-wan6 render-opnsense-dnsbl render-opnsense-pf-estados render-opnsense-dns-bypass gates-unbound-overrides render-opnsense-antiportscan render-opnsense-ipv6 render-opnsense-ssh render-opnsense-syslog gates-node-bootstrap gates-swarm-ct gates-pve-exporter gates-monitoring gates-statuspage-promql gates-alertas gates-alertas-log gates-notificacao gates-nut gates-openwrt-nfc gates-openwrt-upgrade \
         gates-ordem-vlan gateway-metrics gates-crowdsec-metrics inventario-diretorio gates-identidade \
         gates-tailscale gates-vault-local gates-cpu-pinning validate-alloy render-traefik \
-        gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-docker-prune gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-metube-nas gates-nas-docs-galeria gates-scf-agenda test-scf-agenda-oci gates-metube gates-paperless gates-galeria gates-securo gates-socket-proxy gates-higiene \
+        gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-docker-prune gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-metube-nas gates-nas-docs-galeria gates-scf-agenda test-scf-agenda-oci gates-metube gates-midia gates-paperless gates-galeria gates-securo gates-socket-proxy gates-higiene \
         gates-imagens-fabrica gates-imagens-fabrica-rede
 
 help: ## Lista os alvos
@@ -70,7 +70,7 @@ ssh-keys: ## Instala a chave gerada pelo bootstrap em todo host do inventário (
 test-bootstrap: ## Testa os renderizadores do bootstrap contra os consumidores reais
 	@python3 IaC/bootstrap/test_render.py
 
-check: lint validate-tf validate-compose validate-ansible validate-patterns check-common-copies links test-bootstrap render-opnsense render-monitoring render-proxmox-ifaces render-openwrt-led render-openwrt-network render-openwrt-wifi-neighbors render-opnsense-kea render-opnsense-wan6 render-opnsense-dnsbl render-opnsense-pf-estados render-opnsense-dns-bypass gates-unbound-overrides render-opnsense-antiportscan render-opnsense-ipv6 render-opnsense-ssh render-opnsense-syslog gates-node-bootstrap gates-swarm-ct gates-pve-exporter gates-monitoring gates-statuspage-promql gates-alertas gates-alertas-log gates-notificacao gates-nut gates-openwrt-nfc gates-openwrt-upgrade gates-ordem-vlan gateway-metrics gates-crowdsec-metrics inventario-diretorio gates-identidade gates-tailscale gates-vault-local gates-cpu-pinning validate-alloy render-traefik gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-docker-prune gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-metube-nas gates-nas-docs-galeria gates-scf-agenda test-scf-agenda-oci gates-metube gates-paperless gates-galeria gates-securo gates-socket-proxy gates-higiene gates-imagens-fabrica ## Tudo que a CI roda
+check: lint validate-tf validate-compose validate-ansible validate-patterns check-common-copies links test-bootstrap render-opnsense render-monitoring render-proxmox-ifaces render-openwrt-led render-openwrt-network render-openwrt-wifi-neighbors render-opnsense-kea render-opnsense-wan6 render-opnsense-dnsbl render-opnsense-pf-estados render-opnsense-dns-bypass gates-unbound-overrides render-opnsense-antiportscan render-opnsense-ipv6 render-opnsense-ssh render-opnsense-syslog gates-node-bootstrap gates-swarm-ct gates-pve-exporter gates-monitoring gates-statuspage-promql gates-alertas gates-alertas-log gates-notificacao gates-nut gates-openwrt-nfc gates-openwrt-upgrade gates-ordem-vlan gateway-metrics gates-crowdsec-metrics inventario-diretorio gates-identidade gates-tailscale gates-vault-local gates-cpu-pinning validate-alloy render-traefik gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-docker-prune gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-metube-nas gates-nas-docs-galeria gates-scf-agenda test-scf-agenda-oci gates-metube gates-midia gates-paperless gates-galeria gates-securo gates-socket-proxy gates-higiene gates-imagens-fabrica ## Tudo que a CI roda
 	@echo
 	@echo "✓ check completo"
 
@@ -369,6 +369,9 @@ test-scf-agenda-oci: ## Plan offline do CT da agenda (o provider só aceita a ta
 
 gates-metube: ## Confere o MeTube: imagem da fábrica, sem porta, atrás de rede-admin, fila do NAS conferida no 04 antes do deploy
 	@python3 $(ANSIBLE_DIR)/tests/gates_metube.py
+
+gates-midia: ## Confere a stack de mídia: imagens por digest, biblioteca :ro, arrs com Forms, qBittorrent só pelo Gluetun, portas == midia_uis, 14 standalone com remoção de órfãos
+	@python3 $(ANSIBLE_DIR)/tests/gates_midia.py
 
 gates-paperless: ## Confere o paperless-ngx: imagens da fábrica, sem porta, atrás de rede-admin, share do NAS conferido no 04, só a parte do paperless com a tag paperless
 	@python3 $(ANSIBLE_DIR)/tests/gates_paperless.py
