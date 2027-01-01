@@ -89,11 +89,15 @@
     # `unique` porque vários arquivos dividem o mesmo diretório: sem ele
     # /srv/containers/grafana seria recriado e re-dono a cada execução, três
     # vezes por rodada, num diretório que já existe e não é nosso.
+    # 0750, o mesmo modo do 01-bootstrap-os para as subpastas de
+    # /srv/containers: com 0755 aqui, cada rodada de um desfazia a do outro.
+    # Os containers leem pelo bind mount do arquivo, que o dockerd resolve
+    # como root, então o modo da pasta-mãe não tira a leitura deles.
     - name: Criar os diretórios dos arquivos de configuração dos sidecars
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
-        mode: '0755'
+        mode: '0750'
       loop: "{{ monitoring_sidecar_files | map(attribute='dest') | map('dirname') | unique | list }}"
 
     # `.j2` no `src` marca o que precisa de renderização. O resto é cópia

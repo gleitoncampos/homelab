@@ -346,6 +346,28 @@ opnsense_aliases:
     expire: ''
     categories: ''
     description: DOH List - Dibdot + Hagezi
+  # Borda anycast compartilhada da Vercel. A DOH_list (lista de IP) pega IPs
+  # dela por causa de DoH hospedado lá, e o DNS de sites na Vercel roda entre
+  # esses IPs: status.tailscale.com e shortiostatus.com falhavam ~12% dos
+  # scrapes por SYN descartado (01/01/2027). Só os /24 afetados.
+  - uuid: a1000000-0000-4000-8000-0000000ce1a1
+    enabled: '1'
+    name: DOH_EXCECAO_VERCEL
+    type: network
+    path_expression: ''
+    proto: ''
+    interface: ''
+    counters: '0'
+    updatefreq: ''
+    content: '66.33.60.0/24
+
+      76.76.21.0/24'
+    password: ''
+    username: ''
+    authtype: ''
+    expire: ''
+    categories: ''
+    description: Vercel anycast, excecao da DOH_list
   - uuid: b5b1911d-4f28-4658-a796-73ea25bce1ea
     enabled: '1'
     name: crowdsec_blacklists
@@ -1005,6 +1027,65 @@ opnsense_rules:
     shaper1: ''
     shaper2: ''
     description: Ping (echo request) aos IPs da DOH_list, sinal de internet do AP
+  # Passagem SÓ de TCP 443 para os /24 da Vercel (alias DOH_EXCECAO_VERCEL),
+  # ANTES do bloqueio anti-DoH. Depois dele, em lan/vlan*, só há bloqueio
+  # para rede privada, o próprio firewall e a 587, e nenhum route-to: o quick
+  # não pula outro controle. Trava em tests/render_opnsense_dns_bypass.py.
+  - uuid: a1000000-0000-4000-8000-0000000ce1a0
+    enabled: '1'
+    statetype: keep
+    state-policy: ''
+    sequence: '1'
+    action: pass
+    quick: '1'
+    interfacenot: '0'
+    interface: lan,vlan10,vlan20,vlan30,vlan40,vlan50
+    direction: in
+    ipprotocol: inet
+    protocol: TCP
+    icmptype: ''
+    icmp6type: ''
+    source_net: any
+    source_not: '0'
+    source_port: ''
+    destination_net: DOH_EXCECAO_VERCEL
+    destination_not: '0'
+    destination_port: '443'
+    divert-to: ''
+    gateway: ''
+    replyto: ''
+    disablereplyto: '0'
+    log: '0'
+    allowopts: '0'
+    nosync: '0'
+    nopfsync: '0'
+    statetimeout: ''
+    udp-first: ''
+    udp-multiple: ''
+    udp-single: ''
+    max-src-nodes: ''
+    max-src-states: ''
+    max-src-conn: ''
+    max: ''
+    max-src-conn-rate: ''
+    max-src-conn-rates: ''
+    overload: ''
+    adaptivestart: ''
+    adaptiveend: ''
+    prio: ''
+    set-prio: ''
+    set-prio-low: ''
+    tag: ''
+    tagged: ''
+    tcpflags1: ''
+    tcpflags2: ''
+    tcpflags_any: '0'
+    categories: ''
+    sched: ''
+    tos: ''
+    shaper1: ''
+    shaper2: ''
+    description: HTTPS para a Vercel anycast, excecao da DOH_list
   - uuid: ffec6963-1b39-4078-80a4-c866447be8f7
     enabled: '1'
     statetype: keep

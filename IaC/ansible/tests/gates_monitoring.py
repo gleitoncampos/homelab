@@ -73,6 +73,10 @@ checar("influxdb" not in boot, "01-bootstrap-os não cria diretório do influxdb
 
 mon = (ANSIBLE / "playbooks/03-stack-monitoring.yml").read_text(encoding="utf-8")
 checar("statping" not in mon.lower(), "03-stack-monitoring não implanta o Statping")
+_dirs03 = next(t for t in yaml.safe_load(mon)[-1]["tasks"]
+               if t.get("name") == "Criar os diretórios dos arquivos de configuração dos sidecars")
+checar(_dirs03["ansible.builtin.file"].get("mode") == "0750",
+       "03 cria as pastas dos sidecars em 0750, o mesmo modo do 01-bootstrap-os (sem vai e volta)")
 
 exp = (ANSIBLE / "playbooks/network/02-openwrt-exporter.yml").read_text(encoding="utf-8")
 checar("listen_interface" in exp and "openwrt_mgmt_vlan" in exp,
@@ -292,6 +296,12 @@ for _pid in (19, 20):
     _cores = [st["color"] for st in _pn["fieldConfig"]["defaults"]["thresholds"]["steps"]]
     checar(_cores == ["green", "blue", "yellow", "orange", "red", "purple"],
            f"painel {_pid}: degraus de cor do mais brando ao DESCONHECIDO ({_cores})")
+# Linha do tempo com mergeValues e cor por thresholds troca o valor pelo rótulo do degrau
+# ("< 1", "2+") e ignora o mapeamento (Grafana, TimelineChart/utils.ts, mergeThresholdValues).
+for _pn in json.loads(_bb_dash)["panels"]:
+    if _pn.get("type") == "state-timeline" and (_pn.get("options") or {}).get("mergeValues"):
+        _modo = ((_pn.get("fieldConfig") or {}).get("defaults") or {}).get("color", {}).get("mode")
+        checar(_modo != "thresholds", f"painel {_pn['id']}: linha do tempo com mergeValues não usa cor por thresholds (mostra texto do mapeamento)")
 # Instância sem indicador conhecido (HTML 200, formato novo, alvo parado) não pode sumir do painel.
 for _job, _met in (("statuspage_status", "statuspage_status_info"), ("statuspage_cstate", "cstate_summary_info")):
     _ex = [e for e in _dash_exprs if _met in e]

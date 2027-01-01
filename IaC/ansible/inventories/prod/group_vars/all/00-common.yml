@@ -117,7 +117,6 @@ fqdn_grafana: "grafana.{{ homelab_domain }}"
 fqdn_ntfy: "ntfy.{{ homelab_domain }}"
 fqdn_paperless: "paperless.{{ homelab_domain }}"
 fqdn_galeria: "galeria.{{ homelab_domain }}"
-fqdn_actualbudget: "finance.{{ homelab_domain }}"
 fqdn_vikunja: "tasks.{{ homelab_domain }}"
 #
 # ⚠️ CONFIRA OS SUBDOMÍNIOS ABAIXO ANTES DE RODAR 04/05 CONTRA PRODUÇÃO.
