@@ -555,9 +555,6 @@ traefik_certresolver: "cloudflare"
 traefik_porta_proxmox: 8006
 traefik_porta_omv: 80
 traefik_porta_openwrt: 80
-# Porta do Webapp do Hermes no CT antigo (10-hermes-host.yml, sai no PR 5). A
-# stack vision fixa a mesma 9120 no compose e no template vision/hermes-config.yaml.j2.
-hermes_porta: 9120
 # UIs do CT da mídia (docker/_catalog/midia-*/standalone), publicadas no IP do
 # CT e alcançadas pelo Traefik por IP:porta. Aqui, e não no group_vars/midia,
 # porque o rotas.yml.j2 e o prometheus.yml.j2 renderizam no manager; o

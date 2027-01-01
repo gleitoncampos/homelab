@@ -16,7 +16,6 @@ flowchart TB
         wrk["CT Swarm worker"]
         dev["CT dev"]
         orca["CT Orca"]
-        hermes["CT Hermes"]
     end
     ap["Access point OpenWrt"]
     gpu["Host de GPU"]

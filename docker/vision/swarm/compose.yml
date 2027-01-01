@@ -75,7 +75,7 @@ services:
 
   hermes:
     image: ghcr.io/gleitoncampos/hermes:v1.1.1@sha256:62452859a74466cadaa457e27a1e9d2a4bbbda02b4f7581a45044288524bf4da
-    # Mesmo comando da unit do antigo CT (10-hermes-host.yml).
+    # Mesmo comando da unit do antigo CT do Hermes.
     command: ["gateway", "run", "-v"]
     environment:
       HERMES_HOME: /opt/data
