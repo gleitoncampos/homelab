@@ -57,8 +57,6 @@ Das 28 no total, tirando Traefik e Portainer já apresentadas na §1, sobram 26.
 | | IT-Tools | `docker/_catalog/it-tools/` | Utilitários para Devs e Sysadmins |
 | | Composerize | `docker/_catalog/composerize/` | Conversor de `docker run` para Compose |
 | **Gestão & Finanças** | Vikunja | `docker/_catalog/vikunja/` | Gestão de Tarefas e Projetos |
-| | Actual Budget | `docker/_catalog/actual-budget/` | Controle Financeiro Pessoal |
-| | Firefly III | `docker/_catalog/firefly3/` | Gestão de Finanças Avançada |
 | | Securo | `docker/_catalog/securo/` | Finanças Pessoais com Open Finance e Agentes de IA |
 | | Wallos | `docker/_catalog/wallos/` | Rastreador de Assinaturas e Mensalidades |
 | | Thrifty | `docker/_catalog/thrifty/` | Gerenciador de Despesas Leve |
