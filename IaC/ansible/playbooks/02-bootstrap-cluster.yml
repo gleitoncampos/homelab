@@ -122,6 +122,16 @@
         state: present
         attachable: true
 
+    # Só Traefik e Hermes (stack vision): o trusted_proxies do Hermes confia só
+    # nesta sub-rede, sem os outros serviços da traefik_public. Sem attachable:
+    # nenhum container avulso entra nela.
+    - name: Criar rede overlay traefik_hermes
+      community.docker.docker_network:
+        name: traefik_hermes
+        driver: overlay
+        state: present
+        attachable: false
+
     # Label da stack vision (Orca, Hermes, Muse): marca só os hosts com
     # `homelab_vision_node=true` na linha do inventário, sem hostname no
     # versionado. O nome do nó no Swarm é o hostname do host, não o nome do
@@ -251,16 +261,6 @@
           {{ item }} ainda está com a identidade de exemplo
           ({{ hostvars[item].openwrt_hostname | default('(indefinido)') }}).
       loop: "{{ groups['openwrt'] | default([]) }}"
-
-    - name: Recusar identidade de exemplo no CT do Hermes
-      ansible.builtin.assert:
-        that:
-          - hostvars[item].hermes_hostname | default('') is match('^[a-z0-9][a-z0-9-]*$')
-        fail_msg: >-
-          {{ item }} está sem hermes_hostname válido (indefinido ou TROCAR): a rota do
-          Traefik sairia como TROCAR.<domínio>. Defina em
-          group_vars/hermes/99-local.yml.
-      loop: "{{ groups['hermes'] | default([]) }}"
 
     - name: Renderizar as rotas do Traefik para back-ends fora do Swarm
       ansible.builtin.template:

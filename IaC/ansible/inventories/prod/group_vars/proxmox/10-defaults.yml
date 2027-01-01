@@ -30,7 +30,9 @@ nas_docs_host: "{{ metube_nas_host }}"
 # /mnt/nas-<share> (origem do mpN, imutável desmontado), com credencial em
 # /root/.smb-<user> e a unit nas-<share>-mount.service. uid/gid 1000: o USER
 # das imagens da fábrica (paperless-ngx, gallery-*). Usuários e senhas são os
-# do 00-omv-setup.yml. `ro`: só leitura no CIFS e no mpN.
+# do 00-omv-setup.yml. `ro`: só leitura no CIFS e no mpN. Opcionais por share:
+# `uid` (uid e gid no CIFS, padrão 1000), `file_mode` (padrão 0664) e
+# `dir_mode` (padrão 02775); mudar num share montado remonta e reinicia o CT.
 # hookscript: um CT tem um só; o do CT 201 é o do 11 (mesmo template).
 nas_docs_cts:
   - vmid: 200
@@ -61,13 +63,26 @@ nas_docs_cts:
         ro: true
       # Stack vision (plano de 25/12/2026): o Orca no Swarm usa o mesmo share e o
       # mesmo caminho do CT do Orca (orca_nas_mountpoint). Usuário e senha do
-      # 00-omv-setup.yml; a credencial no nó é a mesma que o 09 grava.
+      # 00-omv-setup.yml; a credencial no nó é a mesma que o 09 grava. 0600/0700
+      # como no 09: só o uid do Orca (1000) lê; os outros uids do CT, não.
       - share: homelab-local
         user: homelab-local
         segredo: homelab_local_smb_password
         mp: mp3
         destino: /mnt/homelab-local
         ro: false
+        file_mode: "0600"
+        dir_mode: "0700"
+      # Mídia do Muse4AI (stack vision): share próprio, só do uid do Muse (10001).
+      - share: vision-midia
+        user: vision-midia
+        segredo: vision_midia_smb_password
+        mp: mp4
+        destino: /mnt/vision-midia
+        ro: false
+        uid: 10001
+        file_mode: "0600"
+        dir_mode: "0700"
 
 # --- 13: shares NEW e gdrive montados no nó e entregues ao CT da agenda -------
 # Mesmo NAS do MeTube. CT SEM privilégio: uid/gid 101000 no CIFS = scf (1000)

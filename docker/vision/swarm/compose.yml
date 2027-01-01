@@ -1,0 +1,237 @@
+# Stack vision: Orca, Hermes, Muse4AI e OpenBot (este desligado), todos no nó
+# com a label homelab.vision (aplicada pelo 02 a partir de homelab_vision_node).
+# Deploy pelo playbooks/14-stack-vision.yml, que antes prepara os diretórios e
+# os arquivos do Hermes no nó. Trava em tests/gates_vision.py.
+#
+# Escolhas de 01/01/2027:
+#   E5 — dado volumoso e ocioso (mídia do Muse) vai ao NAS por bind, no share
+#        vision-midia (só do uid do Muse); home do Orca, dados do Hermes e
+#        SQLite ficam em disco local (o CIFS não tem symlink, socket nem lock
+#        de SQLite).
+#   E6 — sem noVNC: só o sidecar x11vnc a 0 réplica, acessado por cliente VNC
+#        pela tailnet na 5900 do nó.
+#   E7 — Muse sem o sandbox do Chromium (MUSE4AI_NO_SANDBOX=1) sob cap_drop ALL.
+#   E8 — Orca 1.4.323.
+#
+# Sem `security_opt`, `tmpfs:` nem `shm_size`: o `docker stack deploy` descarta
+# as três chaves. O /dev/shm de 1 GiB vai como volume tmpfs.
+#
+# Imagens da fábrica (homelab-images) por tag e digest, assinadas pela cadeia.
+
+x-vision: &vision
+  placement:
+    constraints:
+      - node.labels.homelab.vision == true
+  update_config:
+    order: stop-first
+  restart_policy:
+    condition: on-failure
+
+services:
+  orca:
+    image: ghcr.io/gleitoncampos/orca:1.4.323@sha256:d480a9a6c7cf3cda875ee798b11370817d7788011fd5c70570bb7c8dabe25e69
+    # O entrypoint da imagem sobe `orca-ide serve --port 6768 --bind 0.0.0.0
+    # --no-pairing --pairing-address wss://${FQDN_ORCA}` e o ssh-agent com
+    # socket fixo no HOME.
+    environment:
+      # HOME no MESMO caminho do host: o `docker run -v $PWD:...` dos agentes
+      # passa pelo Docker do nó, que só enxerga o caminho do host.
+      HOME: /srv/containers/vision/orca/home
+      FQDN_ORCA: "${FQDN_ORCA}"
+      TZ: "${TZ}"
+      # Proxy do socket do próprio nó (stack socket-proxy, serviço orca-api).
+      DOCKER_HOST: tcp://socket-proxy_orca-api:2375
+      # homelab-guard: recusa trabalhar sem o share do NAS (stat -f = smb2) e
+      # sem os links dos arquivos locais no clone.
+      HOMELAB_NAS_MOUNT: /mnt/homelab-local
+      HOMELAB_DIR: /srv/containers/vision/orca/home/homelab
+      HOMELAB_ARQUIVOS_LOCAIS: "${HOMELAB_ARQUIVOS_LOCAIS}"
+      # Wrapper do terraform: recusa plano que destrói o CT onde ele roda.
+      # Trocar o nó da vision exige trocar este recurso.
+      HOMELAB_ALVO_TF: proxmox_virtual_environment_container.docker_swarm_node02
+    volumes:
+      - /srv/containers/vision/orca/home:/srv/containers/vision/orca/home
+      - /mnt/homelab-local:/mnt/homelab-local
+      - type: tmpfs
+        target: /tmp
+    networks: [traefik_public, vision_interna, socket_proxy_orca]
+    cap_drop: [ALL]
+    deploy:
+      <<: *vision
+      replicas: 1
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 4096M
+      labels:
+        - "traefik.enable=true"
+        - "traefik.swarm.network=traefik_public"
+        - "traefik.http.routers.orca.rule=Host(\"${FQDN_ORCA}\")"
+        - "traefik.http.routers.orca.entrypoints=websecure"
+        - "traefik.http.services.orca.loadbalancer.server.port=6768"
+        - "traefik.http.routers.orca.service=orca"
+        - "traefik.http.routers.orca.tls.certresolver=cloudflare"
+        - "traefik.http.routers.orca.middlewares=rede-admin@file"
+
+  hermes:
+    image: ghcr.io/gleitoncampos/hermes:v1.1.1@sha256:62452859a74466cadaa457e27a1e9d2a4bbbda02b4f7581a45044288524bf4da
+    # Mesmo comando da unit do antigo CT (10-hermes-host.yml).
+    command: ["gateway", "run", "-v"]
+    environment:
+      HERMES_HOME: /opt/data
+      TZ: "${TZ}"
+    volumes:
+      # config.yaml e .env (0600) renderizados pelo 14; dono 10000 (hermes da imagem).
+      - /srv/containers/vision/hermes/data:/opt/data
+      - type: tmpfs
+        target: /dev/shm
+        tmpfs:
+          size: 1073741824
+    # traefik_hermes: overlay só do Traefik e do Hermes; o trusted_proxies da
+    # config confia só na sub-rede dela (o 14 a lê).
+    networks: [traefik_hermes, vision_interna]
+    # s6-overlay exige PID 1 root e rebaixa os serviços para o usuário hermes:
+    # só o mínimo para o chown do HERMES_HOME e a troca de usuário.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+    deploy:
+      <<: *vision
+      replicas: 1
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 3072M
+      labels:
+        - "traefik.enable=true"
+        - "traefik.swarm.network=traefik_hermes"
+        - "traefik.http.routers.hermes.rule=Host(\"${FQDN_HERMES}\")"
+        - "traefik.http.routers.hermes.entrypoints=websecure"
+        - "traefik.http.services.hermes.loadbalancer.server.port=9120"
+        - "traefik.http.routers.hermes.service=hermes"
+        - "traefik.http.routers.hermes.tls.certresolver=cloudflare"
+        - "traefik.http.routers.hermes.middlewares=rede-admin@file"
+
+  muse4ai:
+    image: ghcr.io/gleitoncampos/muse4ai:dfcca61@sha256:bf2c1e491394a5b8ea94de82dc681b4828f4d188dfe5134b30058ec76a40c115
+    # Sem VNC_PASSWORD: o x11vnc da imagem não sobe (o VNC é o sidecar).
+    environment:
+      MUSE4AI_NO_SANDBOX: "1"
+      TZ: "${TZ}"
+    volumes:
+      # Dados em disco local, 0700: SQLite e o vault.json em texto puro.
+      - /srv/containers/vision/muse4ai/data:/home/muse4ai/.config/MuseStudio
+      # E5: mídia gerada vai ao share vision-midia do NAS (uid 10001, 0600/0700).
+      - /mnt/vision-midia:/home/muse4ai/Pictures/Muse4AI
+      # Socket do X (:99) partilhado com o muse4ai-vnc.
+      - /srv/containers/vision/muse4ai/x11:/tmp/.X11-unix
+      - type: tmpfs
+        target: /home/muse4ai/.cache
+      - type: tmpfs
+        target: /dev/shm
+        tmpfs:
+          size: 1073741824
+    # Sem saída direta: internet só pelo muse4ai-proxy (Settings > Proxy do app,
+    # http://muse4ai-proxy:8888).
+    networks: [vision_interna]
+    cap_drop: [ALL]
+    # Fica unhealthy até a API ser ativada no app; o start_period longo impede
+    # o Swarm de reciclar o serviço por isso no primeiro uso.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:47821/v1/health"]
+      interval: 60s
+      timeout: 5s
+      start_period: 24h
+      retries: 3
+    deploy:
+      <<: *vision
+      replicas: 1
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 4096M
+
+  muse4ai-proxy:
+    image: ghcr.io/gleitoncampos/tinyproxy:1.7-r13@sha256:a4aacc33e2ef423d0d5504652caedc744b9b51680fa5d5b8be59d3df9449218e
+    # Config própria (files/vision/tinyproxy, gravada pelo 14): com o
+    # tinyproxy.conf presente a imagem não gera outra. Nega destino RFC1918,
+    # link-local e a faixa CGNAT da tailnet (Filter).
+    environment:
+      TZ: "${TZ}"
+    volumes:
+      - /srv/containers/vision/muse4ai-proxy:/etc/tinyproxy:ro
+    networks: [vision_interna, vision_saida]
+    cap_drop: [ALL]
+    deploy:
+      <<: *vision
+      replicas: 1
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M
+
+  # Sidecar de VNC (E6). Para configurar o Muse: escalar para 1 (Portainer ou
+  # `docker service scale vision_muse4ai-vnc=1`), conectar um cliente VNC pela
+  # tailnet na 5900 do nó e voltar a 0. Redeploy da stack volta a 0. Com 0
+  # réplica, nada escuta em VNC.
+  muse4ai-vnc:
+    image: ghcr.io/gleitoncampos/muse4ai:dfcca61@sha256:bf2c1e491394a5b8ea94de82dc681b4828f4d188dfe5134b30058ec76a40c115
+    entrypoint: ["sh"]
+    command: ["-c", "x11vnc -storepasswd \"$$VNC_PASSWORD\" /tmp/vncpasswd >/dev/null && exec x11vnc -display :99 -rfbauth /tmp/vncpasswd -forever -shared -rfbport 5900"]
+    environment:
+      VNC_PASSWORD: "${VNC_PASSWORD}"
+    volumes:
+      - /srv/containers/vision/muse4ai/x11:/tmp/.X11-unix
+      - type: tmpfs
+        target: /tmp
+    ports:
+      - target: 5900
+        published: 5900
+        protocol: tcp
+        mode: host
+    networks: [vision_interna]
+    cap_drop: [ALL]
+    deploy:
+      <<: *vision
+      replicas: 0
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
+  # Desligado (pedido do Gleiton). Licença PolyForm-Noncommercial-1.0.0: uso
+  # pessoal. Habilitar é decisão nova: forma de acesso, rede de saída e o perfil
+  # seccomp do compose oficial (seccomp.json), que o `docker stack deploy`
+  # descarta — pendente.
+  openbot:
+    image: ghcr.io/gleitoncampos/openbot:v0.96.5-r13@sha256:f9b0df54ba7c6f837aa210595fddc233541d4a0cffb9219c9f8ef9202b740874
+    environment:
+      TZ: "${TZ}"
+    volumes:
+      - /srv/containers/vision/openbot/data:/data
+      - type: tmpfs
+        target: /dev/shm
+        tmpfs:
+          size: 1073741824
+    networks: [vision_interna]
+    cap_drop: [ALL]
+    stop_grace_period: 60s
+    deploy:
+      <<: *vision
+      replicas: 0
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2048M
+
+networks:
+  traefik_public:
+    external: true
+  traefik_hermes:
+    external: true
+  socket_proxy_orca:
+    external: true
+  vision_interna:
+    driver: overlay
+    internal: true
+  vision_saida:
+    driver: overlay

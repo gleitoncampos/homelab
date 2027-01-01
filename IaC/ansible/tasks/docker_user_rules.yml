@@ -28,6 +28,16 @@
       bloqueariam TODO acesso às portas administrativas, inclusive o seu.
       Rode `make bootstrap`, que a gera em group_vars/all/99-local.yml.
 
+- name: "Abortar se vision_vnc_cidrs não for lista"
+  ansible.builtin.assert:
+    that:
+      - vision_vnc_cidrs is defined
+      - vision_vnc_cidrs is not string
+      - vision_vnc_cidrs | length > 0
+    fail_msg: >-
+      vision_vnc_cidrs (origens do VNC do Muse, 5900/tcp) não definida ou não é
+      lista. O padrão está em _common/all.yml.
+
 # O iptables-persistent removia o ufw (conflito de pacote no Debian) e o
 # reinstalar do ufw removia o iptables-persistent: gangorra a cada execução.
 # Quem persiste agora é o UFW.
@@ -74,8 +84,8 @@
     _rets: "{{ _linhas | select('search', '-j RETURN$') | list }}"
   ansible.builtin.assert:
     that:
-      - _drops | length == 3
-      - _rets | length == (mgmt_allowed_cidrs | length) * 3
+      - _drops | length == 4
+      - _rets | length == (mgmt_allowed_cidrs | length) * 3 + (vision_vnc_cidrs | length)
       - _linhas.index(_drops[0]) > _linhas.index(_rets[-1])
     fail_msg: >-
       DOCKER-USER carregada fora do esperado ({{ _rets | length }} RETURN,
