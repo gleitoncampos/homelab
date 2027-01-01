@@ -133,11 +133,12 @@
     },
     {
       "description": [
-        "Fábrica (homelab-images): a imagem já passou pela cadeia e é consumida por digest assinado; esperar 7 dias ou aprovar no dashboard só atrasa o deploy. Por último: no Renovate a regra posterior vence a do catálogo e a de major.",
-        "Espera de 0 dias porque a fábrica já espera 3 dias pela imagem de origem; o controle contra comprometimento upstream é o merge humano nos dois repos (o da fábrica e este)."
+        "Fábrica (homelab-images): a imagem já passou pela cadeia e é consumida por digest assinado; aprovar no dashboard só atrasa o deploy. Por último: no Renovate a regra posterior vence a do catálogo e a de major.",
+        "Espera de 3 dias aqui porque a fábrica não espera: versão nova de imagem de terceiro entra lá por merge automático e o rescan republica sem PR.",
+        "LIMITE: hoje esta espera não cobre nada. O GHCR não fornece releaseTimestamp ao Renovate, e a regra docker acima (timestamp-optional) trata a imagem sem data como estável; versão e digest da fábrica passam na hora. O único controle efetivo hoje é o merge humano neste repo."
       ],
       "matchPackageNames": ["ghcr.io/gleitoncampos/**"],
-      "minimumReleaseAge": "0 days",
+      "minimumReleaseAge": "3 days",
       "dependencyDashboardApproval": false,
       "labels": ["dependencies", "fabrica"]
     }
