@@ -174,7 +174,7 @@ ver = next((t for t in ct_tasks if "ansible.builtin.command" in t
             and "dpkg-query" in str(t["ansible.builtin.command"])), {})
 lista = ver.get("ansible.builtin.command", {}).get("argv", [])[4:]
 checar(lista and pac is not None and all(x in str(ct_tasks[pac]["ansible.builtin.command"]) for x in lista)
-       and f"!= {len(lista)}" in str(ct_tasks[pac].get("when", "")),
+       and re.search(rf"!= {len(lista)}\b", str(ct_tasks[pac].get("when", ""))),
        "dpkg-query confere os mesmos pacotes do apt-get e o when conta todos")
 checar(not any("ansible.builtin.apt" in t and "feeder" in t.get("tags", []) for t in ct_tasks),
        "tag feeder sem o módulo apt (CT sem python3-apt)")
