@@ -43,4 +43,3 @@ scf_agenda_ssh_usuario: scf-agenda
 scf_agenda_escriba_imagem: "escriba:local"
 scf_agenda_resumo: TROCAR
 scf_agenda_vault: TROCAR
-scf_agenda_vault_origem: TROCAR

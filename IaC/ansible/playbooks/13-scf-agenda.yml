@@ -537,10 +537,9 @@
           - scf_agenda_commit is match('^[0-9a-f]{40}$')
           - scf_agenda_resumo != 'TROCAR'
           - scf_agenda_vault != 'TROCAR'
-          - scf_agenda_vault_origem != 'TROCAR'
         fail_msg: >-
-          scf_agenda_hostname, scf_agenda_commit (sha de 40), scf_agenda_resumo,
-          scf_agenda_vault ou scf_agenda_vault_origem ainda é TROCAR. Defina em
+          scf_agenda_hostname, scf_agenda_commit (sha de 40), scf_agenda_resumo
+          ou scf_agenda_vault ainda é TROCAR. Defina em
           group_vars/scf_agenda/99-local.yml.
         quiet: true
       tags: [feeder, claude, cron, atualizar]
@@ -603,7 +602,8 @@
       tags: [feeder]
 
     # Só caminhos e nomes, nunca segredo. CLAUDE_CONFIG_DIR: a pasta de login
-    # do verificar (o claude do host); o redator usa CLAUDE_CRED_HOST.
+    # do verificar, montada no container redator; o redator usa CLAUDE_CRED_HOST.
+    # SCF_CLAUDE_BIN: o muse_pos exige com provider claude mesmo sem --local.
     - name: Gravar o maquina.conf
       ansible.builtin.copy:
         dest: "{{ _conf_dir }}/maquina.conf"
@@ -618,7 +618,7 @@
           export SCF_AGENDA_PROVIDER=claude
           export CLAUDE_CRED_HOST={{ _conf_dir }}/claude-redator
           export CLAUDE_CONFIG_DIR={{ _conf_dir }}/claude-verificar
-          export SCF_VAULT_ORIGEM={{ scf_agenda_vault_origem }}
+          export SCF_CLAUDE_BIN={{ _home }}/.local/bin/claude
           export SCF_DARKHOLD={{ _home }}/DarkHold
         owner: "{{ scf_agenda_usuario }}"
         group: "{{ scf_agenda_usuario }}"
