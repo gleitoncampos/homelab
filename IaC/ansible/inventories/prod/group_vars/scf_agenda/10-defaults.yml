@@ -29,7 +29,8 @@ scf_agenda_feeder_origem: /mnt/kamartaj/git/segundo-cerebro-feeder.git
 scf_agenda_darkhold_origem: /mnt/kamartaj/git/DarkHold.git
 # Imagens do feeder construídas no CT (containers/build.sh <nome>) e as da
 # raspagem (raspagem/build.sh <fonte>).
-scf_agenda_containers: [curador, ordenador, copista, peregrino, explorador, redator]
+# bibliotecario: o `exportar` roda nele (CONTAINERS do orquestrador/rodar.py).
+scf_agenda_containers: [curador, ordenador, bibliotecario, copista, peregrino, explorador, redator]
 scf_agenda_raspagem: [generico, github]
 
 # Variáveis do maquina.conf (agenda/maquina.conf.exemplo do feeder). Caminhos

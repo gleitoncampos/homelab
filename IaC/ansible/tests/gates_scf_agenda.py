@@ -96,6 +96,9 @@ for k in ("scf_agenda_hostname", "scf_agenda_vmid", "scf_agenda_commit", "scf_ag
           "scf_agenda_vault"):
     checar(d.get(k) == "TROCAR", f"{k} é TROCAR")
 checar(d.get("scf_agenda_uid_no_no") == 101000, "uid do scf no nó: 101000")
+checar(set(d.get("scf_agenda_containers", [])) == {"curador", "ordenador", "bibliotecario", "copista", "peregrino",
+                                                     "explorador", "redator"},
+       "imagens do feeder: as 7 do containers/compose.yaml (bibliotecario roda o exportar)")
 checar(d.get("scf_agenda_ligada") is False, "agenda nasce desligada")
 checar(re.fullmatch(r"\d+\.\d+\.\d+", str(d.get("scf_agenda_claude_versao", ""))) is not None, "versão do Claude fixa")
 
