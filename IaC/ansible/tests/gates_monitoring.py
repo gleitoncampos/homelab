@@ -168,9 +168,9 @@ checar(usadas <= metricas_script,
 
 # Painel "o que está fora" (blackbox_exporter).
 _bb = servicos.get("blackbox") or {}
-checar(re.fullmatch(r"quay\.io/prometheus/blackbox-exporter:v\d+\.\d+\.\d+", _bb.get("image", "")) is not None,
+checar(re.fullmatch(r"ghcr\.io/gleitoncampos/blackbox-exporter:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", _bb.get("image", "")) is not None,
        f"blackbox com tag de versão fixa (veio {_bb.get('image')!r})")
-checar("NET_RAW" in (_bb.get("cap_add") or []), "blackbox com NET_RAW declarado (o icmp não depende do conjunto padrão do engine)")
+checar(not _bb.get("cap_add") and _bb.get("cap_drop") == ["ALL"], "blackbox sem capability (icmp pelo ping_group_range; NET_RAW não vale para uid não-root)")
 checar("node.role == manager" in (((_bb.get("deploy") or {}).get("placement") or {}).get("constraints") or []),
        "blackbox fixo no manager (só ele escapa do DNS forçado)")
 _bb_mount = "/srv/containers/blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro"
@@ -234,7 +234,7 @@ if _local.exists():
 
 # Painel "o que está fora", fase 2 (json_exporter, status pages oficiais).
 _je = servicos.get("json_exporter") or {}
-checar(re.fullmatch(r"quay\.io/prometheuscommunity/json-exporter:v\d+\.\d+\.\d+", _je.get("image", "")) is not None,
+checar(re.fullmatch(r"ghcr\.io/gleitoncampos/json-exporter:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", _je.get("image", "")) is not None,
        f"json_exporter com tag de versão fixa (veio {_je.get('image')!r})")
 _je_mount = "/srv/containers/json_exporter/json_exporter.yml:/config.yml:ro"
 checar(_je_mount in (_je.get("volumes") or []), "json_exporter monta o arquivo de módulos somente-leitura")
@@ -475,21 +475,22 @@ elif not shutil.which("ansible-playbook"):
     checar(not os.environ.get("CI"), "ansible-playbook disponível para testar pré-voo (obrigatório no CI)")
 
 # Troca de modo do Alloy (replicated para global): o Swarm recusa com "service
-# mode change is not allowed"; o 03 remove o serviço antigo antes do deploy, e
-# só quando ele ainda é replicated. Roda as tasks reais com um `docker` falso.
-_i_alloy_le = _idx("Ler o modo atual do serviço do Alloy")
-_i_alloy_rm = _idx("Remover o Alloy replicated")
+# mode change is not allowed". O 03 remove o Alloy no ar antes do chown dos
+# dados (o global não aceita `scale`), e o deploy o recria global. Roda as tasks
+# reais com um `docker` falso.
+_i_alloy_le = _idx("Listar os serviços no ar")
+_i_alloy_rm = _idx("Remover o Alloy antes de trocar o dono dos dados")
 checar(None not in (_i_alloy_le, _i_alloy_rm, _i_deploy) and _i_alloy_le < _i_alloy_rm < _i_deploy,
-       "03 lê o modo e remove o Alloy replicated antes do deploy")
+       "03 lista os serviços e remove o Alloy no ar antes do deploy")
 if None not in (_i_alloy_le, _i_alloy_rm) and shutil.which("ansible-playbook"):
-    def _alloy_exec(modo, rc_inspect=0, check=False):
+    def _alloy_exec(no_ar, check=False):
         with tempfile.TemporaryDirectory() as d:
             pasta = Path(d)
             chamadas = pasta / "chamadas"
             docker = pasta / "docker"
             docker.write_text("#!/bin/sh\n"
                               f"echo \"$*\" >> {chamadas}\n"
-                              f"[ \"$2\" = inspect ] && {{ echo {modo}; exit {rc_inspect}; }}\n"
+                              f"[ \"$2\" = ls ] && printf '{''.join(n + chr(92) + 'n' for n in no_ar)}'\n"
                               "exit 0\n", encoding="utf-8")
             docker.chmod(0o755)
             tarefas = copy.deepcopy([_tarefas[_i_alloy_le], _tarefas[_i_alloy_rm]])
@@ -503,10 +504,11 @@ if None not in (_i_alloy_le, _i_alloy_rm) and shutil.which("ansible-playbook"):
             linhas = chamadas.read_text().splitlines() if chamadas.exists() else []
             return r.returncode, [l for l in linhas if l.startswith("service rm")]
 
-    checar(_alloy_exec("replicated") == (0, ["service rm monitoring_alloy"]), "Alloy replicated é removido")
-    checar(_alloy_exec("global") == (0, []), "Alloy já global não é removido (idempotente)")
-    checar(_alloy_exec("", rc_inspect=1) == (0, []), "Alloy ausente não é removido nem falha")
-    checar(_alloy_exec("replicated", check=True) == (0, []), "--check não remove o Alloy")
+    checar(_alloy_exec(["monitoring_grafana", "monitoring_alloy"]) == (0, ["service rm monitoring_alloy"]),
+           "Alloy no ar (replicated ou global) é removido")
+    checar(_alloy_exec(["monitoring_grafana"]) == (0, []), "Alloy ausente não é removido nem falha")
+    checar(_alloy_exec([]) == (0, []), "stack inexistente: nada é removido")
+    checar(_alloy_exec(["monitoring_alloy"], check=True) == (0, []), "--check não remove o Alloy")
 elif not shutil.which("ansible-playbook"):
     checar(not os.environ.get("CI"), "ansible-playbook disponível para testar a troca de modo do Alloy (obrigatório no CI)")
 

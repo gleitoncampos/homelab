@@ -17,19 +17,6 @@
 # linha em branco nem comentário no meio: o regex do Renovate para na
 # primeira linha que não é item.
 imagens_pendentes_fabrica:
-  # docker/monitoring/swarm/compose.yml (03)
-  - quay.io/prometheus/prometheus:v3.13.2
-  - quay.io/prometheus/node-exporter:v1.9.1
-  - ghcr.io/google/cadvisor:v0.60.6
-  - grafana/grafana:12.4.8
-  - prompve/prometheus-pve-exporter:3.5.5
-  - ghcr.io/druggeri/nut_exporter:3.3.0
-  - quay.io/prometheus/blackbox-exporter:v0.29.1
-  - quay.io/prometheuscommunity/json-exporter:v0.8.0
-  - quay.io/prometheus/alertmanager:v0.35.1
-  - binwiederhier/ntfy:v2.38.3
-  - grafana/loki:3.7.6
-  - grafana/alloy:v1.18.1
   # docker/_catalog/{cronicle,linkwarden,stirling-pdf,bytestash,it-tools} (05)
   - cronicle/edge:v1.14.5
   - postgres:18.0-bookworm

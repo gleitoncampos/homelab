@@ -42,6 +42,18 @@
   become: true
   vars:
     portainer_url: "http://localhost:9000"
+    # Diretórios de dados e o uid:gid de cada imagem (o 01 usa os mesmos): o
+    # chown antes do deploy e a conferência depois percorrem a mesma lista.
+    monitoring_dados:
+      - { path: "prometheus/data", owner: "65534", group: "65534" }
+      - { path: "grafana/data", owner: "472", group: "0" }
+      - { path: "loki/data", owner: "10001", group: "10001" }
+      - { path: "alloy/data", owner: "473", group: "473" }
+      - { path: "alertmanager/data", owner: "65534", group: "65534" }
+      - { path: "ntfy/data", owner: "65534", group: "65534" }
+    # Nós onde o Alloy (`global`) tem task: o manager e os workers.
+    nos_swarm: "{{ (groups['homelab_managers'] + groups['homelab_workers'] | default([])) | unique }}"
+    alloy_replicas_esperadas: "{{ nos_swarm | length }}/{{ nos_swarm | length }}"
   pre_tasks:
     - name: Consolidar qual nó Proxmox é o primário do NUT
       ansible.builtin.include_tasks: "../tasks/elect_nut_primary.yml"
@@ -201,55 +213,181 @@
       no_log: true
       register: senha_alertmanager
 
-    # O ntfy roda como root (uid 0 na imagem fixada no compose, MEDIDO com
+    # O ntfy roda como 65534 (na imagem fixada no compose, MEDIDO com
     # `docker run --entrypoint id`; o gates-notificacao confere o número contra a
     # imagem a cada rodada). O volume de dados é ESTADO (cache e banco de usuários).
     - name: Criar os diretórios do ntfy (config e dados)
       ansible.builtin.file:
         path: "{{ item }}"
         state: directory
-        owner: root
-        group: root
+        owner: "65534"
+        group: "65534"
         mode: '0755'
       loop:
         - /srv/containers/ntfy
         - /srv/containers/ntfy/data
 
+    # O Alloy roda como 473 no grupo docker do nó (lê o docker.sock) e é
+    # `global`: uma task por nó, todas com o mesmo `user`, porque o Swarm não
+    # varia o `user` por nó. O GID é lido em cada nó e tem de ser o mesmo em
+    # todos; vazio, faltando ou diferente, o 03 para aqui, antes de parar
+    # qualquer serviço.
+    - name: Ler o GID do grupo docker em cada nó do Swarm
+      ansible.builtin.command:
+        argv:
+          - getent
+          - group
+          - docker
+      delegate_to: "{{ item }}"
+      loop: "{{ nos_swarm }}"
+      register: _gid_docker
+      changed_when: false
+      check_mode: false
+
+    - name: Consolidar o GID do grupo docker de cada nó
+      ansible.builtin.set_fact:
+        docker_gids: "{{ _gid_docker.results | map(attribute='stdout') | map('split', ':') | map(attribute='2') | list }}"
+
+    - name: Recusar GID do grupo docker vazio ou diferente entre os nós
+      ansible.builtin.assert:
+        that:
+          - docker_gids | length == nos_swarm | length
+          - docker_gids | select | list | length == docker_gids | length
+          - docker_gids | unique | list | length == 1
+        fail_msg: >-
+          GID do grupo docker por nó: {{ nos_swarm | zip(docker_gids) | map('join', '=') | join(', ') }}.
+          O Alloy é global com um `user` só: com GID vazio ou diferente, o Alloy de
+          algum nó sobe sem leitura do socket e sem os logs dos containers. Iguale o
+          GID do grupo docker nos nós antes de rodar de novo.
+
+    # Alloy e ntfy antigos (root) no ar durante o chown devolvem arquivos ao
+    # root, e o container novo cai em crash loop. Parar antes; o deploy abaixo
+    # sobe de novo. Na primeira instalação não há serviço e nada é parado.
+    - name: Listar os serviços no ar
+      ansible.builtin.command:
+        argv:
+          - docker
+          - service
+          - ls
+          - --format
+          - '{{ "{{" }}.Name{{ "}}" }}'
+      register: _servicos_no_ar
+      changed_when: false
+      check_mode: false
+
+    # `docker service scale` só vale para serviço replicated: o Alloy global
+    # sai com `service rm`, que para a task em todo nó, e o deploy abaixo o
+    # recria. Cobre também a troca de replicated para global, que o Swarm
+    # recusa ("service mode change is not allowed"). Custo: alguns segundos sem
+    # log de container no Loki a cada rodada.
+    - name: Remover o Alloy antes de trocar o dono dos dados
+      when:
+        - not ansible_check_mode
+        - "'monitoring_alloy' in _servicos_no_ar.stdout_lines"
+      ansible.builtin.command:
+        argv:
+          - docker
+          - service
+          - rm
+          - monitoring_alloy
+      changed_when: true
+
+    - name: Parar o ntfy antes de trocar o dono dos dados
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv:
+          - docker
+          - service
+          - scale
+          - "{{ item }}=0"
+      loop: "{{ ['monitoring_ntfy'] | intersect(_servicos_no_ar.stdout_lines) }}"
+      changed_when: true
+
+    # O `scale` volta com o container ainda saindo (`1/0`), e ele segue gravando.
+    - name: Esperar o container antigo do ntfy sair
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv:
+          - docker
+          - service
+          - ls
+          - --filter
+          - "name={{ item }}"
+          - --format
+          - '{{ "{{" }}.Replicas{{ "}}" }}'
+      loop: "{{ ['monitoring_ntfy'] | intersect(_servicos_no_ar.stdout_lines) }}"
+      register: _replicas_zeradas
+      changed_when: false
+      until: _replicas_zeradas.stdout == '0/0'
+      retries: 24
+      delay: 5
+
+    # O `service rm` também volta antes de os containers saírem. Conferido em
+    # cada nó, porque a task do worker grava no disco do worker.
+    - name: Esperar os containers antigos do Alloy saírem em cada nó
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv:
+          - docker
+          - ps
+          - --quiet
+          - --filter
+          - label=com.docker.swarm.service.name=monitoring_alloy
+      delegate_to: "{{ item }}"
+      loop: "{{ nos_swarm }}"
+      register: _alloy_saiu
+      changed_when: false
+      until: _alloy_saiu.stdout == ''
+      retries: 24
+      delay: 5
+
+    # As imagens da fábrica rodam sem root. Recursivo: banco e estado que a
+    # versão como root já gravou também precisam trocar de dono. Dono errado não
+    # dá erro de deploy, só crash loop. `u+rwX` só garante que o dono grava.
+    # ⚠️ `follow: false`: a task roda como root e os containers gravam em data/;
+    # seguindo symlink, um link plantado entregaria arquivo do host ao uid dele.
+    - name: Ajustar o dono dos dados de monitoring para o uid das imagens
+      ansible.builtin.file:
+        path: "/srv/containers/{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: u+rwX
+        recurse: true
+        follow: false
+      loop: "{{ monitoring_dados }}"
+      loop_control:
+        label: "{{ item.path }}"
+
+    # O Alloy `global` grava também no disco de cada worker. Daqui, e não do
+    # play 03b, porque só aqui o Alloy antigo já saiu de todo nó.
+    - name: Ajustar o dono dos dados do Alloy nos workers
+      ansible.builtin.file:
+        path: /srv/containers/alloy/data
+        state: directory
+        owner: "473"
+        group: "473"
+        mode: u+rwX
+        recurse: true
+        follow: false
+      delegate_to: "{{ item }}"
+      loop: "{{ groups['homelab_workers'] | default([]) }}"
+
     # Task própria, fora do laço genérico de sidecars: o server.yml carrega os
     # HASHES bcrypt do Vault. `diff: false` e `no_log` porque `template` imprime o
-    # diff com o conteúdo; 0640 porque só o container (root) precisa lê-lo. Trocou
+    # diff com o conteúdo; 0640 porque só o container (65534) precisa lê-lo. Trocou
     # = inode novo, então entra no recriar abaixo. O gate executa esta task contra
     # hashes sintéticos e prova que nenhum aparece na saída.
     - name: Renderizar o server.yml do ntfy (hashes do Vault)  # noqa: no-relative-paths
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../../../docker/monitoring/swarm/ntfy-server.yml.j2"
         dest: /srv/containers/ntfy/server.yml
-        owner: root
-        group: root
+        owner: "65534"
+        group: "65534"
         mode: '0640'
       diff: false
       no_log: true
       register: ntfy_servidor
-
-    # O Swarm não troca o modo de um serviço existente: com o `monitoring_alloy`
-    # ainda `replicated`, o deploy do compose (agora `mode: global`) falha com
-    # "service mode change is not allowed". Remover o serviço antigo deixa o
-    # deploy recriá-lo global. Custo: alguns segundos sem coleta de log no Loki,
-    # só na primeira rodada depois da troca; já global, nada é removido.
-    - name: Ler o modo atual do serviço do Alloy
-      ansible.builtin.command: >-
-        docker service inspect --format
-        '{{ "{{" }}if .Spec.Mode.Global{{ "}}" }}global{{ "{{" }}else{{ "}}" }}replicated{{ "{{" }}end{{ "}}" }}'
-        monitoring_alloy
-      register: alloy_modo
-      changed_when: false
-      failed_when: false
-      check_mode: false
-
-    - name: Remover o Alloy replicated para o deploy recriá-lo global
-      when: alloy_modo.stdout | trim == "replicated"
-      ansible.builtin.command: docker service rm monitoring_alloy
-      changed_when: true
 
     - name: Fazer Login na API do Portainer
       when: not ansible_check_mode
@@ -287,6 +425,8 @@
             value: "{{ prometheus_retention_size }}"
           - name: "NUT_SERVER"
             value: "{{ nut_primary_address }}"
+          - name: "DOCKER_GID"
+            value: "{{ docker_gids | first }}"
         portainer_endpoint_id: "{{ endpoint_id }}"
       no_log: true
 
@@ -428,6 +568,130 @@
           vazio): o compose implantado não monta as regras. Causa provável: o `main`
           do repositório remoto não tem o compose novo — faça o push do `main` e
           rode o playbook de novo. Sem isto, o Prometheus roda sem alerta e sem erro.
+        quiet: true
+
+    # Alloy sem leitura do próprio dado morre ao subir, e o deploy termina verde.
+    # `N/N` sozinho passa entre dois reinícios: as tasks têm de ser as mesmas
+    # depois da espera (reinício no Swarm é task nova). `global`: uma task por nó.
+    - name: Esperar o Alloy ter uma task em cada nó
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv: &alloy_replicas
+          - docker
+          - service
+          - ls
+          - --filter
+          - name=monitoring_alloy
+          - --format
+          - '{{ "{{" }}.Replicas{{ "}}" }}'
+      register: _alloy_replicas
+      changed_when: false
+      failed_when: false
+      until: _alloy_replicas.stdout == alloy_replicas_esperadas
+      retries: 24
+      delay: 5
+
+    - name: Ler as tasks correntes do Alloy
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv: &alloy_task
+          - docker
+          - service
+          - ps
+          - --quiet
+          - --filter
+          - desired-state=running
+          - monitoring_alloy
+      register: _alloy_task
+      changed_when: false
+      failed_when: false
+
+    - name: Esperar para ver se o Alloy reinicia
+      when: not ansible_check_mode
+      ansible.builtin.pause:
+        seconds: 30
+
+    - name: Ler de novo as réplicas do Alloy
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv: *alloy_replicas
+      register: _alloy_replicas_depois
+      changed_when: false
+      failed_when: false
+
+    - name: Ler de novo as tasks correntes do Alloy
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv: *alloy_task
+      register: _alloy_task_depois
+      changed_when: false
+      failed_when: false
+
+    - name: Conferir que o Alloy tem uma task por nó e não reiniciou
+      when: not ansible_check_mode
+      ansible.builtin.assert:
+        that:
+          - _alloy_replicas.stdout == alloy_replicas_esperadas
+          - _alloy_replicas_depois.stdout == alloy_replicas_esperadas
+          - _alloy_task.stdout_lines | length == nos_swarm | length
+          - _alloy_task_depois.stdout_lines | sort == _alloy_task.stdout_lines | sort
+        fail_msg: >-
+          O monitoring_alloy não está {{ alloy_replicas_esperadas }} ou reiniciou: os
+          logs dos containers de algum nó não chegam ao Loki. Veja
+          `docker service ps monitoring_alloy` e `docker service logs monitoring_alloy`.
+        quiet: true
+
+    - name: Procurar dado de monitoring fora do uid da imagem
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv:
+          - find
+          - "/srv/containers/{{ item.path }}"
+          - -ignore_readdir_race
+          - "!"
+          - -user
+          - "{{ item.owner }}"
+      loop: "{{ monitoring_dados }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: _fora_do_dono
+      changed_when: false
+
+    - name: Conferir que os dados de monitoring são do uid de cada imagem
+      when: not ansible_check_mode
+      ansible.builtin.assert:
+        that:
+          - _fora_do_dono.results | map(attribute='stdout') | select | list | length == 0
+        fail_msg: >-
+          Arquivo de dado fora do uid da imagem:
+          {{ _fora_do_dono.results | map(attribute='stdout') | select | join(' ') }}.
+          Algum container antigo gravou durante a troca. Rode o playbook de novo.
+        quiet: true
+
+    - name: Procurar dado do Alloy fora do uid da imagem nos workers
+      when: not ansible_check_mode
+      ansible.builtin.command:
+        argv:
+          - find
+          - /srv/containers/alloy/data
+          - -ignore_readdir_race
+          - "!"
+          - -user
+          - "473"
+      delegate_to: "{{ item }}"
+      loop: "{{ groups['homelab_workers'] | default([]) }}"
+      register: _fora_do_dono_workers
+      changed_when: false
+
+    - name: Conferir que os dados do Alloy nos workers são do uid da imagem
+      when: not ansible_check_mode
+      ansible.builtin.assert:
+        that:
+          - _fora_do_dono_workers.results | map(attribute='stdout') | select | list | length == 0
+        fail_msg: >-
+          Arquivo do Alloy fora do uid 473 em worker:
+          {{ _fora_do_dono_workers.results | map(attribute='stdout') | select | join(' ') }}.
+          Algum container antigo gravou durante a troca. Rode o playbook de novo.
         quiet: true
 
     - name: Exibir status do Monitoramento
