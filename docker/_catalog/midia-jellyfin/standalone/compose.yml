@@ -1,0 +1,52 @@
+# Jellyfin — servidor de mídia do CT midia (Docker comum, endpoint Agent).
+# Trava em IaC/ansible/tests/gates_midia.py.
+#
+# - Stack standalone (14-midia.yml, stack_tipo standalone): sem Swarm, sem
+#   Traefik no CT. O Traefik do Swarm chega por IP:porta (rotas.yml.j2), e a
+#   porta publicada só aceita os IPs do homelab (DOCKER-USER do 14).
+# - Acervo em /data/media somente-leitura (o Jellyfin não escreve no NAS).
+# - Estado no disco local do CT: /srv/containers/jellyfin/{config,cache}. O
+#   cache é regenerável e fica fora do backup (06-backup.yml).
+# - VA-API/QSV: renderD128 passado ao CT (dev0 do 14) e aqui ao container;
+#   group_add com o gid do grupo render do CT (RENDER_GID, conferido no 14).
+# - Imagem da fábrica, USER 1000:1000.
+# - Variáveis ${...} vêm do 14-midia.yml, sem padrão.
+
+services:
+  jellyfin:
+    image: ghcr.io/gleitoncampos/jellyfin:12.4-r13@sha256:240498e4a92a641014ce123d9c012c0abb400a016540f43965f7e20cad5bb87b
+    environment:
+      TZ: "${TZ}"
+    ports:
+      - "8096:8096"
+    volumes:
+      - /srv/containers/jellyfin/config:/config
+      - /srv/containers/jellyfin/cache:/cache
+      - /data/media:/data/media:ro
+      - type: tmpfs
+        target: /tmp
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    group_add:
+      - "${RENDER_GID}"
+    networks: [midia]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8096/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: '3.0'
+          memory: 2048M
+          pids: 512
+
+networks:
+  midia:
+    external: true

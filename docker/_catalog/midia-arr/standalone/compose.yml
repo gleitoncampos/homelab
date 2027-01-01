@@ -1,0 +1,217 @@
+# Arrs do CT midia: indexação (Prowlarr + Byparr), séries, filmes, música,
+# legenda, pedidos, limpeza e perfis TRaSH (Recyclarr).
+# Trava em IaC/ansible/tests/gates_midia.py.
+#
+# - /data inteiro montado no mesmo caminho em todos que movem arquivo
+#   (torrents/, usenet/ e media/ no mesmo share): o import é hardlink, provado
+#   pelo CIFS no passo 3 do plano. qBittorrent e SABnzbd montam só a subpasta
+#   deles, no mesmo caminho.
+# - Rede externa midia (criada pelo 14): os arrs alcançam o qBittorrent em
+#   gluetun:8080 e o SABnzbd em sabnzbd:8080, e o Seerr o Jellyfin em
+#   jellyfin:8096. O Byparr fica só nela, sem porta publicada.
+# - Autenticação Forms obrigatória em todos os arrs, nunca
+#   DisabledForLocalAddresses: o Traefik chega por IP e todo acesso parece
+#   "local". API key por env (32 hex do vault), a mesma que o Recyclarr e o
+#   Cleanuparr usam.
+# - user 1000:1000 nas imagens home-operations (que rodam como nobody): o
+#   hardlink pede o mesmo uid do qBittorrent, do SABnzbd e do share.
+# - Recyclarr em modo cron (padrão da imagem), config em
+#   /srv/containers/recyclarr/recyclarr.yml com !env_var para as chaves.
+# - Variáveis ${...} vêm do 14-midia.yml, sem padrão.
+
+x-base: &base
+  networks: [midia]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+
+services:
+  prowlarr:
+    <<: *base
+    image: ghcr.io/gleitoncampos/prowlarr:3.2.1.5871-r13@sha256:c3d516c5c9f1caa43430ecfd0f44584409f09362e47056ec833ad5940e90c55a
+    user: "1000:1000"
+    environment:
+      TZ: "${TZ}"
+      PROWLARR__AUTH__APIKEY: "${PROWLARR_API_KEY}"
+      PROWLARR__AUTH__METHOD: Forms
+      PROWLARR__AUTH__REQUIRED: Enabled
+    ports:
+      - "9696:9696"
+    volumes:
+      - /srv/containers/prowlarr:/config
+      - type: tmpfs
+        target: /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9696/ping"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    deploy:
+      resources:
+        limits: {cpus: '1.0', memory: 384M, pids: 256}
+
+  sonarr:
+    <<: *base
+    image: ghcr.io/gleitoncampos/sonarr:5.0.0.3250-r13@sha256:dfcba254363560e819e52f4a59831e6a42b2aeba55fb39d8dbbfef8c9b19a682
+    environment:
+      TZ: "${TZ}"
+      SONARR__AUTH__APIKEY: "${SONARR_API_KEY}"
+      SONARR__AUTH__METHOD: Forms
+      SONARR__AUTH__REQUIRED: Enabled
+    ports:
+      - "8989:8989"
+    volumes:
+      - /srv/containers/sonarr:/config
+      - /data:/data
+      - type: tmpfs
+        target: /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8989/ping"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    deploy:
+      resources:
+        limits: {cpus: '1.0', memory: 512M, pids: 256}
+
+  radarr:
+    <<: *base
+    image: ghcr.io/gleitoncampos/radarr:7.1.2.11103-r13@sha256:792ad4deb2accf80c5d17e72347747885994138735a25f912df4623af4b7839e
+    environment:
+      TZ: "${TZ}"
+      RADARR__AUTH__APIKEY: "${RADARR_API_KEY}"
+      RADARR__AUTH__METHOD: Forms
+      RADARR__AUTH__REQUIRED: Enabled
+    ports:
+      - "7878:7878"
+    volumes:
+      - /srv/containers/radarr:/config
+      - /data:/data
+      - type: tmpfs
+        target: /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7878/ping"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    deploy:
+      resources:
+        limits: {cpus: '1.0', memory: 512M, pids: 256}
+
+  lidarr:
+    <<: *base
+    image: ghcr.io/gleitoncampos/lidarr:4.0.0.5292-r13@sha256:1219c648283b357291f6f7073c1873eadba522d962d9074df88cbf293684eea8
+    environment:
+      TZ: "${TZ}"
+      LIDARR__AUTH__APIKEY: "${LIDARR_API_KEY}"
+      LIDARR__AUTH__METHOD: Forms
+      LIDARR__AUTH__REQUIRED: Enabled
+    ports:
+      - "8686:8686"
+    volumes:
+      - /srv/containers/lidarr:/config
+      - /data:/data
+      - type: tmpfs
+        target: /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8686/ping"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    deploy:
+      resources:
+        limits: {cpus: '1.0', memory: 512M, pids: 256}
+
+  bazarr:
+    <<: *base
+    image: ghcr.io/gleitoncampos/bazarr:1.6.3-r13@sha256:6ae6353d58f365788c7e199940af7032658716429d0a4cf55f489b2074023ba0
+    user: "1000:1000"
+    environment:
+      TZ: "${TZ}"
+    ports:
+      - "6767:6767"
+    volumes:
+      - /srv/containers/bazarr:/config
+      # Grava a legenda ao lado do vídeo: escrita em media/.
+      - /data/media:/data/media
+      - type: tmpfs
+        target: /tmp
+    deploy:
+      resources:
+        limits: {cpus: '1.0', memory: 384M, pids: 256}
+
+  seerr:
+    <<: *base
+    image: ghcr.io/gleitoncampos/seerr:v3.5.2-r13@sha256:56af34763c32018c4ed32240726e1900f60fbdcc703ebdb830d4d69f9bc0f712
+    environment:
+      TZ: "${TZ}"
+    ports:
+      - "5055:5055"
+    volumes:
+      - /srv/containers/seerr:/app/config
+      - type: tmpfs
+        target: /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5055/api/v1/status"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    deploy:
+      resources:
+        limits: {cpus: '1.0', memory: 512M, pids: 256}
+
+  # Resolve o desafio do Cloudflare para o Prowlarr (substitui o FlareSolverr).
+  # Só na rede midia: o Prowlarr o chama em http://byparr:8191.
+  byparr:
+    <<: *base
+    image: ghcr.io/gleitoncampos/byparr:3.1.1-r13@sha256:cad8b094409fbe9d4a740a3e8a9d79e8581db9414ce7dbf85eccd9b9d287b88c
+    environment:
+      TZ: "${TZ}"
+    volumes:
+      - type: tmpfs
+        target: /tmp
+    shm_size: 256m
+    deploy:
+      resources:
+        limits: {cpus: '1.0', memory: 768M, pids: 512}
+
+  cleanuparr:
+    <<: *base
+    image: ghcr.io/gleitoncampos/cleanuparr:2.11.5-r13@sha256:981593fd3e2e18cc17a788879a64603dfb1e18364df8ea4d20ae31d8a7d9ea36
+    environment:
+      TZ: "${TZ}"
+    ports:
+      - "11011:11011"
+    volumes:
+      - /srv/containers/cleanuparr:/config
+      - type: tmpfs
+        target: /tmp
+    deploy:
+      resources:
+        limits: {cpus: '0.5', memory: 256M, pids: 128}
+
+  recyclarr:
+    <<: *base
+    image: ghcr.io/gleitoncampos/recyclarr:9.3.0-r13@sha256:2268553035716a98e7848134d4f3746d636f59fd89d4081ede384eb53304b85a
+    user: "1000:1000"
+    environment:
+      TZ: "${TZ}"
+      SONARR_API_KEY: "${SONARR_API_KEY}"
+      RADARR_API_KEY: "${RADARR_API_KEY}"
+    volumes:
+      - /srv/containers/recyclarr:/config
+      - type: tmpfs
+        target: /tmp
+    deploy:
+      resources:
+        limits: {cpus: '0.5', memory: 256M, pids: 128}
+
+networks:
+  midia:
+    external: true

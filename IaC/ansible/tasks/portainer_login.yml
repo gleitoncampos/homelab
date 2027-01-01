@@ -101,6 +101,12 @@
     status_code: 200
   register: portainer_endpoints
 
+# Com o endpoint do Agent do CT da mídia (14-midia.yml) a lista tem dois: o
+# do Swarm é o de menor Id que não é o da mídia. Sem o filtro, um `json[0]`
+# que viesse o da mídia mandaria toda stack Swarm para o CT.
 - name: Definir Endpoint ID do Swarm
   ansible.builtin.set_fact:
-    endpoint_id: "{{ portainer_endpoints.json[0].Id }}"
+    endpoint_id: >-
+      {{ (portainer_endpoints.json
+          | rejectattr('Name', 'equalto', midia_endpoint_nome | default('midia'))
+          | sort(attribute='Id') | first).Id }}

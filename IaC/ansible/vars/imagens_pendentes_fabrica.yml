@@ -43,6 +43,9 @@ imagens_pendentes_fabrica:
   - ghcr.io/stirling-tools/stirling-pdf:1.6.0-fat
   - ghcr.io/jordan-dalby/bytestash:1.5.12
   - ghcr.io/corentinth/it-tools:2024.10.22-7ca5933
+  # docker/_catalog/midia-tdarr/standalone/compose.yml (14)
+  - ghcr.io/haveagitgat/tdarr:3.14.00
+  - ghcr.io/haveagitgat/tdarr_node:3.14.00
   # gpu_ferramentas (group_vars/gpu/10-defaults.yml, 08)
   - ollama/ollama:0.40.16
   - ghcr.io/ggml-org/whisper.cpp:main-cuda-592feef04a1802b18cbeffd0fd0eb5d02570c2ec

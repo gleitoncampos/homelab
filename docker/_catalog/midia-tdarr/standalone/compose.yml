@@ -1,0 +1,76 @@
+# Tdarr do CT midia: servidor + node local com a iGPU (D8, D11).
+# Trava em IaC/ansible/tests/gates_midia.py.
+#
+# - Imagem oficial do autor por digest, fora da fábrica (D11: o EULA proíbe
+#   redistribuir). Entra em vars/imagens_pendentes_fabrica.yml.
+# - D1 (2): um worker só no node local; a agenda do node (UI) pausa em horário
+#   de uso. O node do hulk (NVENC) liga na 8266 quando o hulk está de pé.
+# - Cache de transcodificação no NAS (/data/tdarr-cache), o mesmo caminho para
+#   o node do hulk (D9): o disco local do CT é pequeno e o cache fica fora do
+#   vzdump.
+# - A imagem sobe como root e troca para PUID:PGID (s6): por isso as
+#   capabilities de troca de dono e de usuário. DAC_OVERRIDE fica de fora até o
+#   passo 12 mostrar que faz falta.
+# - Variáveis ${...} vêm do 14-midia.yml, sem padrão.
+
+x-tdarr: &tdarr
+  environment: &tdarr-env
+    TZ: "${TZ}"
+    PUID: "1000"
+    PGID: "1000"
+    UMASK_SET: "002"
+    inContainer: "true"
+    ffmpegVersion: "7"
+    serverPort: "8266"
+  networks: [midia]
+  cap_drop: [ALL]
+  cap_add: [CHOWN, FOWNER, SETUID, SETGID]
+  restart: unless-stopped
+
+services:
+  tdarr:
+    <<: *tdarr
+    image: ghcr.io/haveagitgat/tdarr:3.14.00@sha256:ed671e45a30d3d28ea0d29358953db17a61c7174990202015ee84f68dcbcdc34
+    environment:
+      <<: *tdarr-env
+      serverIP: 0.0.0.0
+      webUIPort: "8265"
+      internalNode: "false"
+    ports:
+      - "8265:8265"
+      - "8266:8266"
+    volumes:
+      - /srv/containers/tdarr/server:/app/server
+      - /srv/containers/tdarr/configs:/app/configs
+      - /srv/containers/tdarr/logs:/app/logs
+      - /data/media:/media
+      - /data/tdarr-cache:/temp
+    deploy:
+      resources:
+        limits: {cpus: '1.0', memory: 512M, pids: 512}
+
+  tdarr-node:
+    <<: *tdarr
+    image: ghcr.io/haveagitgat/tdarr_node:3.14.00@sha256:4487beb6578ebbdfdcc28e28320e5c02265af372356384df646a5a721f8f3c4b
+    environment:
+      <<: *tdarr-env
+      serverIP: tdarr
+      nodeName: midia-local
+      nodeType: mapped
+    depends_on: [tdarr]
+    volumes:
+      - /srv/containers/tdarr/configs:/app/configs
+      - /srv/containers/tdarr/logs:/app/logs
+      - /data/media:/media
+      - /data/tdarr-cache:/temp
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    group_add:
+      - "${RENDER_GID}"
+    deploy:
+      resources:
+        limits: {cpus: '2.0', memory: 2048M, pids: 512}
+
+networks:
+  midia:
+    external: true

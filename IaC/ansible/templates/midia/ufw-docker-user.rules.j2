@@ -1,0 +1,21 @@
+{# Bloco do /etc/ufw/after.rules que persiste a chain DOCKER-USER no CT da mídia.
+
+   Mesmo mecanismo do CT do Orca (templates/orca/ufw-docker-user.rules.j2):
+   porta publicada pelo Docker passa pela FORWARD, por fora do UFW. Aqui as
+   origens autorizadas NÃO são as redes de gerência: só os nós do Swarm (o
+   Traefik, o Prometheus e o Portainer central saem com o IP do nó) e o hulk
+   (node do Tdarr na 8266). Da LAN, as UIs entram só pelo Traefik, atrás de
+   `rede-admin@file`; ninguém fala direto com um arr pela porta publicada.
+   `midia_origens` vem do 14 (ansible_host do inventário, sem IP no repo).
+   Trava em tests/gates_midia.py. #}
+*filter
+:DOCKER-USER - [0:0]
+-A DOCKER-USER -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "midia: respostas" -j RETURN
+-A DOCKER-USER -i docker0 -m comment --comment "midia: saida do docker0" -j RETURN
+-A DOCKER-USER -i br-+ -m comment --comment "midia: saida das bridges do compose" -j RETURN
+{% for origem in midia_origens %}
+-A DOCKER-USER -s {{ origem }} -m comment --comment "midia: origem autorizada" -j RETURN
+{% endfor %}
+-A DOCKER-USER -i {{ midia_if_externa }} -m comment --comment "midia: fecha porta publicada" -j DROP
+-A DOCKER-USER -j RETURN
+COMMIT

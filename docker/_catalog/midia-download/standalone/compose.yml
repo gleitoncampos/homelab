@@ -1,0 +1,98 @@
+# Downloads do CT midia: qBittorrent atrás do Gluetun (ProtonVPN WireGuard com
+# port forwarding) e SABnzbd fora dele (Usenet, TLS direto ao provedor).
+# Trava em IaC/ansible/tests/gates_midia.py.
+#
+# - O qBittorrent não tem rede própria: network_mode service:gluetun. VPN caiu,
+#   o kill switch do Gluetun corta tudo. A UI (8080) é publicada no gluetun.
+# - Gluetun só com NET_ADMIN e /dev/net/tun (dev1 do CT, pelo 14). O servidor
+#   de saúde na 9999 é a sonda do blackbox (alerta VpnDownloadsFora).
+# - Port forwarding: o Gluetun grava a porta aberta no qBittorrent pela API
+#   local (VPN_PORT_FORWARDING_UP_COMMAND). Pede, na UI do qBittorrent,
+#   "Bypass authentication for clients on localhost" ligado: 127.0.0.1 é o
+#   namespace do gluetun, que o Traefik não alcança (ele chega pela 8080
+#   publicada, com IP de origem do bridge).
+# - user 1000:1000 no qBittorrent e no SABnzbd (imagens home-operations rodam
+#   como nobody): o arquivo nasce com o uid dos arrs, e o import é hardlink.
+# - Rede externa midia: os arrs falam com gluetun:8080 e sabnzbd:8080.
+# - Variáveis ${...} vêm do 14-midia.yml, sem padrão. WIREGUARD_PRIVATE_KEY
+#   é segredo do vault (midia_protonvpn_wireguard_key).
+
+services:
+  gluetun:
+    image: ghcr.io/gleitoncampos/gluetun:v3.41.4-r13@sha256:91749e7ef41140bc1d605f11200534a277128135515cf27a354228934fb0653e
+    environment:
+      TZ: "${TZ}"
+      VPN_SERVICE_PROVIDER: protonvpn
+      VPN_TYPE: wireguard
+      WIREGUARD_PRIVATE_KEY: "${WIREGUARD_PRIVATE_KEY}"
+      VPN_PORT_FORWARDING: "on"
+      PORT_FORWARD_ONLY: "on"
+      VPN_PORT_FORWARDING_UP_COMMAND: >-
+        /bin/sh -c 'wget -qO- --post-data "json={\"listen_port\":{{PORTS}}}"
+        http://127.0.0.1:8080/api/v2/app/setPreferences'
+      HEALTH_SERVER_ADDRESS: ":9999"
+      # Os arrs chegam ao qBittorrent pela rede midia.
+      FIREWALL_INPUT_PORTS: "8080"
+    ports:
+      - "8080:8080"
+      - "9999:9999"
+    volumes:
+      - /srv/containers/gluetun:/gluetun
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    networks: [midia]
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: {cpus: '1.0', memory: 256M, pids: 128}
+
+  qbittorrent:
+    image: ghcr.io/gleitoncampos/qbittorrent:5.3.2-r13@sha256:71e92158ef2ddf431409b286db336d6b70bd26c7eae2f207a14b37a405e71c60
+    user: "1000:1000"
+    network_mode: "service:gluetun"
+    depends_on:
+      gluetun:
+        condition: service_healthy
+    environment:
+      TZ: "${TZ}"
+      QBT_WEBUI_PORT: "8080"
+    volumes:
+      - /srv/containers/qbittorrent:/config
+      - /data/torrents:/data/torrents
+      - type: tmpfs
+        target: /tmp
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: {cpus: '2.0', memory: 1024M, pids: 256}
+
+  sabnzbd:
+    image: ghcr.io/gleitoncampos/sabnzbd:5.2.1-r13@sha256:c84a8f1c4ee9234d9b7da1343c36fa3f75badf3f9e11746965da1d8ea7abf5cb
+    user: "1000:1000"
+    environment:
+      TZ: "${TZ}"
+    ports:
+      - "8085:8080"
+    volumes:
+      - /srv/containers/sabnzbd:/config
+      - /data/usenet:/data/usenet
+      - type: tmpfs
+        target: /tmp
+    networks: [midia]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: {cpus: '2.0', memory: 512M, pids: 256}
+
+networks:
+  midia:
+    external: true

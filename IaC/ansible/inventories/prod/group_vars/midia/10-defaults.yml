@@ -33,8 +33,9 @@ midia_mountpoint: /data
 midia_hook_espera_s: 300
 
 # Passthrough no nó (pct set devN): GPU para o transcode do Jellyfin e do Tdarr
-# e o tun do Gluetun. O gid do render é o do grupo `render` NO NÓ
-# (`getent group render`), e o 14 o confere antes de gravar.
+# e o tun do Gluetun. O gid do render é o do grupo `render` DENTRO do CT
+# (`pct exec <vmid> -- getent group render`): o `gid=` do devN é o dono do
+# device no CT, e o group_add dos composes usa o mesmo número. O 14 confere.
 midia_dispositivo_render: /dev/dri/renderD128
 midia_render_gid: TROCAR
 
