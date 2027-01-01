@@ -241,6 +241,19 @@ hermes_api_key: "TROCAR-chave-do-provedor-openrouter"
 hermes_webapp_senha_hash: 'TROCAR-hash-scrypt-da-senha-do-webapp'
 hermes_webapp_segredo: "TROCAR-segredo-de-sessao-do-webapp"
 
+# --- CT da mídia (usado por playbooks/14-midia.yml e 00-omv-setup.yml) ------
+midia_smb_password: "TROCAR-senha-do-usuario-smb-midia"
+# Senha do usuário SMB `midia`, dono do share midia do NAS. O 00-omv-setup.yml
+# cria o usuário com ela; o 14 a grava em /root/.smb-midia (root, 0600) no nó.
+midia_protonvpn_wireguard_key: "TROCAR-privatekey-wireguard-do-protonvpn"
+# PrivateKey da configuração WireGuard do ProtonVPN (NAT-PMP ligado), entregue
+# ao Gluetun como WIREGUARD_PRIVATE_KEY pelo env da stack midia-download.
+midia_sonarr_api_key: "TROCAR-hex"
+midia_radarr_api_key: "TROCAR-hex"
+midia_lidarr_api_key: "TROCAR-hex"
+midia_prowlarr_api_key: "TROCAR-hex"
+# API keys dos arrs, fixadas por <APP>__AUTH__APIKEY (32 primeiros caracteres)
+# para o Recyclarr e o Cleanuparr. O `make bootstrap` gera as quatro.
 # --- Stack vision (playbooks/14-stack-vision.yml, 12 e 00-omv-setup.yml) -----
 # Senha do VNC do Muse4AI (só os 8 primeiros caracteres contam). O
 # `make bootstrap` pergunta.

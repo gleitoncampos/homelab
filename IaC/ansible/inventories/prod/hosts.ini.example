@@ -38,6 +38,12 @@ hermes-server ansible_host=<IP-DO-CT-DO-HERMES> ansible_user=root
 [scf_agenda]
 scf-agenda ansible_host=<IP-DO-CT-DA-AGENDA> ansible_user=root
 
+# Stack de mídia (CT LXC sem privilégio, Docker comum com Portainer Agent, nó
+# secundário). FORA de [homelab:children] de propósito: o 01-bootstrap-os e o
+# Swarm não se aplicam a ele (playbooks/14-midia.yml).
+[midia]
+midia ansible_host=<IP-DO-CT-DA-MIDIA> ansible_user=root
+
 [homelab:children]
 homelab_managers
 homelab_workers

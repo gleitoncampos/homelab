@@ -1,0 +1,1044 @@
+---
+# =============================================================================
+# 14 - CT da stack de mídia (CT LXC sem privilégio, Docker comum, nó
+#      secundário): share do NAS, GPU e tun, Docker, Portainer Agent, endpoint
+#      no Portainer central e as seis stacks standalone
+# =============================================================================
+# FORA do site.yml DE PROPÓSITO: o CT não está no grupo `homelab` (não é nó do
+# Swarm). As stacks sobem pelo Portainer central, no endpoint do Agent do CT
+# (stack_tipo standalone do tasks/portainer_stack.yml).
+#
+# Antes deste playbook, num CT novo: `00-omv-setup.yml` (share e usuário
+# midia), `terraform apply` e `00-proxmox-setup.yml --tags docker_ct`
+# (nesting+keyctl, gravados como root).
+#
+# Repo público: hostname, VMID e gid do render vivem no
+# group_vars/midia/99-local.yml; os defaults versionados são TROCAR. Senhas e
+# chaves vêm do vault (midia_*, portainer_*).
+#
+# Tags (um sim por tag):
+#   nas             share midia montado no nó, mp0 -> /data e hookscript
+#   dispositivos    renderD128 (gid do render no CT) e /dev/net/tun no CT
+#   base            pacotes, chave do root, UFW, atualizações automáticas
+#   docker          Docker, log em journald, DOCKER-USER, rede midia, pastas
+#   agent           Portainer Agent da fábrica (imagem verificada) na 9001
+#   observabilidade node_exporter e rsyslog para o Alloy central
+#   endpoint        endpoint do Agent no Portainer central
+#   midia-observ, midia-download, midia-arr, midia-jellyfin, midia-musica,
+#   midia-tdarr     uma stack por tag, nesta ordem (passo 12 do plano)
+#
+# Sem as stacks (passo 11):
+#   ansible-playbook playbooks/14-midia.yml --tags nas,dispositivos,base,docker,agent,observabilidade,endpoint
+# Trava em tests/gates_midia.py.
+# =============================================================================
+
+# ------------------------------------------------------- nas, dispositivos --
+- name: "14 - nó do CT da mídia: share midia, mp0, hookscript e dispositivos"
+  hosts: proxmox
+  become: true
+  serial: 1
+  gather_facts: false
+  tags: [nas, dispositivos]
+  vars:
+    _m: "{{ hostvars[groups['midia'][0]] }}"
+    _hookscript: midia-pre-start.sh
+  pre_tasks:
+    - name: Exigir o grupo midia no inventário
+      ansible.builtin.assert:
+        that:
+          - groups['midia'] | default([]) | length > 0
+        fail_msg: o 14 lê VMID e hostname do grupo midia (hosts.ini)
+        quiet: true
+
+    - name: Exigir hostname, VMID e gid do render reais do CT (99-local.yml)
+      ansible.builtin.assert:
+        that:
+          - _m.midia_hostname != 'TROCAR'
+          - _m.midia_hostname is match('^[a-z0-9][a-z0-9-]*$')
+          - _m.midia_vmid | string is match('^[0-9]+$')
+          - _m.midia_render_gid | string is match('^[0-9]+$')
+        fail_msg: >-
+          midia_hostname/midia_vmid/midia_render_gid ainda é TROCAR: defina em
+          group_vars/midia/99-local.yml (hostname e VMID iguais ao terraform.tfvars).
+        quiet: true
+
+    # Os nós não são cluster: o .conf do CT só existe no nó dono.
+    - name: Ver se o CT da mídia reside neste nó
+      ansible.builtin.stat:
+        path: "/etc/pve/lxc/{{ _m.midia_vmid }}.conf"
+      register: _conf
+
+    - name: Encerrar nos nós que não hospedam o CT
+      ansible.builtin.meta: end_host
+      when: not _conf.stat.exists
+
+    - name: Ler a configuração do CT
+      ansible.builtin.command: "pct config {{ _m.midia_vmid }}"
+      register: _cfg
+      changed_when: false
+      check_mode: false
+
+    # O mesmo VMID pode ser outro CT em outro nó.
+    - name: Exigir hostname esperado e CT sem privilégio (uid/gid deslocados)
+      ansible.builtin.assert:
+        that:
+          - _cfg.stdout is search('(?m)^hostname:\s*' ~ (_m.midia_hostname | regex_escape) ~ '$')
+          - _cfg.stdout is search('(?m)^unprivileged:\s*1$')
+        fail_msg: >-
+          O CT {{ _m.midia_vmid }} não tem o hostname {{ _m.midia_hostname }}
+          ou é privilegiado: confira o 99-local.yml contra o terraform.tfvars.
+        quiet: true
+
+    - name: Exigir o endereço do NAS (group_vars/proxmox/99-local.yml)
+      ansible.builtin.assert:
+        that:
+          - metube_nas_host != 'TROCAR'
+        fail_msg: metube_nas_host ainda é TROCAR.
+        quiet: true
+      tags: [nas]
+
+    - name: Validar segredos do Vault exigidos por este play
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../tasks/validate_vault.yml"
+        apply:
+          tags: [nas]
+      tags: [nas]
+      vars:
+        required_secrets:
+          - midia_smb_password
+
+  tasks:
+    # ---------------------------------------------------------------- nas --
+    - name: Instalar o cliente CIFS
+      ansible.builtin.apt:
+        name: cifs-utils
+        state: present
+      tags: [nas]
+
+    # `no_log` e `diff: false`: a senha não pode aparecer na saída nem no --diff.
+    - name: Gravar a credencial do share midia (root, 0600)
+      ansible.builtin.copy:
+        dest: "/root/.smb-{{ _m.midia_nas_user }}"
+        content: |
+          username={{ _m.midia_nas_user }}
+          password={{ midia_smb_password }}
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
+      tags: [nas]
+
+    # findmnt (só mountinfo, sem stat): não trava num CIFS pendurado.
+    - name: Ver se o share já está montado no nó
+      ansible.builtin.command: "findmnt -rn --mountpoint {{ _m.midia_pve_nas_dir }}"
+      register: _montado
+      changed_when: false
+      failed_when: _montado.rc not in [0, 1]
+      check_mode: false
+      tags: [nas]
+
+    # Imutável (+i) enquanto desmontado: sem NAS o CT sobe com o mp0 vazio, e
+    # gravar ali falha em vez de encher o disco do nó.
+    - name: Criar o ponto de montagem no nó, imutável enquanto desmontado
+      ansible.builtin.file:
+        path: "{{ _m.midia_pve_nas_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+        attributes: "+i"
+      when: _montado.rc != 0
+      tags: [nas]
+
+    # `noauto`: quem monta é a unit com retentativa. uid/gid 101000 = 1000 no CT
+    # sem privilégio (o usuário dos apps). dir_mode com o 0 na frente (o kernel
+    # 7.0 lê 2775 como decimal).
+    - name: Declarar o share no fstab do nó
+      ansible.posix.mount:
+        src: "//{{ metube_nas_host }}/{{ _m.midia_nas_share }}"
+        path: "{{ _m.midia_pve_nas_dir }}"
+        fstype: cifs
+        opts: >-
+          credentials=/root/.smb-{{ _m.midia_nas_user }},uid={{ _m.midia_uid_no_no }},gid={{ _m.midia_uid_no_no }},file_mode=0664,dir_mode=02775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev
+        state: present
+      tags: [nas]
+
+    - name: Instalar a unit que monta o share com retentativa  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/nas/nas-share-mount.service.j2"
+        dest: "/etc/systemd/system/{{ _m.midia_pve_nas_dir | basename }}-mount.service"
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        _share: "{{ _m.midia_pve_nas_dir | basename | regex_replace('^nas-', '') }}"
+        _dir: "{{ _m.midia_pve_nas_dir }}"
+        _vmid: "{{ _m.midia_vmid }}"
+        _mp: "{{ _m.midia_mp }}"
+      tags: [nas]
+
+    - name: Habilitar a montagem do share
+      ansible.builtin.systemd:
+        name: "{{ _m.midia_pve_nas_dir | basename }}-mount.service"
+        enabled: true
+        daemon_reload: true
+      when: not ansible_check_mode
+      tags: [nas]
+
+    - name: Iniciar a montagem do share (só se desmontado)
+      ansible.builtin.systemd:
+        name: "{{ _m.midia_pve_nas_dir | basename }}-mount.service"
+        state: started
+      when: _montado.rc != 0 and not ansible_check_mode
+      tags: [nas]
+
+    - name: Esperar o share montado no nó
+      ansible.builtin.command: "findmnt -rn --mountpoint {{ _m.midia_pve_nas_dir }}"
+      register: _agora
+      until: _agora.rc == 0
+      retries: 20
+      delay: 3
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+      tags: [nas]
+
+    - name: Exigir o share montado no nó
+      ansible.builtin.assert:
+        that:
+          - _agora.rc == 0
+        fail_msg: >-
+          {{ _m.midia_pve_nas_dir }} não montou em 60 s (journalctl -u
+          {{ _m.midia_pve_nas_dir | basename }}-mount): confira o NAS, o share e o usuário.
+        quiet: true
+      when: not ansible_check_mode
+      tags: [nas]
+
+    # mp0 pelo root do nó (o main.tf ignora `mount_point`). Só grava se livre;
+    # um mp0 diferente é de outra pessoa, e falha em vez de sobrescrever.
+    - name: Exigir o mp0 livre ou já apontando para o share
+      ansible.builtin.assert:
+        that: >-
+          not (_cfg.stdout is search('(?m)^' ~ _m.midia_mp ~ ': '))
+          or (_cfg.stdout is search('(?m)^' ~ _m.midia_mp ~ ': ' ~ ((_m.midia_pve_nas_dir ~ ',mp=' ~ _m.midia_mountpoint) | regex_escape) ~ '$'))
+        fail_msg: "O CT {{ _m.midia_vmid }} já tem outro {{ _m.midia_mp }}; não sobrescrevo."
+        quiet: true
+      tags: [nas]
+
+    - name: Entregar o share ao CT por bind mount (mp0 em /data)
+      ansible.builtin.command: >-
+        pct set {{ _m.midia_vmid }} -{{ _m.midia_mp }} {{ _m.midia_pve_nas_dir }},mp={{ _m.midia_mountpoint }}
+      when: not (_cfg.stdout is search('(?m)^' ~ _m.midia_mp ~ ':\s'))
+      changed_when: true
+      tags: [nas]
+
+    # Hookscript: o pre-start espera o share montado no nó, com teto. Mesmo
+    # template do 11/12/13; o storage.cfg é do 00-proxmox-setup.
+    - name: Ler os storages que aceitam snippets
+      ansible.builtin.command: pvesm status --content snippets
+      register: _snippets
+      changed_when: false
+      check_mode: false
+      tags: [nas]
+
+    - name: Ligar snippets no storage local (mesmo valor do proxmox_storage.j2)
+      ansible.builtin.command: pvesm set local --content iso,vztmpl,backup,snippets
+      when: not (_snippets.stdout is search('(?m)^local\s'))
+      changed_when: true
+      tags: [nas]
+
+    - name: Garantir a pasta de snippets do storage local
+      ansible.builtin.file:
+        path: /var/lib/vz/snippets
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: [nas]
+
+    - name: Instalar o hookscript do CT  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/nas/nas-pre-start.sh.j2"
+        dest: "/var/lib/vz/snippets/{{ _hookscript }}"
+        owner: root
+        group: root
+        mode: "0755"
+      vars:
+        nas_hook_espera_s: "{{ _m.midia_hook_espera_s }}"
+      tags: [nas]
+
+    - name: Exigir hookscript livre ou já o esperado
+      ansible.builtin.assert:
+        that: >-
+          not (_cfg.stdout is search('(?m)^hookscript:\s'))
+          or (_cfg.stdout is search('(?m)^hookscript:\s' ~ (('local:snippets/' ~ _hookscript) | regex_escape) ~ '$'))
+        fail_msg: "O CT {{ _m.midia_vmid }} já tem outro hookscript; não sobrescrevo."
+        quiet: true
+      tags: [nas]
+
+    - name: Associar o hookscript ao CT (vale no próximo start)
+      ansible.builtin.command: "pct set {{ _m.midia_vmid }} --hookscript local:snippets/{{ _hookscript }}"
+      when: not (_cfg.stdout is search('(?m)^hookscript:\s'))
+      changed_when: true
+      tags: [nas]
+
+    # ------------------------------------------------------- dispositivos --
+    # dev0: GPU do transcode (Jellyfin e node local do Tdarr). O `gid=` é o dono
+    # do device DENTRO do CT: o do grupo render do CT, o mesmo RENDER_GID do
+    # group_add dos composes. dev1: tun do Gluetun. O main.tf ignora
+    # `device_passthrough`: quem grava é o root do nó.
+    - name: Exigir o renderD128 no nó
+      ansible.builtin.stat:
+        path: "{{ _m.midia_dispositivo_render }}"
+      register: _render
+      failed_when: not _render.stat.exists or not _render.stat.ischr
+      tags: [dispositivos]
+
+    - name: Exigir o CT ligado (o gid do render é lido dentro dele)
+      ansible.builtin.command: "pct status {{ _m.midia_vmid }}"
+      register: _status
+      changed_when: false
+      failed_when: _status.stdout is not search('status:\s*running')
+      check_mode: false
+      tags: [dispositivos]
+
+    - name: Ler o grupo render dentro do CT
+      ansible.builtin.command:
+        argv: [pct, exec, "{{ _m.midia_vmid }}", --, getent, group, render]
+      register: _render_ct
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [dispositivos]
+
+    - name: Exigir o gid do render do CT igual ao midia_render_gid
+      ansible.builtin.assert:
+        that:
+          - _render_ct.rc == 0
+          - (_render_ct.stdout.split(':')[2] | default('')) == (_m.midia_render_gid | string)
+        fail_msg: >-
+          O grupo render do CT {{ _m.midia_vmid }} tem gid
+          '{{ _render_ct.stdout.split(':')[2] | default('ausente') }}', e o
+          midia_render_gid (99-local.yml) é {{ _m.midia_render_gid }}. Acerte o 99-local.
+        quiet: true
+      tags: [dispositivos]
+
+    - name: Exigir dev0 e dev1 livres ou já os esperados
+      ansible.builtin.assert:
+        that: >-
+          not (_cfg.stdout is search('(?m)^' ~ item.dev ~ ': '))
+          or (_cfg.stdout is search('(?m)^' ~ item.dev ~ ': ' ~ (item.valor | regex_escape) ~ '$'))
+        fail_msg: "O CT {{ _m.midia_vmid }} já tem outro {{ item.dev }}; não sobrescrevo."
+        quiet: true
+      loop: &dispositivos
+        - {dev: dev0, valor: "{{ _m.midia_dispositivo_render }},gid={{ _m.midia_render_gid }}"}
+        - {dev: dev1, valor: /dev/net/tun}
+      loop_control:
+        label: "{{ item.dev }}"
+      tags: [dispositivos]
+
+    - name: Passar a GPU e o tun ao CT (devN)
+      ansible.builtin.command: "pct set {{ _m.midia_vmid }} -{{ item.dev }} {{ item.valor }}"
+      when: not (_cfg.stdout is search('(?m)^' ~ item.dev ~ ':\s'))
+      changed_when: true
+      loop: *dispositivos
+      loop_control:
+        label: "{{ item.dev }}"
+      tags: [dispositivos]
+
+    # ------------------------------------------------ reboot se pendente --
+    - name: Ler a configuração em vigor do CT (sem o pendente)
+      ansible.builtin.command: "pct config {{ _m.midia_vmid }} --current"
+      register: _atual
+      changed_when: false
+      check_mode: false
+
+    - name: Ler a configuração com o pendente
+      ansible.builtin.command: "pct config {{ _m.midia_vmid }}"
+      register: _pendente
+      changed_when: false
+      check_mode: false
+
+    # mp0/devN gravados com o CT ligado ficam PENDENTES: sem o reboot, /data, a
+    # GPU e o tun não existem no CT. Só dispara na primeira vez.
+    - name: Reiniciar o CT para o mp0 e os devN pendentes valerem
+      ansible.builtin.command: "pct reboot {{ _m.midia_vmid }}"
+      when: >-
+        _pendente.stdout | regex_findall('(?m)^((?:mp|dev)\d+):') | sort
+        != _atual.stdout | regex_findall('(?m)^((?:mp|dev)\d+):') | sort
+      changed_when: true
+
+# ---------------------------------------------------- CT: base até agent --
+- name: "14 - CT da mídia: base, Docker, Agent e observabilidade"
+  hosts: midia
+  become: true
+  # Sem gather implícito: o play do nó pode ter acabado de reiniciar o CT.
+  gather_facts: false
+  vars:
+    # Nós do Swarm (Traefik, Prometheus, Portainer central) e o hulk (node do
+    # Tdarr). Sem IP no repo: sai do inventário.
+    midia_origens: >-
+      {{ (groups['homelab'] + (groups['gpu'] | default([])))
+         | map('extract', hostvars, 'ansible_host') | unique | list }}
+    midia_agent_imagem: ghcr.io/gleitoncampos/portainer-agent:2.39.9-r13@sha256:333cc7a322ee1489722f5a5214a132c0965816bc0ec061837f2aa199536b7f35
+    midia_agent_dir: /opt/midia/agent
+    # Estado dos apps no disco do CT (binds dos composes), dono midia_uid. O
+    # gluetun roda como root e guarda só o estado do servidor da VPN.
+    midia_dirs_apps:
+      - jellyfin/config
+      - jellyfin/cache
+      - prowlarr
+      - sonarr
+      - radarr
+      - lidarr
+      - bazarr
+      - seerr
+      - cleanuparr
+      - recyclarr
+      - qbittorrent
+      - sabnzbd
+      - navidrome
+      - tdarr/server
+      - tdarr/configs
+      - tdarr/logs
+    # Pastas do share (/data): downloads e biblioteca no mesmo sistema de
+    # arquivos, para o hardlink. Nomes no molde do TRaSH.
+    midia_dirs_nas:
+      - torrents
+      - usenet
+      - media
+      - media/filmes
+      - media/series
+      - media/anime
+      - media/musica
+      - tdarr-cache
+  pre_tasks:
+    # O play do nó reinicia o CT quando mp0/devN ficou pendente.
+    - name: Esperar o CT voltar do reboot
+      ansible.builtin.wait_for_connection:
+        timeout: 600
+      tags: [always]
+
+    - name: Coletar os fatos do CT
+      ansible.builtin.setup:
+      tags: [always]
+
+    - name: Exigir hostname e VMID reais do CT (99-local.yml)
+      ansible.builtin.assert:
+        that:
+          - midia_hostname != 'TROCAR'
+          - midia_vmid | string is match('^[0-9]+$')
+        fail_msg: midia_hostname/midia_vmid ainda é TROCAR (group_vars/midia/99-local.yml).
+        quiet: true
+      tags: [always]
+
+    - name: Validar segredos do Vault exigidos por este play
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../tasks/validate_vault.yml"
+        apply:
+          tags: [agent]
+      tags: [agent]
+      vars:
+        required_secrets:
+          - portainer_agent_secret
+  handlers:
+    - name: Reiniciar o Docker
+      ansible.builtin.systemd:
+        name: docker
+        state: restarted
+    - name: Reiniciar o rsyslog
+      ansible.builtin.systemd:
+        name: rsyslog
+        state: restarted
+
+  tasks:
+    # --------------------------------------------------------------- base --
+    - name: Atualizar o cache do APT
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      tags: [base]
+
+    - name: Instalar pacotes base
+      ansible.builtin.apt:
+        name: [ca-certificates, curl, gnupg, ufw, unattended-upgrades, python3]
+        state: present
+      tags: [base]
+
+    - name: Autorizar no root a chave da estação e as de admin_chaves_extras
+      ansible.posix.authorized_key:
+        user: root
+        key: "{{ ([ssh_public_key] + admin_chaves_extras | default([])) | join('\n') }}"
+      tags: [base]
+
+    - name: Atualizações de segurança automáticas
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+        mode: "0644"
+      tags: [base]
+
+    # ⚠️ Todas as regras ANTES do `enable`: habilitar com default deny sem a
+    # regra da 22 corta o SSH do próprio Ansible.
+    - name: Liberar o SSH só para as redes de gerência e a MAIN
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+        src: "{{ item }}"
+      loop: "{{ traefik_admin_cidrs }}"
+      tags: [base]
+
+    - name: Ativar o UFW negando entrada por padrão
+      community.general.ufw:
+        state: enabled
+        policy: deny
+        direction: incoming
+      tags: [base]
+
+    # ------------------------------------------------------------- docker --
+    - name: Garantir o diretório de chaves do APT
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+      tags: [docker]
+
+    - name: Baixar a chave GPG oficial do Docker
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/debian/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+      tags: [docker]
+
+    - name: Ler a arquitetura do dpkg
+      ansible.builtin.command: dpkg --print-architecture
+      register: _dpkg_arch
+      changed_when: false
+      check_mode: false
+      tags: [docker]
+
+    - name: Adicionar o repositório oficial do Docker
+      ansible.builtin.apt_repository:
+        repo: >-
+          deb [arch={{ _dpkg_arch.stdout }} signed-by=/etc/apt/keyrings/docker.asc]
+          https://download.docker.com/linux/debian {{ ansible_distribution_release }} stable
+        state: present
+        filename: docker
+      tags: [docker]
+
+    # Logs dos containers no journald, com o nome do container como tag: o
+    # rsyslog (observabilidade) os leva ao Alloy central. Um Alloy no CT não
+    # alcançaria o Loki, que só existe na overlay monitoring do Swarm.
+    - name: Mandar o log dos containers para o journald
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        content: |
+          {% raw %}{"log-driver": "journald", "log-opts": {"tag": "{{.Name}}"}}{% endraw %}
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reiniciar o Docker
+      tags: [docker]
+
+    - name: Instalar Docker CE e Compose
+      ansible.builtin.apt:
+        name: [docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin]
+        state: present
+        update_cache: true
+      tags: [docker]
+
+    - name: Garantir o Docker ativo
+      ansible.builtin.systemd:
+        name: docker
+        state: started
+        enabled: true
+      tags: [docker]
+
+    - name: Aplicar o daemon.json antes de subir container
+      ansible.builtin.meta: flush_handlers
+      tags: [docker]
+
+    # Porta publicada pelo Docker passa por fora do UFW: DOCKER-USER fecha o
+    # tráfego NOVO de fora, menos os nós do Swarm e o hulk.
+    - name: Gravar o DOCKER-USER do CT da mídia no /etc/ufw/after.rules
+      ansible.builtin.blockinfile:
+        path: /etc/ufw/after.rules
+        marker: "# {mark} midia DOCKER-USER (Ansible: playbooks/14-midia.yml)"
+        block: "{{ lookup('ansible.builtin.template', playbook_dir ~ '/../templates/midia/ufw-docker-user.rules.j2') }}"
+        insertafter: EOF
+        backup: true
+      vars:
+        midia_if_externa: "{{ ansible_facts.default_ipv4.interface }}"
+      register: _midia_after_rules
+      tags: [docker]
+
+    # Não é handler: a conferência logo abaixo precisa da chain já recarregada.
+    - name: Recarregar o UFW para aplicar o DOCKER-USER  # noqa: no-handler
+      ansible.builtin.command: ufw reload
+      when: _midia_after_rules is changed
+      changed_when: true
+      tags: [docker]
+
+    # `ufw reload` sai 0 mesmo quando o iptables-restore recusa o bloco: a
+    # conferência é na chain carregada, não no arquivo.
+    - name: Ler a chain DOCKER-USER carregada
+      ansible.builtin.command: iptables -S DOCKER-USER
+      register: _midia_docker_user
+      changed_when: false
+      check_mode: false
+      tags: [docker]
+
+    - name: Ler a chain FORWARD carregada
+      ansible.builtin.command: iptables -S FORWARD
+      register: _midia_forward
+      changed_when: false
+      check_mode: false
+      tags: [docker]
+
+    - name: Conferir a ordem da DOCKER-USER (respostas primeiro, um DROP, RETURN no fim) e o salto da FORWARD
+      vars:
+        _linhas: "{{ _midia_docker_user.stdout_lines | select('match', '^-A DOCKER-USER') | list }}"
+      ansible.builtin.assert:
+        that:
+          - _linhas | length == 5 + (midia_origens | length)
+          - _linhas[0] is search('ESTABLISHED')
+          - _linhas | select('search', '-j DROP$') | list | length == 1
+          - _linhas[-2] is search('-j DROP$')
+          - _linhas[-1] == '-A DOCKER-USER -j RETURN'
+          - "'-A FORWARD -j DOCKER-USER' in _midia_forward.stdout_lines"
+        fail_msg: >-
+          DOCKER-USER carregada fora do esperado. Confira `iptables -S DOCKER-USER`,
+          `iptables -S FORWARD` (salto -j DOCKER-USER) e o bloco midia no /etc/ufw/after.rules.
+        quiet: true
+      tags: [docker]
+
+    # Rede comum às seis stacks: os arrs falam com gluetun:8080 e sabnzbd:8080,
+    # o Seerr com jellyfin:8096, o node do Tdarr com tdarr:8266.
+    - name: Ver se a rede midia existe
+      ansible.builtin.command: docker network inspect midia
+      register: _rede
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [docker]
+
+    - name: Criar a rede midia
+      ansible.builtin.command: docker network create midia
+      when: _rede.rc != 0
+      changed_when: true
+      tags: [docker]
+
+    - name: Criar as pastas de estado dos apps (dono do app)
+      ansible.builtin.file:
+        path: "{{ midia_dir_apps }}/{{ item }}"
+        state: directory
+        owner: "{{ midia_uid }}"
+        group: "{{ midia_uid }}"
+        mode: "0750"
+      loop: "{{ midia_dirs_apps }}"
+      tags: [docker]
+
+    - name: Criar a pasta de estado do Gluetun (root)
+      ansible.builtin.file:
+        path: "{{ midia_dir_apps }}/gluetun"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      tags: [docker]
+
+    # O CT vê o CIFS do nó pelo mp0: fstype cifs em /data. Sem ele, criar as
+    # pastas gravaria no disco do CT, e os apps encheriam o disco local.
+    - name: Ler o sistema de arquivos de /data
+      ansible.builtin.command: "findmnt -rn -o FSTYPE --mountpoint {{ midia_mountpoint }}"
+      register: _data_fs
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [docker]
+
+    - name: Exigir o share do NAS em /data
+      ansible.builtin.assert:
+        that:
+          - _data_fs.stdout | trim in ['cifs', 'smb3']
+        fail_msg: >-
+          {{ midia_mountpoint }} não é o CIFS do NAS (achado: '{{ _data_fs.stdout | trim }}'):
+          rode --tags nas e confira o mount no nó antes de criar as pastas.
+        quiet: true
+      tags: [docker]
+
+    - name: Criar as pastas de downloads e biblioteca no share
+      ansible.builtin.file:
+        path: "{{ midia_mountpoint }}/{{ item }}"
+        state: directory
+        mode: "02775"
+      loop: "{{ midia_dirs_nas }}"
+      tags: [docker]
+
+    # -------------------------------------------------------------- agent --
+    # Verificado pelo cosign antes de subir (mesma task das stacks).
+    - name: Verificar a imagem do Portainer Agent
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../tasks/verificar_imagens.yml"
+        apply:
+          tags: [agent]
+      vars:
+        imagens_verificar: ["{{ midia_agent_imagem }}"]
+      tags: [agent]
+
+    - name: Criar a pasta do Agent
+      ansible.builtin.file:
+        path: "{{ midia_agent_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      tags: [agent]
+
+    # O mesmo AGENT_SECRET do Portainer central: sem ele o central não fala
+    # com o Agent. `.env` do projeto, lido pelo compose; nunca na saída.
+    - name: Gravar o segredo do Agent (root, 0600)
+      ansible.builtin.copy:
+        dest: "{{ midia_agent_dir }}/.env"
+        content: "AGENT_SECRET={{ portainer_agent_secret }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
+      register: _agent_env
+      tags: [agent]
+
+    # Sem `/:/host`: o Agent não navega no sistema de arquivos do CT.
+    - name: Gravar o compose do Agent
+      ansible.builtin.copy:
+        dest: "{{ midia_agent_dir }}/compose.yml"
+        content: |
+          # Gerado pelo 14-midia.yml. Portainer Agent do CT da mídia.
+          name: portainer-agent
+          services:
+            agent:
+              image: {{ midia_agent_imagem }}
+              environment:
+                AGENT_SECRET: "${AGENT_SECRET}"
+              ports:
+                - "{{ midia_porta_agent }}:9001"
+              volumes:
+                - /var/run/docker.sock:/var/run/docker.sock
+                - /var/lib/docker/volumes:/var/lib/docker/volumes
+              restart: unless-stopped
+        owner: root
+        group: root
+        mode: "0644"
+      register: _agent_compose
+      tags: [agent]
+
+    - name: Subir o Agent
+      ansible.builtin.command:
+        cmd: docker compose up -d --wait
+        chdir: "{{ midia_agent_dir }}"
+      register: _agent_up
+      changed_when: _agent_up.stderr is search('(Created|Recreated|Started)')
+      tags: [agent]
+
+    # ----------------------------------------------------- observabilidade --
+    - name: Instalar e verificar o node_exporter
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../tasks/node_exporter.yml"
+        apply:
+          tags: [observabilidade]
+      tags: [observabilidade]
+
+    # Só os nós do Swarm: o Prometheus roda lá e a raspagem sai com o IP do nó.
+    - name: Liberar a 9100 (node_exporter) só para os nós do Swarm
+      community.general.ufw:
+        rule: allow
+        port: "9100"
+        proto: tcp
+        src: "{{ hostvars[item].ansible_host }}"
+      loop: "{{ groups['homelab'] }}"
+      tags: [observabilidade]
+
+    - name: Instalar o rsyslog
+      ansible.builtin.apt:
+        name: rsyslog
+        state: present
+      tags: [observabilidade]
+
+    # ⚠️ O template NÃO é opcional: sem ele o rsyslog usa RFC3164 e o ouvinte da
+    # 1514 (RFC5424) descarta a mensagem em silêncio. O log dos containers
+    # chega pelo journald (daemon.json acima).
+    - name: Configurar o envio de syslog para o Grafana Alloy (UDP 1514)
+      ansible.builtin.copy:
+        dest: /etc/rsyslog.d/50-remote-alloy-syslog.conf
+        content: |
+          *.* @{{ syslog_server_ip }}:{{ syslog_server_port }};RSYSLOG_SyslogProtocol23Format
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reiniciar o rsyslog
+      tags: [observabilidade]
+
+    - name: Garantir o rsyslog ativo e habilitado no boot
+      ansible.builtin.systemd:
+        name: rsyslog
+        state: started
+        enabled: true
+      tags: [observabilidade]
+
+# --------------------------------------------------- manager: endpoint e stacks --
+- name: "14 - Portainer central: endpoint do Agent da mídia e stacks standalone"
+  hosts: homelab_managers
+  become: true
+  run_once: true
+  vars:
+    _m: "{{ hostvars[groups['midia'][0]] }}"
+  pre_tasks:
+    - name: Validar segredos do Vault exigidos por este play
+      ansible.builtin.include_tasks:
+        file: "../tasks/validate_vault.yml"
+        apply:
+          tags: [always]
+      vars:
+        required_secrets:
+          - portainer_admin_password
+          - midia_protonvpn_wireguard_key
+          - midia_sonarr_api_key
+          - midia_radarr_api_key
+          - midia_lidarr_api_key
+          - midia_prowlarr_api_key
+      tags: [always]
+
+    - name: Exigir o gid do render real (group_vars/midia/99-local.yml)
+      ansible.builtin.assert:
+        that:
+          - _m.midia_render_gid | string is match('^[0-9]+$')
+        fail_msg: midia_render_gid ainda é TROCAR.
+        quiet: true
+      tags: [always]
+
+    - name: Autenticar no Portainer
+      ansible.builtin.include_tasks:
+        file: "../tasks/portainer_login.yml"
+        apply:
+          tags: [always]
+      tags: [always]
+
+  tasks:
+    # ----------------------------------------------------------- endpoint --
+    # EndpointCreationType 2 = Agent. TLS do Agent é autoassinado: o Portainer
+    # não confere o certificado (o mesmo do endpoint do Swarm). O POST só roda
+    # se o nome não existe; trocar URL de endpoint existente é pela UI.
+    - name: Criar o endpoint do Agent da mídia
+      ansible.builtin.uri:
+        url: "http://localhost:9000/api/endpoints"
+        method: POST
+        headers: "{{ portainer_headers }}"
+        body_format: form-multipart
+        body:
+          Name: "{{ _m.midia_endpoint_nome }}"
+          EndpointCreationType: "2"
+          URL: "tcp://{{ _m.ansible_host }}:{{ midia_porta_agent }}"
+          TLS: "true"
+          TLSSkipVerify: "true"
+          TLSSkipClientVerify: "true"
+          GroupID: "1"
+        status_code: 200
+      when: portainer_endpoints.json | selectattr('Name', 'equalto', _m.midia_endpoint_nome) | list | length == 0
+      changed_when: true
+      no_log: true
+      tags: [endpoint]
+
+    - name: Reler os endpoints
+      ansible.builtin.uri:
+        url: "http://localhost:9000/api/endpoints"
+        method: GET
+        headers: "{{ portainer_headers }}"
+        status_code: 200
+      register: _endpoints
+      tags: [always]
+
+    - name: Exigir um único endpoint da mídia e guardar o Id
+      ansible.builtin.set_fact:
+        midia_endpoint_id: "{{ (_endpoints.json | selectattr('Name', 'equalto', _m.midia_endpoint_nome) | first).Id }}"
+      failed_when: _endpoints.json | selectattr('Name', 'equalto', _m.midia_endpoint_nome) | list | length != 1
+      tags: [always]
+
+    # O endpoint do Swarm não pode ser o da mídia (o portainer_login o exclui).
+    - name: Exigir o endpoint do Swarm diferente do da mídia
+      ansible.builtin.assert:
+        that:
+          - endpoint_id | string != midia_endpoint_id | string
+        fail_msg: endpoint_id do Swarm igual ao da mídia; confira o portainer_login.yml.
+        quiet: true
+      tags: [always]
+
+    # ------------------------------------------------------------- stacks --
+    # Uma stack por tag, nesta ordem. Caminho literal entre aspas: o
+    # gates_imagens_fabrica acha os composes por esse texto.
+    - name: Deploy da stack midia-observ
+      ansible.builtin.include_tasks:
+        file: "../tasks/portainer_stack.yml"
+        apply:
+          tags: [midia-observ]
+      vars:
+        stack_name: "midia-observ"
+        stack_repo_url: "{{ github_repo_url }}"
+        stack_repo_ref: "{{ github_repo_branch }}"
+        stack_compose_path: "docker/_catalog/midia-observ/standalone/compose.yml"
+        stack_tipo: standalone
+        stack_env:
+          - {name: "TZ", value: "{{ timezone }}"}
+        portainer_url: "http://localhost:9000"
+        portainer_endpoint_id: "{{ midia_endpoint_id }}"
+      no_log: true
+      tags: [midia-observ]
+
+    - name: Deploy da stack midia-download
+      ansible.builtin.include_tasks:
+        file: "../tasks/portainer_stack.yml"
+        apply:
+          tags: [midia-download]
+      vars:
+        stack_name: "midia-download"
+        stack_repo_url: "{{ github_repo_url }}"
+        stack_repo_ref: "{{ github_repo_branch }}"
+        stack_compose_path: "docker/_catalog/midia-download/standalone/compose.yml"
+        stack_tipo: standalone
+        stack_env:
+          - {name: "TZ", value: "{{ timezone }}"}
+          - {name: "WIREGUARD_PRIVATE_KEY", value: "{{ midia_protonvpn_wireguard_key }}"}
+        portainer_url: "http://localhost:9000"
+        portainer_endpoint_id: "{{ midia_endpoint_id }}"
+      no_log: true
+      tags: [midia-download]
+
+    # API key: 32 hex (o formato dos arrs) dos 64 que o bootstrap gera.
+    - name: Deploy da stack midia-arr
+      ansible.builtin.include_tasks:
+        file: "../tasks/portainer_stack.yml"
+        apply:
+          tags: [midia-arr]
+      vars:
+        stack_name: "midia-arr"
+        stack_repo_url: "{{ github_repo_url }}"
+        stack_repo_ref: "{{ github_repo_branch }}"
+        stack_compose_path: "docker/_catalog/midia-arr/standalone/compose.yml"
+        stack_tipo: standalone
+        stack_env:
+          - {name: "TZ", value: "{{ timezone }}"}
+          - {name: "PROWLARR_API_KEY", value: "{{ midia_prowlarr_api_key[:32] }}"}
+          - {name: "SONARR_API_KEY", value: "{{ midia_sonarr_api_key[:32] }}"}
+          - {name: "RADARR_API_KEY", value: "{{ midia_radarr_api_key[:32] }}"}
+          - {name: "LIDARR_API_KEY", value: "{{ midia_lidarr_api_key[:32] }}"}
+        portainer_url: "http://localhost:9000"
+        portainer_endpoint_id: "{{ midia_endpoint_id }}"
+      no_log: true
+      tags: [midia-arr]
+
+    - name: Deploy da stack midia-jellyfin
+      ansible.builtin.include_tasks:
+        file: "../tasks/portainer_stack.yml"
+        apply:
+          tags: [midia-jellyfin]
+      vars:
+        stack_name: "midia-jellyfin"
+        stack_repo_url: "{{ github_repo_url }}"
+        stack_repo_ref: "{{ github_repo_branch }}"
+        stack_compose_path: "docker/_catalog/midia-jellyfin/standalone/compose.yml"
+        stack_tipo: standalone
+        stack_env:
+          - {name: "TZ", value: "{{ timezone }}"}
+          - {name: "RENDER_GID", value: "{{ _m.midia_render_gid }}"}
+        portainer_url: "http://localhost:9000"
+        portainer_endpoint_id: "{{ midia_endpoint_id }}"
+      no_log: true
+      tags: [midia-jellyfin]
+
+    - name: Deploy da stack midia-musica
+      ansible.builtin.include_tasks:
+        file: "../tasks/portainer_stack.yml"
+        apply:
+          tags: [midia-musica]
+      vars:
+        stack_name: "midia-musica"
+        stack_repo_url: "{{ github_repo_url }}"
+        stack_repo_ref: "{{ github_repo_branch }}"
+        stack_compose_path: "docker/_catalog/midia-musica/standalone/compose.yml"
+        stack_tipo: standalone
+        stack_env:
+          - {name: "TZ", value: "{{ timezone }}"}
+        portainer_url: "http://localhost:9000"
+        portainer_endpoint_id: "{{ midia_endpoint_id }}"
+      no_log: true
+      tags: [midia-musica]
+
+    - name: Deploy da stack midia-tdarr
+      ansible.builtin.include_tasks:
+        file: "../tasks/portainer_stack.yml"
+        apply:
+          tags: [midia-tdarr]
+      vars:
+        stack_name: "midia-tdarr"
+        stack_repo_url: "{{ github_repo_url }}"
+        stack_repo_ref: "{{ github_repo_branch }}"
+        stack_compose_path: "docker/_catalog/midia-tdarr/standalone/compose.yml"
+        stack_tipo: standalone
+        stack_env:
+          - {name: "TZ", value: "{{ timezone }}"}
+          - {name: "RENDER_GID", value: "{{ _m.midia_render_gid }}"}
+        portainer_url: "http://localhost:9000"
+        portainer_endpoint_id: "{{ midia_endpoint_id }}"
+      no_log: true
+      tags: [midia-tdarr]
+
+# ------------------------------------------------------------ órfãos --
+# O Portainer 2.39.5 ignora o `prune` no redeploy standalone: serviço que saiu
+# do compose seguiria rodando. Aqui, depois do deploy, sai todo container do
+# projeto cujo serviço não está mais no compose do ref remoto. Volume e dado em
+# /srv/containers e /data não são tocados.
+- name: "14 - CT da mídia: remover containers órfãos das stacks"
+  hosts: midia
+  become: true
+  gather_facts: false
+  tags: [midia-observ, midia-download, midia-arr, midia-jellyfin, midia-musica, midia-tdarr]
+  tasks:
+    # Mesma fonte do deploy: o Portainer clona a ponta de github_repo_branch,
+    # não o checkout local (atrás do remoto, o serviço novo seria removido).
+    # SHA do FETCH_HEAD no mesmo shell, como no portainer_stack.yml.
+    - name: Ler o compose de cada stack no ref remoto  # noqa: command-instead-of-module
+      ansible.builtin.shell: >-
+        git -C {{ playbook_dir | quote }} fetch --quiet {{ github_repo_url | quote }} {{ github_repo_branch | quote }}
+        && sha=$(git -C {{ playbook_dir | quote }} rev-parse FETCH_HEAD)
+        && git -C {{ playbook_dir | quote }} show "$sha":{{ ('docker/_catalog/' ~ item ~ '/standalone/compose.yml') | quote }}
+      loop: "{{ midia_stacks }}"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: false
+      check_mode: false
+      register: _compose_remoto
+
+    - name: Remover do CT o serviço que saiu do compose da stack
+      ansible.builtin.shell: |
+        set -o pipefail
+        docker ps -aq --filter "label=com.docker.compose.project={{ item.item }}" | while read -r id; do
+          svc=$(docker inspect -f '{% raw %}{{ index .Config.Labels "com.docker.compose.service" }}{% endraw %}' "$id")
+          case " {{ _servicos | join(' ') }} " in
+            *" $svc "*) ;;
+            *) docker rm -f "$id" >/dev/null && echo "removido $svc" ;;
+          esac
+        done
+      args:
+        executable: /bin/bash
+      vars:
+        _servicos: "{{ (item.stdout | from_yaml).services | list }}"
+      loop: "{{ _compose_remoto.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      register: _orfaos
+      changed_when: _orfaos.stdout | length > 0

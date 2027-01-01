@@ -73,12 +73,13 @@ scrape_configs:
    `gpu`, sob demanda: desligado = alvo `down`, sem alerta) entrou em
    18/11/2026 com `role="gpu"`; a GPU vem pelo coletor textfile. O CT do
    Orca (grupo `orca`) entrou com `role="orca"`; o do Hermes (grupo
-   `hermes`), com `role="hermes"`. #}
-{% for host in (groups['omv'] | default([])) + (groups['proxmox'] | default([])) + (groups['gpu'] | default([])) + (groups['orca'] | default([])) + (groups['hermes'] | default([])) %}
+   `hermes`), com `role="hermes"`; o da mídia (grupo `midia`), com
+   `role="midia"`. #}
+{% for host in (groups['omv'] | default([])) + (groups['proxmox'] | default([])) + (groups['gpu'] | default([])) + (groups['orca'] | default([])) + (groups['hermes'] | default([])) + (groups['midia'] | default([])) %}
           - "{{ hostvars[host].ansible_host }}:9100"
 {% endfor %}
     relabel_configs:
-{% for host in (groups['omv'] | default([])) + (groups['proxmox'] | default([])) + (groups['gpu'] | default([])) + (groups['orca'] | default([])) + (groups['hermes'] | default([])) %}
+{% for host in (groups['omv'] | default([])) + (groups['proxmox'] | default([])) + (groups['gpu'] | default([])) + (groups['orca'] | default([])) + (groups['hermes'] | default([])) + (groups['midia'] | default([])) %}
       - source_labels: [__address__]
         regex: {{ hostvars[host].ansible_host | regex_escape }}:9100
         target_label: instance
@@ -89,7 +90,7 @@ scrape_configs:
       - source_labels: [__address__]
         regex: {{ hostvars[host].ansible_host | regex_escape }}:9100
         target_label: role
-        replacement: "{{ 'nas' if host in (groups['omv'] | default([])) else ('gpu' if host in (groups['gpu'] | default([])) else ('orca' if host in (groups['orca'] | default([])) else ('hermes' if host in (groups['hermes'] | default([])) else 'hipervisor'))) }}"
+        replacement: "{{ 'nas' if host in (groups['omv'] | default([])) else ('gpu' if host in (groups['gpu'] | default([])) else ('orca' if host in (groups['orca'] | default([])) else ('hermes' if host in (groups['hermes'] | default([])) else ('midia' if host in (groups['midia'] | default([])) else 'hipervisor')))) }}"
 {% endfor %}
 
   # OpenWrt: pacote prometheus-node-exporter-lua, mesma porta 9100. Escuta só
@@ -143,6 +144,58 @@ vez de as duas divergirem em silêncio. #}
           - tasks.monitoring_cadvisor
         type: A
         port: 8080
+
+  # cAdvisor do CT da mídia (stack `midia-observ`): o CT não é nó do Swarm, o
+  # serviço global acima não o alcança. Porta `midia_porta_cadvisor` no IP do CT,
+  # aberta só para os nós do Swarm (DOCKER-USER do 14-midia).
+{% if groups['midia'] | default([]) | length > 0 %}
+  - job_name: cadvisor_midia
+    scrape_interval: 60s
+    scrape_timeout: 10s
+    fallback_scrape_protocol: PrometheusText1.0.0
+    static_configs:
+      - targets:
+{% for host in groups['midia'] %}
+          - "{{ hostvars[host].ansible_host }}:{{ midia_porta_cadvisor }}"
+{% endfor %}
+    relabel_configs:
+{% for host in groups['midia'] %}
+      - source_labels: [__address__]
+        regex: {{ hostvars[host].ansible_host | regex_escape }}:{{ midia_porta_cadvisor }}
+        target_label: instance
+        replacement: "{{ host | upper }}"
+{% endfor %}
+
+  # Sonda de cada UI do CT da mídia (`midia_uis`, _common/all.yml) e do health
+  # server do Gluetun (alerta VpnDownloadsFora). Módulo `http_ct`: HTTP sem TLS
+  # direto no IP:porta do CT. `instance` vira o nome do serviço.
+  - job_name: blackbox_midia
+    scrape_interval: 30s
+    scrape_timeout: 15s
+    metrics_path: /probe
+    params:
+      module: ["http_ct"]
+    static_configs:
+{% for host in groups['midia'] %}
+{% for ui in midia_uis %}
+      - targets: ["http://{{ hostvars[host].ansible_host }}:{{ ui.porta }}{{ ui.saude }}"]
+        labels:
+          nome: "{{ ui.nome }}"
+          grupo: "midia"
+{% endfor %}
+      - targets: ["http://{{ hostvars[host].ansible_host }}:{{ midia_porta_gluetun_saude }}/"]
+        labels:
+          nome: "gluetun"
+          grupo: "midia"
+{% endfor %}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [nome]
+        target_label: instance
+      - target_label: __address__
+        replacement: "tasks.monitoring_blackbox:9115"
+{% endif %}
 
   # OPNsense: node_exporter do plugin os-node_exporter.
 {% if groups['opnsense'] | default([]) | length > 0 %}

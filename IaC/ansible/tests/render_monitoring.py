@@ -36,6 +36,7 @@ GRUPOS = {
     "gpu": ["gpu-um"],
     "orca": ["orca-um"],
     "hermes": ["hermes-um"],
+    "midia": ["midia-um"],
 }
 ENDERECOS = {
     "mgr-um": "192.0.2.10", "mgr-dois": "192.0.2.11",
@@ -46,6 +47,7 @@ ENDERECOS = {
     "gpu-um": "192.0.2.50",
     "orca-um": "192.0.2.60",
     "hermes-um": "192.0.2.70",
+    "midia-um": "192.0.2.80",
 }
 # O AP saiu para a VLAN de gerência e o inventário segue no endereço antigo:
 # o alvo tem de vir de `openwrt_mgmt_ip` (13/10/2026, alvo `down` por timeout).
@@ -76,6 +78,12 @@ CONTEXTO = {
 # ele também a enxerga e NÃO pode ser raspado nela.
 for _h in GRUPOS["openwrt"] + GRUPOS["opnsense"]:
     CONTEXTO["hostvars"][_h]["openwrt_mgmt_ip"] = GERENCIA_AP.get(_h, "192.0.2.199")
+
+# Portas e UIs do CT da mídia: lidas do _common/all.yml real (fonte única),
+# não copiadas para a fixture.
+_COMUM = yaml.safe_load((RAIZ / "IaC/ansible/inventories/_common/all.yml").read_text(encoding="utf-8"))
+for _k in ("midia_uis", "midia_porta_cadvisor", "midia_porta_gluetun_saude"):
+    CONTEXTO[_k] = _COMUM[_k]
 
 falhas = []
 
@@ -189,6 +197,22 @@ if prom:
     checar(f"{ENDERECOS['hermes-um']}:9100" in node_alvos, "hermes-um é alvo do job node_exporter")
     checar(papel.get(f"{re.escape(ENDERECOS['hermes-um'])}:9100") == "hermes", "hermes-um sai com role=hermes")
     checar(nome_gpu.get(f"{re.escape(ENDERECOS['hermes-um'])}:9100") == "HERMES-UM", "hermes-um sai com instance em maiúsculas")
+    # CT da mídia (grupo midia): idem, mais cAdvisor próprio e sondas das UIs.
+    checar(f"{ENDERECOS['midia-um']}:9100" in node_alvos, "midia-um é alvo do job node_exporter")
+    checar(papel.get(f"{re.escape(ENDERECOS['midia-um'])}:9100") == "midia", "midia-um sai com role=midia")
+    checar(nome_gpu.get(f"{re.escape(ENDERECOS['midia-um'])}:9100") == "MIDIA-UM", "midia-um sai com instance em maiúsculas")
+    _cad = next((j for j in prom["scrape_configs"] if j["job_name"] == "cadvisor_midia"), {})
+    checar(_cad.get("static_configs", [{}])[0].get("targets") == [f"{ENDERECOS['midia-um']}:{CONTEXTO['midia_porta_cadvisor']}"],
+           "cadvisor_midia raspa o IP do CT na porta midia_porta_cadvisor")
+    checar(_cad.get("fallback_scrape_protocol") == "PrometheusText1.0.0", "cadvisor_midia declara o fallback_scrape_protocol")
+    _bbm = next((j for j in prom["scrape_configs"] if j["job_name"] == "blackbox_midia"), {})
+    _mods = set(yaml.safe_load((SWARM / "blackbox.yml").read_text(encoding="utf-8"))["modules"])
+    checar(_bbm.get("params", {}).get("module") == ["http_ct"] and "http_ct" in _mods, "blackbox_midia usa o módulo http_ct, que existe no blackbox.yml")
+    _sc = {sc["labels"]["nome"]: sc["targets"][0] for sc in _bbm.get("static_configs", [])}
+    _esperado = {u["nome"]: f"http://{ENDERECOS['midia-um']}:{u['porta']}{u['saude']}" for u in CONTEXTO["midia_uis"]}
+    _esperado["gluetun"] = f"http://{ENDERECOS['midia-um']}:{CONTEXTO['midia_porta_gluetun_saude']}/"
+    checar(_sc == _esperado, f"blackbox_midia sonda cada UI de midia_uis e o health do Gluetun ({sorted(set(_sc) ^ set(_esperado))})")
+    checar(all(sc["labels"].get("grupo") == "midia" for sc in _bbm.get("static_configs", [])), "sondas da mídia com grupo=midia")
     hulk_dash = json.loads((SWARM / "dashboards" / "hulk.json").read_text(encoding="utf-8"))
     exprs = [t["expr"] for pn in hulk_dash["panels"] for t in pn.get("targets", [])]
     checar(hulk_dash["uid"] == "homelab-hulk" and len(exprs) >= 15, f"dashboard do hulk com uid e painéis ({len(exprs)} queries)")
@@ -205,7 +229,7 @@ if prom:
     # Blackbox: um job por módulo, o exporter como endereço e o alvo real em
     # `?target=`; `instance` é o nome do alvo, não o endereço.
     bb = {j["job_name"]: j for j in prom["scrape_configs"] if j["job_name"].startswith("blackbox_")}
-    checar(sorted(bb) == ["blackbox_http_2xx", "blackbox_icmp"], f"um job por módulo do blackbox: {sorted(bb)}")
+    checar(sorted(bb) == ["blackbox_http_2xx", "blackbox_icmp", "blackbox_midia"], f"um job por módulo do blackbox, mais o da mídia: {sorted(bb)}")
     for job, modulo in (("blackbox_icmp", "icmp"), ("blackbox_http_2xx", "http_2xx")):
         j = bb.get(job, {})
         checar(j.get("metrics_path") == "/probe" and j.get("params", {}).get("module") == [modulo],

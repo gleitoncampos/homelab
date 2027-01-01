@@ -1,0 +1,34 @@
+# cAdvisor do CT midia — o CT não é nó do Swarm, então o cAdvisor global da
+# stack monitoring não o alcança. O Prometheus raspa a 8088 (job cadvisor_midia).
+# Trava em IaC/ansible/tests/gates_midia.py.
+#
+# - Sem Alloy: o Loki só existe na overlay monitoring. Os logs dos containers
+#   saem pelo driver journald (daemon.json do 14) e o rsyslog do CT os manda
+#   ao Alloy central, como no orca.
+# - Montagens iguais às do cAdvisor da stack monitoring (ver lá o motivo de
+#   cada uma e a ressalva do :ro no socket). Sem cap_drop: ele roda como root e
+#   lê /var/lib/docker; o da stack monitoring também não derruba capability.
+# - Variáveis ${...} vêm do 14-midia.yml, sem padrão.
+
+services:
+  cadvisor:
+    image: ghcr.io/gleitoncampos/cadvisor:v0.61.1-r13@sha256:7e68d1edc34fef86821409b60115ce96096df1acf6cc184c4db299b7059bea73
+    environment:
+      TZ: "${TZ}"
+    ports:
+      - "8088:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+          pids: 128

@@ -1,0 +1,42 @@
+# Navidrome — música do CT midia (D7: midia/media/musica no mesmo share).
+# Trava em IaC/ansible/tests/gates_midia.py.
+#
+# - Acervo somente-leitura; estado (banco, cache de capa) no disco do CT.
+# - Imagem da fábrica, USER 1000:1000.
+# - Variáveis ${...} vêm do 14-midia.yml, sem padrão.
+
+services:
+  navidrome:
+    image: ghcr.io/gleitoncampos/navidrome:0.66.0-r13@sha256:c3610969b7a2f2e9e22bfa37a05790055d32eef05e7598df2f0bb76d232cd5d5
+    environment:
+      TZ: "${TZ}"
+      ND_MUSICFOLDER: /music
+      ND_DATAFOLDER: /data
+    ports:
+      - "4533:4533"
+    volumes:
+      - /srv/containers/navidrome:/data
+      - /data/media/musica:/music:ro
+      - type: tmpfs
+        target: /tmp
+    networks: [midia]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4533/ping"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 256M
+          pids: 128
+
+networks:
+  midia:
+    external: true

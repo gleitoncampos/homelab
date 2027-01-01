@@ -1,0 +1,57 @@
+---
+# CT da stack de mídia (CT LXC sem privilégio, Docker comum, nó secundário).
+# CAMADA VERSIONADA.
+#
+# ⚠️ Sem dado real neste arquivo (repo público): hostname, VMID e o gid do
+# render no nó vivem no `99-local.yml` ao lado (gitignorado), que carrega
+# depois e sobrescreve. O 14 recusa TROCAR.
+#
+# FORA do grupo `homelab` de propósito, como o Orca, o Hermes e a agenda: o
+# 01-bootstrap-os e o Swarm não se aplicam a ele. As stacks sobem pelo
+# Portainer central, no endpoint do Portainer Agent deste CT.
+
+# Hostname e VMID: os mesmos `midia_hostname`/`midia_vm_id` do terraform.tfvars
+# (o 14 e o 00-proxmox-setup --tags docker_ct conferem no pct config do nó).
+midia_hostname: TROCAR
+midia_vmid: TROCAR
+
+# Usuário dos apps (uid/gid 1000 no CT = 101000 no nó, CT sem privilégio). O
+# CIFS do nó monta o share com 101000 para o CT ler e gravar como 1000.
+midia_uid: 1000
+midia_uid_no_no: 101000
+
+# Share `midia` do NAS (00-omv-setup.yml, usuário `midia`, senha
+# midia_smb_password no vault). Prefixo /mnt/nas- exigido pelo hookscript.
+# Downloads e biblioteca no mesmo share: o hardlink dos arrs só funciona
+# dentro do mesmo sistema de arquivos.
+midia_nas_share: midia
+midia_nas_user: midia
+midia_pve_nas_dir: /mnt/nas-midia
+midia_mp: mp0
+midia_mountpoint: /data
+# Teto, em segundos, da espera do share no pre-start do CT (fail-open).
+midia_hook_espera_s: 300
+
+# Passthrough no nó (pct set devN): GPU para o transcode do Jellyfin e do Tdarr
+# e o tun do Gluetun. O gid do render é o do grupo `render` DENTRO do CT
+# (`pct exec <vmid> -- getent group render`): o `gid=` do devN é o dono do
+# device no CT, e o group_add dos composes usa o mesmo número. O 14 confere.
+midia_dispositivo_render: /dev/dri/renderD128
+midia_render_gid: TROCAR
+
+# Estado dos apps no disco do CT (fora do NAS: SQLite não gosta de CIFS). Um
+# subdiretório por app, dono midia_uid.
+midia_dir_apps: /srv/containers
+
+# Stacks standalone no Portainer central (endpoint do Agent deste CT). O nome é
+# o do projeto compose e o da pasta em docker/_catalog/.
+midia_stacks:
+  - midia-jellyfin
+  - midia-arr
+  - midia-download
+  - midia-musica
+  - midia-tdarr
+  - midia-observ
+
+# Nome do endpoint do Agent no Portainer central.
+midia_endpoint_nome: midia

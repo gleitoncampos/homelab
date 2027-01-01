@@ -335,6 +335,66 @@ variable "orca_node_disk_size" {
 }
 
 # ------------------------------------------------------------------------------
+# CT da mídia (stacks de mídia em Docker comum)
+# ------------------------------------------------------------------------------
+
+# Repo público: sem default, o valor real vive só no terraform.tfvars.
+variable "midia_vm_id" {
+  type        = number
+  description = "VMID do CT da mídia. Sem default: obrigatório no terraform.tfvars (igual a midia_vmid do group_vars/midia/99-local.yml)."
+
+  validation {
+    condition     = var.midia_vm_id >= 100 && floor(var.midia_vm_id) == var.midia_vm_id
+    error_message = "midia_vm_id tem de ser o VMID inteiro (>= 100) do CT da mídia, no terraform.tfvars."
+  }
+}
+
+variable "midia_hostname" {
+  type        = string
+  description = "Hostname do CT da mídia. Sem default: obrigatório no terraform.tfvars (igual a midia_hostname do group_vars/midia/99-local.yml)."
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9-]*$", var.midia_hostname))
+    error_message = "midia_hostname tem de ser um hostname (minúsculas, dígitos e hífen), no terraform.tfvars."
+  }
+}
+
+variable "midia_node_ip" {
+  type        = string
+  description = "IP estático (CIDR) do CT da mídia na VLAN homelab."
+
+  validation {
+    condition     = can(cidrhost(var.midia_node_ip, 0))
+    error_message = "midia_node_ip tem de ser IPv4 em notação CIDR (ex.: 192.0.2.10/24)."
+  }
+}
+
+variable "midia_node_cores" {
+  type        = number
+  description = "CPU cores do CT da mídia."
+  default     = 4
+}
+
+# D1 do plano da stack de mídia: teto de 6 GB, com o node local do Tdarr em 1 worker.
+variable "midia_node_memory" {
+  type        = number
+  description = "RAM dedicada (MB) do CT da mídia."
+  default     = 6144
+}
+
+variable "midia_node_swap" {
+  type        = number
+  description = "Swap (MB) do CT da mídia."
+  default     = 1024
+}
+
+variable "midia_node_disk_size" {
+  type        = number
+  description = "Disco (GB) do CT da mídia: SO, Docker e /srv/containers. Divide o thin pool do nó secundário."
+  default     = 16
+}
+
+# ------------------------------------------------------------------------------
 # CT do Hermes (Hermes Agent)
 # ------------------------------------------------------------------------------
 

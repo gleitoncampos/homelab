@@ -64,6 +64,16 @@ output "orca_node_ip" {
   description = "IP estático (CIDR) do CT do Orca na VLAN homelab."
 }
 
+output "midia_node_id" {
+  value       = proxmox_virtual_environment_container.midia_node.vm_id
+  description = "CTID do Container LXC da mídia (stacks de mídia, nó secundário)."
+}
+
+output "midia_node_ip" {
+  value       = proxmox_virtual_environment_container.midia_node.initialization[0].ip_config[0].ipv4[0].address
+  description = "IP estático (CIDR) do CT da mídia na VLAN homelab."
+}
+
 output "hermes_node_id" {
   value       = proxmox_virtual_environment_container.hermes_node.vm_id
   description = "CTID do Container LXC do Hermes (Hermes Agent, nó secundário)."

@@ -809,6 +809,91 @@ resource "proxmox_virtual_environment_container" "orca_node" {
 }
 
 # ------------------------------------------------------------------------------
+# CT da mídia: Docker comum (sem Swarm) com as stacks de mídia
+# ------------------------------------------------------------------------------
+#
+# No nó secundário, como o CT do Orca. CT NOVO: confirme o VMID com `pvesh get
+# /cluster/resources` antes do primeiro apply. Repo público: VMID e hostname
+# reais só no terraform.tfvars (midia_vm_id, midia_hostname), iguais a
+# midia_vmid/midia_hostname do group_vars/midia/99-local.yml.
+# Não privilegiado e fora do Swarm: o Swarm recusa `devices:` (iGPU do
+# Jellyfin e do Tdarr) e `network_mode: service:` (qBittorrent atrás do
+# Gluetun). As stacks sobem pelo Portainer central, via Agent no CT.
+resource "proxmox_virtual_environment_container" "midia_node" {
+  node_name = var.proxmox_node_secondary
+  provider  = proxmox.secondary
+  vm_id     = var.midia_vm_id
+
+  unprivileged = true
+
+  initialization {
+    hostname = var.midia_hostname
+
+    ip_config {
+      ipv4 {
+        address = var.midia_node_ip
+        gateway = var.swarm_gateway
+      }
+    }
+
+    dns {
+      domain  = var.guest_search_domain
+      servers = [var.swarm_gateway]
+    }
+
+    user_account {
+      keys = [var.ssh_public_key]
+    }
+  }
+
+  cpu {
+    cores = var.midia_node_cores
+  }
+
+  memory {
+    dedicated = var.midia_node_memory
+    swap      = var.midia_node_swap
+  }
+
+  # SEM bloco `features`, como o CT do Orca: nesting=1,keyctl=1 são gravados
+  # como root pelo 00-proxmox-setup (`--tags docker_ct`) logo depois do apply.
+
+  network_interface {
+    name    = "eth0"
+    bridge  = var.network_bridge
+    vlan_id = var.vlan_homelab
+  }
+
+  # Só SO, Docker e /srv/containers (config dos apps). Acervo e downloads
+  # ficam no share do NAS (mp0 em /data).
+  disk {
+    datastore_id = var.vm_datastore_id
+    size         = var.midia_node_disk_size
+  }
+
+  operating_system {
+    template_file_id = proxmox_download_file.lxc_template_secondary.id
+    type             = "debian"
+  }
+
+  started = true
+
+  # Mesma ordem/tempo de desligamento dos CTs do nó secundário (ver CT 210).
+  startup {
+    order      = 3
+    down_delay = 30
+  }
+
+  # Pelo Ansible (14-midia.yml, play do nó), como root: o share midia (mp0), o
+  # hookscript que espera por ele e os dispositivos (dev0 = iGPU, dev1 =
+  # /dev/net/tun). O token não é root@pam e não cria bind mount, hookscript
+  # nem passthrough de dispositivo; sem ignorar, o plan tentaria tirá-los.
+  lifecycle {
+    ignore_changes = [mount_point, hook_script_file_id, device_passthrough, features] # features: do Ansible (docker_ct)
+  }
+}
+
+# ------------------------------------------------------------------------------
 # CT do Hermes: CT descartável do Hermes Agent, sem Docker, sem bind mount
 # ------------------------------------------------------------------------------
 #

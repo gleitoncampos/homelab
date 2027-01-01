@@ -26,7 +26,17 @@
 #                            precisa de pelo menos ${FQDN}, e sem ele o Traefik
 #                            registra Host("") e descarta a rota sem reclamar.
 #   portainer_url          - base URL da API do Portainer (ex.: "http://localhost:9000")
-#   portainer_endpoint_id  - ID do endpoint Swarm no Portainer
+#   portainer_endpoint_id  - ID do endpoint no Portainer (Swarm, ou o Agent
+#                            standalone com `stack_tipo: standalone`)
+#
+# Opcional:
+#   stack_tipo             - `swarm` (padrão) ou `standalone` (Docker comum atrás
+#                            de um Agent, como o CT da mídia). Standalone cria por
+#                            POST .../create/standalone/repository, sem swarmID. O
+#                            redeploy é o mesmo PUT, mas o Portainer 2.39.5 só
+#                            honra o `prune` em stack Swarm: no standalone o
+#                            compose sobe sem remover órfãos, e quem remove é o
+#                            chamador (14-midia.yml).
 #
 # `portainer_jwt` NÃO entra na lista: portainer_login.yml o define via set_fact e
 # ele já está em escopo. Repassá-lo como `portainer_jwt: "{{ portainer_jwt }}"`
@@ -225,6 +235,13 @@
   when: stack_id | string | length > 0
   no_log: true
 
+- name: "Exigir stack_tipo conhecido :: {{ stack_name }}"
+  ansible.builtin.assert:
+    that:
+      - stack_tipo | default('swarm') in ['swarm', 'standalone']
+    fail_msg: "stack_tipo '{{ stack_tipo }}' desconhecido: use swarm ou standalone."
+    quiet: true
+
 - name: "Obter Id do Swarm no endpoint do Portainer (apenas para criação nova) :: {{ stack_name }}"
   ansible.builtin.uri:
     url: "{{ portainer_url }}/api/endpoints/{{ portainer_endpoint_id }}/docker/swarm"
@@ -234,25 +251,31 @@
     status_code: 200
     validate_certs: false
   register: portainer_swarm_info
-  when: stack_id | string | length == 0
+  when:
+    - stack_id | string | length == 0
+    - stack_tipo | default('swarm') == 'swarm'
   no_log: true
 
 - name: "Criar stack nova via repositório Git (primeiro deploy) :: {{ stack_name }}"
   ansible.builtin.uri:
-    url: "{{ portainer_url }}/api/stacks/create/swarm/repository?endpointId={{ portainer_endpoint_id }}"
+    url: "{{ portainer_url }}/api/stacks/create/{{ stack_tipo | default('swarm') }}/repository?endpointId={{ portainer_endpoint_id }}"
     method: POST
     headers:
       Authorization: "Bearer {{ portainer_jwt }}"
     body_format: json
-    body:
+    # swarmID só no Swarm: o create standalone não tem o campo.
+    body: >-
+      {{ _corpo | combine({'swarmID': portainer_swarm_info.json.ID})
+         if stack_tipo | default('swarm') == 'swarm' else _corpo }}
+    status_code: 200
+    validate_certs: false
+  vars:
+    _corpo:
       name: "{{ stack_name }}"
-      swarmID: "{{ portainer_swarm_info.json.ID }}"
       repositoryURL: "{{ stack_repo_url }}"
       repositoryReferenceName: "{{ stack_repo_ref }}"
       composeFile: "{{ stack_compose_path }}"
       env: "{{ stack_env }}"
-    status_code: 200
-    validate_certs: false
   register: portainer_stack_create
   # Quem reprova é a conferência abaixo, que mostra status e mensagem do
   # Portainer — o no_log daqui esconde a resposta inteira, segredo junto.
@@ -296,6 +319,8 @@
       # Alcance: só serviços da PRÓPRIA stack que sumiram do compose. Rede
       # externa (`traefik_public`) não é gerida pela stack e não entra. Volume e
       # dado em `/srv/containers/` também não — prune não toca em estado.
+      # Standalone: o Portainer 2.39.5 ignora o prune (o compose sobe sem
+      # RemoveOrphans); o chamador remove os órfãos depois (14-midia.yml).
       prune: true
       pullImage: true
     status_code: 200

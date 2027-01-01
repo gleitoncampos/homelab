@@ -551,6 +551,30 @@ traefik_porta_openwrt: 80
 # Porta do Webapp do Hermes no CT antigo (10-hermes-host.yml, sai no PR 5). A
 # stack vision fixa a mesma 9120 no compose e no template vision/hermes-config.yaml.j2.
 hermes_porta: 9120
+# UIs do CT da mídia (docker/_catalog/midia-*/standalone), publicadas no IP do
+# CT e alcançadas pelo Traefik por IP:porta. Aqui, e não no group_vars/midia,
+# porque o rotas.yml.j2 e o prometheus.yml.j2 renderizam no manager; o
+# 14-midia lê o mesmo mapa para o DOCKER-USER e os composes. `saude` é o
+# caminho que a sonda blackbox (job blackbox_midia) espera 2xx. SABnzbd em
+# 8085 porque o qBittorrent ocupa 8080 (os dois escutam 8080 na imagem).
+midia_uis:
+  - {nome: jellyfin, porta: 8096, saude: /health}
+  - {nome: seerr, porta: 5055, saude: /api/v1/status}
+  - {nome: prowlarr, porta: 9696, saude: /ping}
+  - {nome: sonarr, porta: 8989, saude: /ping}
+  - {nome: radarr, porta: 7878, saude: /ping}
+  - {nome: lidarr, porta: 8686, saude: /ping}
+  - {nome: bazarr, porta: 6767, saude: /}
+  - {nome: cleanuparr, porta: 11011, saude: /health}
+  - {nome: qbittorrent, porta: 8080, saude: /}
+  - {nome: sabnzbd, porta: 8085, saude: /}
+  - {nome: navidrome, porta: 4533, saude: /ping}
+  - {nome: tdarr, porta: 8265, saude: /api/v2/status}
+# Portas do CT sem rota no Traefik: health do Gluetun (sonda da VPN), cAdvisor
+# (raspado pelo Prometheus) e Agent do Portainer (o Portainer central fala com ele).
+midia_porta_gluetun_saude: 9999
+midia_porta_cadvisor: 8088
+midia_porta_agent: 9001
 
 # --- Stack vision (playbooks/14-stack-vision.yml) ---------------------------
 #
@@ -591,6 +615,7 @@ vision_orca_arquivos_locais:
   - IaC/ansible/inventories/prod/group_vars/all/vault.yml
   - IaC/ansible/inventories/prod/group_vars/gpu/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/hermes/99-local.yml
+  - IaC/ansible/inventories/prod/group_vars/midia/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/network/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/omv/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/orca/99-local.yml

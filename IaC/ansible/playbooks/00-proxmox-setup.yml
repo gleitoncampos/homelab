@@ -830,7 +830,8 @@
     # VMIDs do main.tf (200/201 Swarm, 210 dev) e o do CT do Orca, não
     # privilegiado (nesting+keyctl): `orca_vmid` do grupo orca (valor real no
     # 99-local.yml), quando o grupo existe e o VMID já foi preenchido; idem o
-    # CT da agenda (`scf_agenda_vmid` do grupo scf_agenda, 13-scf-agenda.yml). A
+    # CT da agenda (`scf_agenda_vmid` do grupo scf_agenda, 13-scf-agenda.yml) e
+    # o da mídia (`midia_vmid` do grupo midia, 14-midia.yml). A
     # feature só vale no próximo
     # start, daí o reboot de quem mudou. Tag `docker_ct`: o guia roda este bloco
     # logo depois do `terraform apply`. Trava em tests/gates_swarm_ct.py.
@@ -838,7 +839,7 @@
       tags: docker_ct
       ansible.builtin.stat:
         path: "/etc/pve/lxc/{{ item }}.conf"
-      loop: "{{ proxmox_docker_ctids | default([200, 201, 210] + ([hostvars[groups['orca'][0]].orca_vmid | int] if (groups['orca'] | default([]) | length > 0 and (hostvars[groups['orca'][0]].orca_vmid | default('') | string) is match('^[0-9]+$')) else []) + ([hostvars[groups['scf_agenda'][0]].scf_agenda_vmid | int] if (groups['scf_agenda'] | default([]) | length > 0 and (hostvars[groups['scf_agenda'][0]].scf_agenda_vmid | default('') | string) is match('^[0-9]+$')) else [])) }}"
+      loop: "{{ proxmox_docker_ctids | default([200, 201, 210] + ([hostvars[groups['orca'][0]].orca_vmid | int] if (groups['orca'] | default([]) | length > 0 and (hostvars[groups['orca'][0]].orca_vmid | default('') | string) is match('^[0-9]+$')) else []) + ([hostvars[groups['scf_agenda'][0]].scf_agenda_vmid | int] if (groups['scf_agenda'] | default([]) | length > 0 and (hostvars[groups['scf_agenda'][0]].scf_agenda_vmid | default('') | string) is match('^[0-9]+$')) else []) + ([hostvars[groups['midia'][0]].midia_vmid | int] if (groups['midia'] | default([]) | length > 0 and (hostvars[groups['midia'][0]].midia_vmid | default('') | string) is match('^[0-9]+$')) else [])) }}"
       register: docker_ct_conf
 
     # Aviso e não erro: a lista local pode omitir o CT do Orca de propósito, e o
@@ -871,6 +872,20 @@
         - groups['scf_agenda'] | default([]) | length > 0
         - (hostvars[groups['scf_agenda'][0]].scf_agenda_vmid | default('') | string) is match('^[0-9]+$')
         - (hostvars[groups['scf_agenda'][0]].scf_agenda_vmid | string) not in (proxmox_docker_ctids | map('string') | list)
+
+    - name: "AVISO: proxmox_docker_ctids não inclui o CT da mídia"
+      tags: docker_ct
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️ proxmox_docker_ctids (arquivo local) não inclui o midia_vmid
+          {{ hostvars[groups['midia'][0]].midia_vmid }} do grupo midia:
+          esta tag não grava nesting+keyctl no CT da mídia. Acrescente o VMID à
+          lista, ou remova a variável para valer o default, que já o inclui.
+      when:
+        - proxmox_docker_ctids is defined
+        - groups['midia'] | default([]) | length > 0
+        - (hostvars[groups['midia'][0]].midia_vmid | default('') | string) is match('^[0-9]+$')
+        - (hostvars[groups['midia'][0]].midia_vmid | string) not in (proxmox_docker_ctids | map('string') | list)
 
     - name: Ler a configuração de cada CT do Docker
       tags: docker_ct
@@ -919,6 +934,24 @@
       loop_control:
         label: "{{ item.item.item }}"
       when: (item.item.item | string) == (_scf.scf_agenda_vmid | default('') | string)
+
+    # Mesma trava para o CT da mídia (play do nó no 14-midia.yml).
+    - name: Exigir que o CT do VMID da mídia tenha o hostname midia_hostname
+      tags: docker_ct
+      vars:
+        _midia: "{{ hostvars[groups['midia'][0]] if (groups['midia'] | default([]) | length > 0) else {} }}"
+      ansible.builtin.assert:
+        that:
+          - item.stdout is search('(?m)^hostname:\s*' ~ (_midia.midia_hostname | default('') | regex_escape) ~ '$')
+        fail_msg: >-
+          O CT {{ item.item.item }} deste nó não tem o hostname
+          {{ _midia.midia_hostname | default('') }}: VMID repetido em outro CT
+          ou midia_vmid/midia_hostname divergentes. Nada foi gravado.
+        quiet: true
+      loop: "{{ docker_ct_cfg.results }}"
+      loop_control:
+        label: "{{ item.item.item }}"
+      when: (item.item.item | string) == (_midia.midia_vmid | default('') | string)
 
     - name: Separar os CTs do Docker cujas features não batem com o tipo
       tags: docker_ct
