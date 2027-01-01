@@ -239,7 +239,7 @@
   ansible.builtin.assert:
     that:
       - stack_tipo | default('swarm') in ['swarm', 'standalone']
-    fail_msg: "stack_tipo '{{ stack_tipo }}' desconhecido: use swarm ou standalone."
+    fail_msg: "stack_tipo '{{ stack_tipo | default('swarm') }}' desconhecido: use swarm ou standalone."
     quiet: true
 
 - name: "Obter Id do Swarm no endpoint do Portainer (apenas para criação nova) :: {{ stack_name }}"
