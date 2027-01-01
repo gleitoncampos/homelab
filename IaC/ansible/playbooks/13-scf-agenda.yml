@@ -327,7 +327,10 @@
     # mpN PENDENTE (CT ligado quando o pct set rodou): sem o reboot, o share não
     # existe no CT. Só dispara na 1ª vez, e nunca na janela da agenda (hora do nó).
     - name: Reiniciar o CT para os mpN pendentes valerem
+      # `_atual.stdout is defined`: o `always` da janela está neste bloco, e com uma
+      # tag de fora do play o pct config acima não roda.
       when: >-
+        _atual.stdout is defined and
         scf_agenda_nas_shares | map(attribute='mp')
         | difference(_atual.stdout | regex_findall('(?m)^(mp\d+):')) | length > 0
       block:
@@ -555,6 +558,15 @@
         update_cache: true
         upgrade: safe
       tags: [atualizar]
+
+    # buildx: o docker build do feeder usa o BuildKit, e a imagem do CT não o
+    # traz. jsonschema: vault-gravar e resumo rodam no /usr/bin/python3 do CT.
+    - name: Instalar o buildx e o jsonschema do python do sistema
+      ansible.builtin.apt:
+        name: [docker-buildx-plugin, python3-jsonschema]
+        update_cache: true
+        cache_valid_time: 3600
+      tags: [feeder, atualizar]
 
     # ------------------------------------------------------------- feeder --
     # Os dois clones vêm do NAS (mp0); sem ele o play para aqui.

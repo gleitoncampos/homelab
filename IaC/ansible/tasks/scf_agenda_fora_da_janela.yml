@@ -2,6 +2,15 @@
 # Recusa rodar no CT da agenda durante a janela do cron (23:00-06:00, hora
 # local do CT): rebuild de imagem, troca de crontab ou apt no meio de um ciclo
 # deixam a noite pela metade. `always`: vale para qualquer tag que a inclua.
+# Com uma tag de fora do play, a coleta de fatos dele é pulada e o `always`
+# roda sem a hora: lê só a hora antes de conferir.
+- name: Ler a hora do host (play sem fatos coletados)
+  ansible.builtin.setup:
+    gather_subset: [min]
+    filter: [ansible_date_time]
+  when: ansible_facts.date_time is not defined
+  tags: [always]
+
 - name: Recusar a janela da agenda (23:00-06:00)
   ansible.builtin.assert:
     that:

@@ -148,8 +148,23 @@ for p in plays:
     checar(any("scf_agenda_fora_da_janela.yml" in str(t.get("ansible.builtin.import_tasks", "")) for t in tudo),
            f"play '{p.get('name', '')[:40]}' recusa a janela")
 janela = yaml.safe_load(ler(RAIZ / "tasks/scf_agenda_fora_da_janela.yml")) or [{}]
-checar("always" in janela[0].get("tags", []) and ">= 6" in str(janela[0]) and "< 23" in str(janela[0]),
+checar("always" in janela[-1].get("tags", []) and ">= 6" in str(janela[-1]) and "< 23" in str(janela[-1]),
        "task da janela: always, 06h a 23h")
+# Com tag de fora do play, a coleta de fatos é pulada e o `always` roda sem a hora.
+hora = janela[0] if len(janela) > 1 else {}
+checar("ansible.builtin.setup" in hora and "always" in hora.get("tags", [])
+       and "date_time is not defined" in str(hora.get("when", "")),
+       "janela lê a hora antes do assert quando o play não coletou fatos")
+# O bloco do reboot tem o `always` da janela; sem o pct config (outra tag), o when não pode quebrar.
+checar(str(reboot.get("when", "")).strip().startswith("_atual.stdout is defined"),
+       "bloco do reboot exige _atual antes de lê-lo")
+ct_play = next((p for p in plays if "feeder, Claude e cron" in p.get("name", "")), {})
+ct_tasks = list(achatar(ct_play.get("tasks")))
+pac = next((i for i, t in enumerate(ct_tasks)
+            if {"docker-buildx-plugin", "python3-jsonschema"} <= set(t.get("ansible.builtin.apt", {}).get("name") or [])), None)
+build = next((i for i, t in enumerate(ct_tasks) if "Construir as imagens do feeder" in t.get("name", "")), None)
+checar(pac is not None and build is not None and pac < build and "feeder" in ct_tasks[pac].get("tags", []),
+       "CT instala buildx e python3-jsonschema (tag feeder) antes do build")
 aut = [t for p in plays for t in achatar(p.get("tasks")) if "ansible.posix.authorized_key" in t]
 ak = aut[0]["ansible.posix.authorized_key"] if len(aut) == 1 else {}
 opc = str(ak.get("key_options", ""))
