@@ -70,6 +70,18 @@ modules:
       headers:
         Host: localhost
 
+  # UI de container fora do Swarm (CT da mídia), sondada por IP:porta publicado:
+  # sem TLS, que termina no Traefik. Segue redirect (Seerr e qBittorrent mandam
+  # para a tela de login, que responde 200). Alvos gerados de `midia_uis` no
+  # prometheus.yml.j2 (job blackbox_midia), não de `blackbox_alvos`.
+  http_ct:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+      follow_redirects: true
+
   # API que exige chave: sem credencial ela responde 401, e isso É a API no ar
   # (DNS, TLS e aplicação respondendo). Sem seguir redirect, para medir o próprio
   # endpoint. 404/5xx e timeout continuam falha. A sonda nunca leva chave.

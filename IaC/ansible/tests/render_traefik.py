@@ -37,6 +37,7 @@ GRUPOS = {
     "proxmox": ["hv-um", "hv-dois"],
     "omv": ["nas-um"],
     "hermes": ["hermes-um"],
+    "midia": ["midia-um"],
 }
 # ⚠️ O nome de inventário e o `*_hostname` são DE PROPÓSITO diferentes.
 IDENTIDADE = {"fw-um": "firewall-renomeado", "ap-um": "ponto-de-acesso", "nas-um": "nas-renomeado",
@@ -46,6 +47,7 @@ ENDERECOS = {
     "hv-um": "192.0.2.40", "hv-dois": "192.0.2.41",
     "nas-um": "192.0.2.20",
     "hermes-um": "192.0.2.50",
+    "midia-um": "192.0.2.60",
 }
 # O AP é alcançado pela gerência, não pelo `ansible_host` (endereço antigo).
 GERENCIA_AP = "192.0.2.3"
@@ -63,6 +65,7 @@ CONTEXTO = {
                    "omv_hostname": IDENTIDADE["nas-um"]},
         "hermes-um": {"ansible_host": ENDERECOS["hermes-um"],
                       "hermes_hostname": IDENTIDADE["hermes-um"]},
+        "midia-um": {"ansible_host": ENDERECOS["midia-um"]},
     },
     "homelab_domain": "casa.example",
     "traefik_certresolver": "cloudflare",
@@ -75,6 +78,10 @@ CONTEXTO = {
     # traefik_admin_cidrs, o check abaixo ficaria vermelho.
     "traefik_ntfy_cidrs": ["203.0.113.0/24"],
 }
+
+# UIs do CT da mídia: lidas do _common/all.yml real (fonte única).
+CONTEXTO["midia_uis"] = yaml.safe_load(COMUM.read_text(encoding="utf-8"))["midia_uis"]
+MIDIA = {u["nome"] for u in CONTEXTO["midia_uis"]}
 
 falhas = []
 
@@ -123,9 +130,9 @@ checar("serversTransports" not in doc,
 esperados = {
     IDENTIDADE["fw-um"], IDENTIDADE["ap-um"], "hv-um", "hv-dois", IDENTIDADE["nas-um"],
     IDENTIDADE["hermes-um"],
-}
+} | MIDIA
 checar(set(routers) == esperados,
-       f"uma rota por equipamento dos cinco grupos ({len(esperados)})")
+       f"uma rota por equipamento dos cinco grupos e por UI da mídia ({len(esperados)})")
 if set(routers) != esperados:
     print(f"     obtido: {sorted(routers)}")
 
@@ -176,6 +183,15 @@ _hermes = ((services.get(IDENTIDADE["hermes-um"]) or {}).get("loadBalancer") or 
 checar(_hermes[0].get("url") == f"http://{ENDERECOS['hermes-um']}:9120",
        "a rota do Hermes aponta para o CT na porta hermes_porta")
 
+# Cada UI do CT da mídia aponta para o IP do CT na porta do midia_uis, HTTP puro
+# e atrás da rede-admin.
+for _ui in CONTEXTO["midia_uis"]:
+    _srv = ((services.get(_ui["nome"]) or {}).get("loadBalancer") or {})
+    checar((_srv.get("servers") or [{}])[0].get("url") == f"http://{ENDERECOS['midia-um']}:{_ui['porta']}"
+           and "serversTransport" not in _srv
+           and (routers.get(_ui["nome"]) or {}).get("middlewares") == ["rede-admin"],
+           f"rota {_ui['nome']} aponta para o CT da mídia na porta {_ui['porta']}, com rede-admin")
+
 # ⚠️ Hipervisor e firewall apresentam certificado autoassinado; NAS e AP são
 # HTTP puro. Um `insecureSkipVerify` sobrando é confiança concedida sem
 # necessidade, e é o tipo de coisa que ninguém revisa depois.
@@ -218,9 +234,9 @@ except Exception as exc:  # noqa: BLE001 - o ponto do teste é não estourar
 # O CT do Hermes é descartável: sem o grupo no inventário, o resto das rotas
 # tem de continuar saindo.
 try:
-    sem = yaml.safe_load(render(groups={k: v for k, v in GRUPOS.items() if k != "hermes"})) or {}
-    checar(set((sem.get("http") or {}).get("routers") or {}) == esperados - {IDENTIDADE["hermes-um"]},
-           "inventário sem o grupo hermes rende as demais rotas, sem a do Hermes")
+    sem = yaml.safe_load(render(groups={k: v for k, v in GRUPOS.items() if k not in ("hermes", "midia")})) or {}
+    checar(set((sem.get("http") or {}).get("routers") or {}) == esperados - {IDENTIDADE["hermes-um"]} - MIDIA,
+           "inventário sem os grupos hermes e midia rende as demais rotas, sem as deles")
 except Exception as exc:  # noqa: BLE001 - o ponto do teste é não estourar
     checar(False, f"inventário sem o grupo hermes rende sem erro ({exc})")
 

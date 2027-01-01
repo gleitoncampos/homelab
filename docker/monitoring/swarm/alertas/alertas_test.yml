@@ -543,6 +543,8 @@ tests:
       # CIFS de outro share não cobre os esperados.
       - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.22:9100",device="//nas/outro",fstype="cifs",mountpoint="/mnt/outro"}'
         values: "100x40"
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.23:9100",device="//nas/midia",fstype="cifs",mountpoint="/data"}'
+        values: "100x40"
       # /mnt/triagem não aparece em nó nenhum.
     alert_rule_test:
       - eval_time: 4m
@@ -564,9 +566,11 @@ tests:
               summary: "Share do NAS ausente em /mnt/triagem"
               description: "Nenhum nó mostra /mnt/triagem montado por CIFS há mais de 5 minutos: o app grava no disco local ou está parado. Confira o mount no host PVE (findmnt -t cifs)."
 
-  - name: MontagemNasAusente quieto com os três shares em CIFS
+  - name: MontagemNasAusente quieto com os quatro shares em CIFS
     interval: 15s
     input_series:
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.23:9100",device="//nas/midia",fstype="cifs",mountpoint="/data"}'
+        values: "100x40"
       - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.21:9100",device="//nas/documentos",fstype="cifs",mountpoint="/mnt/paperless"}'
         values: "100x40"
       - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.22:9100",device="//nas/galeria",fstype="cifs",mountpoint="/mnt/galeria"}'
@@ -576,6 +580,64 @@ tests:
     alert_rule_test:
       - eval_time: 6m
         alertname: MontagemNasAusente
+        exp_alerts: []
+
+  - name: MontagemNasAusente dispara para /data do CT da mídia fora do CIFS
+    interval: 15s
+    input_series:
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.21:9100",device="//nas/documentos",fstype="cifs",mountpoint="/mnt/paperless"}'
+        values: "100x40"
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.22:9100",device="//nas/galeria",fstype="cifs",mountpoint="/mnt/galeria"}'
+        values: "100x40"
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.22:9100",device="//nas/triagem",fstype="cifs",mountpoint="/mnt/triagem"}'
+        values: "100x40"
+      # CIFS caiu no nó: o mp0 mostra o disco do CT por baixo.
+      - series: 'node_filesystem_size_bytes{job="node_exporter",instance="192.0.2.23:9100",device="/dev/loop0",fstype="ext4",mountpoint="/data"}'
+        values: "100x40"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: MontagemNasAusente
+        exp_alerts:
+          - exp_labels:
+              severity: critico
+              mountpoint: /data
+            exp_annotations:
+              summary: "Share do NAS ausente em /data"
+              description: "Nenhum nó mostra /data montado por CIFS há mais de 5 minutos: o app grava no disco local ou está parado. Confira o mount no host PVE (findmnt -t cifs)."
+
+  # ------------------------------------------------------- VpnDownloadsFora
+  - name: VpnDownloadsFora dispara com o health do Gluetun fora por 5 min
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="blackbox_midia",instance="gluetun",nome="gluetun",grupo="midia"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: VpnDownloadsFora
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: VpnDownloadsFora
+        exp_alerts:
+          - exp_labels:
+              severity: aviso
+              job: blackbox_midia
+              instance: gluetun
+              nome: gluetun
+              grupo: midia
+            exp_annotations:
+              summary: "VPN dos downloads fora"
+              description: "O health server do Gluetun não responde 200 há mais de 5 minutos: o túnel do ProtonVPN caiu e o qBittorrent está parado. Confira os logs do container gluetun da stack midia-download."
+
+  - name: VpnDownloadsFora NÃO dispara com outra UI da mídia fora nem com o Gluetun de pé
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="blackbox_midia",instance="gluetun",nome="gluetun",grupo="midia"}'
+        values: "1x10"
+      - series: 'probe_success{job="blackbox_midia",instance="sonarr",nome="sonarr",grupo="midia"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: VpnDownloadsFora
         exp_alerts: []
 
   - name: DiscoEnchendo dispara entre 80% e 90% (faixa do aviso) e não duplica o crítico

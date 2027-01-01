@@ -72,6 +72,18 @@
         'url': 'http://' ~ hostvars[h].ansible_host ~ ':' ~ hermes_porta,
         'inseguro': false}) %}
 {% endfor %}
+{#- UIs do CT da mídia (stacks standalone, fora da overlay): uma rota por UI de
+    `midia_uis`, pelo IP do CT e a porta publicada. O nome da rota é o do
+    serviço (`jellyfin.<domínio>`); o DOCKER-USER do 14-midia só aceita os nós
+    do Swarm nessas portas. -#}
+{% for h in groups['midia'] | default([]) %}
+{%   for ui in midia_uis %}
+{%     set _ = rotas.append({
+          'nome': ui.nome,
+          'url': 'http://' ~ hostvars[h].ansible_host ~ ':' ~ ui.porta,
+          'inseguro': false}) %}
+{%   endfor %}
+{% endfor %}
 {% set rotas = rotas + (traefik_rotas_extra | default([])) %}
 {#- A chave do router não aceita ponto com o mesmo sentido que o Host(): um
     nome com subdomínio (`sync.<maquina>`) troca o ponto por hífen no
