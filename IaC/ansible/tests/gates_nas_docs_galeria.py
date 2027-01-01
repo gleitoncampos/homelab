@@ -157,8 +157,8 @@ checar(len(sonda) == 1 and "findmnt -rn -o OPTIONS --mountpoint /mnt/nas-{{ item
 um = idx(lambda t: "umount" in str(modulo(t, "command") or ""))
 if len(um) == 1:
     tu = tasks[um[0]]
-    checar((modulo(tu, "command") or {}).get("argv") == ["timeout", "30", "umount", "/mnt/nas-{{ item.item.1.share }}"],
-           "umount com teto (timeout 30)")
+    checar((modulo(tu, "command") or {}).get("argv") == ["timeout", "-k", "5", "30", "umount", "/mnt/nas-{{ item.item.1.share }}"],
+           "umount com teto (timeout -k 5 30)")
     checar(bool(mnt) and tasks.index(mnt[0]) < um[0] and tu.get("loop") == "{{ _montado.results }}"
            and tu.get("register") == "_desmontado" and QUER in str((tu.get("vars") or {}).get("_quer"))
            and "item.rc == 0" in str(tu.get("when"))

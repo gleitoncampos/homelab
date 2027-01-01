@@ -156,10 +156,10 @@
     # desmontando: o cifs não troca uid nem modo no remount. Decide pelo que
     # está montado, não pelo fstab ter mudado: uma rodada que caiu no meio
     # desmonta na seguinte. A unit abaixo monta de novo; o CT segura a
-    # montagem antiga até reiniciar (no fim). timeout: CIFS pendurado não trava.
+    # montagem antiga até reiniciar (no fim). timeout com -k: CIFS pendurado não trava (processo em estado D nem o KILL derruba).
     - name: Desmontar o share montado com opções diferentes das declaradas
       ansible.builtin.command:
-        argv: [timeout, "30", umount, "/mnt/nas-{{ item.item.1.share }}"]
+        argv: [timeout, -k, "5", "30", umount, "/mnt/nas-{{ item.item.1.share }}"]
       vars:
         _s: "{{ item.item.1 }}"
         _quer: "{{ ['ro' if _s.ro else 'rw', 'uid=' ~ (_s.uid | default(1000)), 'file_mode=' ~ (_s.file_mode | default('0664')), 'dir_mode=' ~ (_s.dir_mode | default('02775'))] }}"
