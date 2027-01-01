@@ -100,6 +100,25 @@ if ping is not None:
         checar(int(_campo(r, "sequence") or 0) <= int(_campo(regras[bloq], "sequence") or 0),
                "sequence da passagem ICMP <= sequence do bloqueio")
 
+# A DOH_list pega IPs da borda anycast da Vercel (DoH hospedado lá), e sites
+# na Vercel rodam o DNS entre eles: status pages falhavam por SYN descartado
+# (01/01/2027). Exceção só TCP 443, só os dois /24, antes do bloqueio.
+vercel = next((i for i, r in enumerate(regras)
+               if _campo(r, "action", "type") == "pass"
+               and _campo(r, "destination_net", "destination/network", "destination/address") == "DOH_EXCECAO_VERCEL"), None)
+checar(vercel is not None, "existe passagem -> DOH_EXCECAO_VERCEL")
+if vercel is not None:
+    r = regras[vercel]
+    checar(_campo(r, "protocol").lower() == "tcp" and _campo(r, "destination_port", "destination/port") == "443",
+           "a passagem Vercel é só TCP 443")
+    checar(bloq is not None and vercel < bloq, "a passagem Vercel vem antes do bloqueio anti-DoH")
+    if bloq is not None:
+        checar(int(_campo(r, "sequence") or 0) <= int(_campo(regras[bloq], "sequence") or 0),
+               "sequence da passagem Vercel <= sequence do bloqueio")
+va = next((a for a in raiz.iter("alias") if a.findtext("name") == "DOH_EXCECAO_VERCEL"), None)
+checar(va is not None and sorted((va.findtext("content") or "").split()) == ["66.33.60.0/24", "76.76.21.0/24"],
+       "DOH_EXCECAO_VERCEL tem só os dois /24 da Vercel")
+
 # DoT (TCP 853) bloqueado só na ENTRADA das VLANs não confiáveis (15/10/2026).
 # Em floating, na WAN ou sem `direction: in`, a regra pegaria a saída DoT do
 # próprio Unbound para os upstreams e o firewall ficaria sem DNS.
