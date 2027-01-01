@@ -142,6 +142,9 @@ checar(all(isinstance(i, int) for i in ordem) and ordem == sorted(ordem), "ordem
 ligar_docker = "Garantir que o serviço do Docker esteja ativo e no boot"
 checar(ligar_docker in NOMES and all(isinstance(i, int) and i > NOMES.index(ligar_docker) for i in ordem),
        "limpeza instalada depois do Docker estar instalado e ativo")
+# `--tags docker_prune` aplica só a limpeza, sem o resto do bootstrap.
+checar(all(t.get("tags") == ["docker_prune"] for t in (ass_t, svc_t, tim_t, ati_t)),
+       "as 4 tasks da limpeza têm tags: [docker_prune]")
 
 # Semântica: flags no CLI real e units no systemd real.
 print("Semântica")
