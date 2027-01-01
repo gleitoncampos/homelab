@@ -55,7 +55,16 @@ oci = bloco(main, 'resource "proxmox_oci_image" "scf_agenda"')
 checar(bool(ct) and bool(oci), "main.tf: CT e oci_image da agenda")
 checar("provider     = proxmox.secondary" in oci or re.search(r"provider\s*=\s*proxmox\.secondary", oci) is not None,
        "oci_image no nó secundário")
-checar(re.search(r"reference\s*=\s*var\.scf_agenda_imagem", oci) is not None, "oci_image da var com digest")
+# O provider só aceita `<repo>:<tag>` em `reference`: o digest sai antes, e quem
+# confere é o terraform_data, de que o CT depende. O plan offline que prova o
+# provider aceitando é o test-scf-agenda-oci.sh.
+checar(re.search(r'reference\s*=\s*replace\(var\.scf_agenda_imagem,\s*"/@sha256:\[0-9a-f\]\{64\}\$/",\s*""\)',
+                 oci) is not None, "oci_image recebe só a tag (digest tirado da var)")
+dig = bloco(main, 'resource "terraform_data" "scf_agenda_digest"')
+checar("conferir-digest-oci.sh" in dig and "var.scf_agenda_imagem" in dig,
+       "terraform_data confere o digest da var depois do pull")
+checar(re.search(r"depends_on\s*=\s*\[terraform_data\.scf_agenda_digest\]", ct) is not None,
+       "CT só nasce depois da conferência do digest")
 checar(re.search(r"provider\s*=\s*proxmox\.secondary", ct) is not None
        and re.search(r"node_name\s*=\s*var\.proxmox_node_secondary", ct) is not None, "CT no nó secundário")
 checar(re.search(r"unprivileged\s*=\s*true", ct) is not None, "CT sem privilégio")
