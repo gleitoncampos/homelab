@@ -150,6 +150,15 @@
     # volume é estado, e container parado de task do Swarm é histórico de falha.
     # A idade mínima (`until`) protege o build em andamento: a camada e a imagem
     # intermediária recém-criadas ficam fora do corte.
+    # O assert confere o valor real do inventário (inclusive o 99-local.yml, que
+    # o gate do repo não enxerga): horas inteiras, no mínimo 1h.
+    - name: Conferir a idade mínima da limpeza do Docker (horas inteiras, pelo menos 1h)
+      ansible.builtin.assert:
+        that:
+          - docker_prune_idade_minima | default('24h') is match('^[1-9][0-9]*h$')
+        fail_msg: "docker_prune_idade_minima precisa ser horas inteiras >= 1 (ex.: 24h), achado: {{ docker_prune_idade_minima | default('24h') }}"
+        quiet: true
+
     - name: Instalar o serviço de limpeza do Docker (build cache e imagens dangling)
       ansible.builtin.copy:
         dest: /etc/systemd/system/docker-prune.service

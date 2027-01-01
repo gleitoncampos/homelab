@@ -120,6 +120,19 @@ for rotulo, (svc, tim) in UNITS.items():
     checar(diretivas(tim, "WantedBy") == ["timers.target"], f"[{rotulo}] timer WantedBy=timers.target")
 checar(UNITS.get("inventário 48h", ("", ""))[0].count("until=48h") == 2, "a idade mínima vem da variável docker_prune_idade_minima")
 
+# O gate só vê o default e o valor de teste; o override local (99-local.yml) só o
+# assert do playbook vê, na hora do run. Confere que ele existe e recusa o que deve.
+ass_t = task("Conferir a idade mínima da limpeza do Docker (horas inteiras, pelo menos 1h)")
+that = (ass_t.get("ansible.builtin.assert") or {}).get("that") or []
+m = re.fullmatch(r"docker_prune_idade_minima \| default\('24h'\) is match\('(.+)'\)", that[0]) if len(that) == 1 else None
+checar(m is not None, f"assert da idade usa a mesma variável e o mesmo default das units (achado: {that})")
+if m:
+    aceita = {v: re.match(m.group(1), v) is not None for v in ("24h", "48h", "1h", "30m", "0h", "90m", "1d", "24h; rm")}
+    checar(aceita == {"24h": True, "48h": True, "1h": True, "30m": False, "0h": False, "90m": False, "1d": False, "24h; rm": False},
+           f"assert aceita 1h/24h/48h e recusa 30m, 0h, 90m, 1d e lixo (achado: {aceita})")
+checar(ass_t.get("name") in NOMES and svc_t.get("name") in NOMES and NOMES.index(ass_t["name"]) < NOMES.index(svc_t["name"]),
+       "assert da idade roda antes de instalar o serviço")
+
 sd = ati_t.get("ansible.builtin.systemd") or {}
 checar(sd.get("name") == "docker-prune.timer" and sd.get("state") == "started" and sd.get("enabled") is True
        and sd.get("daemon_reload") is True, "timer ativado e habilitado, com daemon_reload")
