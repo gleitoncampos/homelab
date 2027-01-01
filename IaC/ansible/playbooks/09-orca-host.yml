@@ -777,6 +777,9 @@
     orca_guard_bin: /usr/local/bin/homelab-guard
     orca_terraform_real: /usr/bin/terraform
     orca_ansible_playbook_real: /usr/bin/ansible-playbook
+    orca_ansible_adhoc_real: /usr/bin/ansible
+    # Chave própria do CT (gerada no primeiro play), usada pelos wrappers do Ansible.
+    orca_ansible_chave: "/home/{{ orca_usuario }}/.ssh/id_ed25519"
   handlers:
     - name: Reiniciar o ssh-agent do usuário
       ansible.builtin.systemd:
@@ -874,6 +877,20 @@
         owner: root
         group: root
         mode: "0755"
+      vars:
+        orca_ansible_real: "{{ orca_ansible_playbook_real }}"
+      tags: [nas]
+
+    # O ad-hoc (ansible -m ping) passa pelo mesmo guard e pela mesma chave.
+    - name: Instalar o wrapper do ansible  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/orca/ansible-playbook-wrapper.sh.j2"
+        dest: /usr/local/bin/ansible
+        owner: root
+        group: root
+        mode: "0755"
+      vars:
+        orca_ansible_real: "{{ orca_ansible_adhoc_real }}"
       tags: [nas]
 
     # ------------------------------------------------- ssh-agent do usuário --
