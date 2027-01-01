@@ -1,0 +1,42 @@
+# Gerenciado por Ansible (playbooks/14-stack-vision.yml): mudança manual se perde.
+# Sem segredo aqui: chave do provedor, hash da senha, segredo de sessão e chave
+# do Muse vão no .env (0600) ao lado.
+model:
+  provider: "{{ vision_hermes_provedor }}"
+  default: "{{ vision_hermes_modelo }}"
+terminal:
+  backend: "local"
+approvals:
+  mode: "smart"
+# Todas as interfaces do container: só o Traefik (traefik_public) chega na porta.
+webapp:
+  enabled: true
+  host: "0.0.0.0"
+  port: 9120  # a mesma do router do Traefik no compose
+  public_url: "https://{{ fqdn_hermes }}"
+dashboard:
+  # Sub-redes reais da traefik_public, lidas pelo 14 com `docker network inspect`.
+  trusted_proxies:
+{% for rede in vision_traefik_subredes %}
+    - "{{ rede }}"
+{% endfor %}
+  basic_auth:
+    username: "{{ vision_hermes_webapp_usuario }}"
+# Plugins se atualizam sozinhos por padrão; a versão muda só pelo IaC.
+plugins:
+  auto_apply: false
+# O Hermes grava esta marca ao iniciar; fica aqui para o arquivo não mudar a cada rodada.
+# A lista acompanha a imagem fixada: repinar pode exigir atualizá-la.
+_default_plugins_installed:
+  - google
+  - hermes-mobile-app-connector
+  - qqbot
+  - weixin
+{% if vision_muse4ai_api_key is defined %}
+# Muse4AI pela vision_interna. O Hermes resolve ${MUSE4AI_API_KEY} do .env.
+mcp_servers:
+  muse4ai:
+    url: "http://muse4ai:47821/mcp"
+    headers:
+      Authorization: "Bearer ${MUSE4AI_API_KEY}"
+{% endif %}

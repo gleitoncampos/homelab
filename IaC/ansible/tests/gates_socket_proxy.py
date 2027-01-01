@@ -2,7 +2,7 @@
 """Gate da stack socket-proxy (docker/socket-proxy/swarm/compose.yml).
 
 Trava o desenho do plano de 25/12/2026 (agentes no Swarm): `ro` é global e só
-lê (POST=0); `orca-api` fica com 0 réplica até a stack vision (PR 4), presa ao nó com a label homelab.vision,
+lê (POST=0); `orca-api` fica com 1 réplica, consumida pelo Orca da stack vision, presa ao nó com a label homelab.vision,
 pode criar container, mas não toca exec, swarm, secrets, configs, plugins nem
 system. Nenhum dos dois publica porta; o socket entra `:ro`, o rootfs é
 read_only e sem capability. O 02.3 faz o deploy.
@@ -60,7 +60,7 @@ if {"ro", "orca-api"} <= set(svcs):
     checar(env_dict(svcs["ro"]).get("POST") == "0", "ro: POST=0")
     checar((svcs["ro"].get("deploy") or {}).get("mode") == "global", "ro: global")
     dep = svcs["orca-api"].get("deploy") or {}
-    checar(dep.get("replicas") == 0, "orca-api: 0 réplica até a stack vision")
+    checar(dep.get("replicas") == 1, "orca-api: 1 réplica para o Orca da stack vision")
     checar((dep.get("placement") or {}).get("constraints") == ["node.labels.homelab.vision == true"],
            "orca-api: preso ao nó vision")
 
