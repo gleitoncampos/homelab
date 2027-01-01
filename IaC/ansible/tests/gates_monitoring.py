@@ -73,6 +73,10 @@ checar("influxdb" not in boot, "01-bootstrap-os não cria diretório do influxdb
 
 mon = (ANSIBLE / "playbooks/03-stack-monitoring.yml").read_text(encoding="utf-8")
 checar("statping" not in mon.lower(), "03-stack-monitoring não implanta o Statping")
+_dirs03 = next(t for t in yaml.safe_load(mon)[-1]["tasks"]
+               if t.get("name") == "Criar os diretórios dos arquivos de configuração dos sidecars")
+checar(_dirs03["ansible.builtin.file"].get("mode") == "0750",
+       "03 cria as pastas dos sidecars em 0750, o mesmo modo do 01-bootstrap-os (sem vai e volta)")
 
 exp = (ANSIBLE / "playbooks/network/02-openwrt-exporter.yml").read_text(encoding="utf-8")
 checar("listen_interface" in exp and "openwrt_mgmt_vlan" in exp,
