@@ -685,15 +685,25 @@ if lk:
 instalados = {str((modulo(t, "template") or {}).get("dest", "")): t for t in nas if modulo(t, "template")}
 for dest, src in (("{{ orca_guard_bin }}", "homelab-guard.sh.j2"),
                   ("/usr/local/bin/terraform", "terraform-wrapper.sh.j2"),
-                  ("/usr/local/bin/ansible-playbook", "ansible-playbook-wrapper.sh.j2")):
+                  ("/usr/local/bin/ansible-playbook", "ansible-playbook-wrapper.sh.j2"),
+                  ("/usr/local/bin/ansible", "ansible-playbook-wrapper.sh.j2")):
     t = instalados.get(dest)
     checar(t is not None and str(modulo(t, "template").get("src", "")).endswith("templates/orca/" + src)
            and str(modulo(t, "template").get("mode")) == "0755", f"{dest} instalado de {src}, 0755")
+for dest, real in (("/usr/local/bin/ansible-playbook", "{{ orca_ansible_playbook_real }}"),
+                   ("/usr/local/bin/ansible", "{{ orca_ansible_adhoc_real }}")):
+    checar(((instalados.get(dest) or {}).get("vars") or {}).get("orca_ansible_real") == real,
+           f"{dest}: wrapper chama {real}")
 checar(d.get("orca_nas_user") == "homelab-local", "orca_nas_user: homelab-local (usuário SMB próprio)")
 vars_pb = play_orca.get("vars") or {}
 checar(vars_pb.get("orca_guard_bin") == "/usr/local/bin/homelab-guard", "orca_guard_bin: /usr/local/bin/homelab-guard")
 checar(vars_pb.get("orca_terraform_real") == "/usr/bin/terraform" and vars_pb.get("orca_ansible_playbook_real") == "/usr/bin/ansible-playbook",
        "wrappers chamam os binários reais do pacote por caminho absoluto")
+checar(vars_pb.get("orca_ansible_adhoc_real") == "/usr/bin/ansible", "orca_ansible_adhoc_real: /usr/bin/ansible")
+chaves_geradas = [str(modulo(t, "community.crypto.openssh_keypair").get("path"))
+                  for t in tasks if modulo(t, "community.crypto.openssh_keypair")]
+checar(bool(vars_pb.get("orca_ansible_chave")) and vars_pb.get("orca_ansible_chave") in chaves_geradas,
+       f"orca_ansible_chave é a chave que o playbook gera no CT (veio {vars_pb.get('orca_ansible_chave')})")
 
 # ssh-agent do usuário: socket fixo, linger, AddKeysToAgent, SSH_AUTH_SOCK no orca-serve e no shell.
 SOCK = "{{ orca_ssh_auth_sock }}"
@@ -791,6 +801,7 @@ def executavel(caminho, conteudo):
 
 
 ORCA = "proxmox_virtual_environment_container"
+CHAVE_TESTE = "/home/teste/.ssh/chave-do-ct"
 
 
 def plano(*mudancas):
@@ -945,7 +956,7 @@ exit 0
     tfw = executavel(tmp / "terraform", render("terraform-wrapper.sh.j2", orca_guard_bin=str(guard_falso),
                                                 orca_terraform_real=str(tf_falso), orca_nas_mountpoint=str(mnt)))
     apw = executavel(tmp / "ansible-playbook", render("ansible-playbook-wrapper.sh.j2", orca_guard_bin=str(guard_falso),
-                                                       orca_ansible_playbook_real=str(ap_falso)))
+                                                       orca_ansible_real=str(ap_falso), orca_ansible_chave=CHAVE_TESTE))
     stack = tmp / "stack"
     stack.mkdir()
     # Diretório de trabalho certo: terraform.tfstate é link que resolve no share.
@@ -1049,7 +1060,7 @@ exit 0
     checar(r.returncode == 0 and log.read_text().splitlines() == [f"-chdir={wt_ok / tf_dir} plan"],
            f"terraform -chdir=<worktree ok> a partir de worktree parcial: passa (veio {r.returncode}: {r.stderr.strip()})")
     apw_g = executavel(tmp / "ansible-playbook-guard-real", render("ansible-playbook-wrapper.sh.j2", orca_guard_bin=str(guard),
-                                                                    orca_ansible_playbook_real=str(ap_falso)))
+                                                                    orca_ansible_real=str(ap_falso), orca_ansible_chave=CHAVE_TESTE))
     log.write_text("")
     r = subprocess.run([str(apw_g), "playbooks/x.yml"], capture_output=True, text=True, env=env, cwd=wt_parcial / "IaC/ansible")
     checar(r.returncode != 0 and log.read_text() == "", "ansible-playbook numa worktree parcial: recusado pelo guard")
@@ -1057,7 +1068,8 @@ exit 0
     rc, ch, _ = roda(apw, "playbooks/x.yml", "--check", guard_rc=1)
     checar(rc != 0 and ch == [], "ansible-playbook sem NAS: recusado pelo guard")
     rc, ch, _ = roda(apw, "playbooks/x.yml", "--check")
-    checar(rc == 0 and ch == ["AP playbooks/x.yml --check"], "ansible-playbook com NAS: chama o real com os mesmos args")
+    checar(rc == 0 and ch == [f"AP -e ansible_ssh_private_key_file={CHAVE_TESTE} playbooks/x.yml --check"],
+           f"ansible-playbook com NAS: chama o real com a chave do CT e os mesmos args depois (veio {ch})")
 
 # --- DOCKER-USER no CT do Orca (porta publicada pelo Docker passa por fora do UFW) ---
 # Template próprio (o do Swarm fica intocado). Render real + avaliação da chain
