@@ -50,8 +50,18 @@ checar("node.role == manager" not in str((alloy.get("deploy") or {}).get("placem
 checar(bool(alloy.get("ports")) and all(isinstance(p, dict) and p.get("mode") == "host" for p in alloy["ports"]),
        "1514/1515 em mode host")
 alloy_cfg = (REPO / "docker/monitoring/swarm/config.alloy").read_text(encoding="utf-8")
-checar(re.search(r'loki\.process\s+"docker_logs"\s*\{.*?stage\.drop\s*\{[^}]*orca://pair\|pairing-code', alloy_cfg, re.S)
-       is not None, "loki.process docker_logs descarta o link de pareamento do Orca")
+_drop = re.search(r'loki\.process\s+"docker_logs"\s*\{.*?stage\.drop\s*\{[^}]*expression\s*=\s*"([^"]+)"', alloy_cfg, re.S)
+checar(_drop is not None, "loki.process docker_logs tem stage.drop com expression")
+if _drop:
+    # A expressão é RE2 (Go); as amostras só usam a parte comum com o `re`.
+    _expr = re.compile(_drop.group(1).replace("\\\\", "\\"))
+    for _linha in ("orca://pair?code=abc123",
+                   "Web client URL: http://h:6768/?pair=orca%3A%2F%2Fpair%3Fcode%3Dabc123",
+                   "ORCA://PAIR?CODE=abc123", "Pairing code: QX7-KP2", "pairing_code=QX7KP2",
+                   "http://h:6768/connect?code=abc123"):
+        checar(_expr.search(_linha) is not None, f"stage.drop descarta {_linha!r}")
+    for _linha in ("Orca server ready", "GET /health 200", "Bound endpoint: ws://0.0.0.0:6768"):
+        checar(_expr.search(_linha) is None, f"stage.drop mantém {_linha!r}")
 checar(re.search(r'loki\.source\.docker\s+"docker_logs"\s*\{[^}]*forward_to\s*=\s*\[loki\.process\.docker_logs\.receiver\]',
                  alloy_cfg, re.S) is not None, "log de container passa pelo loki.process")
 play03 = (ANSIBLE / "playbooks/03-stack-monitoring.yml").read_text(encoding="utf-8")
@@ -353,8 +363,10 @@ if None not in (_i_dir, _i_copia, _i_deploy, _i_recria):
     _loop = _tarefas[_i_recria]["loop"]
     checar(bool(_reg) and _reg in _loop, "o loop do recriar consome o registro da cópia das regras")
 
-    def _recria(regras_changed, render_changed=False, senha_changed=False, ntfy_changed=False, log_changed=False):
-        ctx = {"sidecar_render": {"results": [{"changed": render_changed, "item": {"servico": "prometheus"}}]},
+    def _recria(regras_changed, render_changed=False, senha_changed=False, ntfy_changed=False, log_changed=False,
+                alloy_worker=None):
+        ctx = {"alloy_workers_mudados": [{"changed": True}] if alloy_worker else []} if alloy_worker is not None else {}
+        ctx |= {"sidecar_render": {"results": [{"changed": render_changed, "item": {"servico": "prometheus"}}]},
                "sidecar_copia": {"results": [{"changed": False, "item": {"servico": "loki"}}]},
                "senha_alertmanager": {"changed": senha_changed},
                "ntfy_servidor": {"changed": ntfy_changed},
@@ -370,6 +382,11 @@ if None not in (_i_dir, _i_copia, _i_deploy, _i_recria):
         checar(_recria(False, False, True) == ["alertmanager"], f"senha do ntfy mudou: recria alertmanager (veio {_recria(False, False, True)!r})")
         checar(_recria(False, False, False, True) == ["ntfy"], f"server.yml do ntfy mudou: recria ntfy (veio {_recria(False, False, False, True)!r})")
         checar(_recria(False, log_changed=True) == ["loki"], f"regra de log mudou: recria loki (veio {_recria(False, log_changed=True)!r})")
+        # Worker fora numa rodada recebe o config.alloy na seguinte sem mudança no
+        # manager: sem isto o Alloy dele seguiria com o arquivo velho (bind por inode).
+        checar(_recria(False, alloy_worker=True) == ["alloy"],
+               f"config.alloy mudou só num worker: recria alloy (veio {_recria(False, alloy_worker=True)!r})")
+        checar(_recria(False, alloy_worker=False) == [], "config.alloy igual nos workers: não recria nada")
 
 # Executa os includes reais em --check com rede bloqueada. No modo normal,
 # substitui só os arquivos incluídos por marcadores locais, sem API nem Docker.

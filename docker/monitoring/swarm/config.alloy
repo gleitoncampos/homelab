@@ -197,11 +197,14 @@ loki.source.docker "docker_logs" {
   refresh_interval = "10s"
 }
 
-// O Orca imprime o link e o código de pareamento no log do container. Quem tem
-// o link pareia um aparelho, então a linha é descartada antes do Loki.
+// O Orca imprime o link e o código de pareamento no log do container, e também
+// uma "Web client URL" que embute o mesmo link. Quem tem o link pareia um
+// aparelho, então a linha é descartada antes do Loki: link cru ou codificado,
+// qualquer caixa, e `?code=`/`&code=` em URL. Só protege o Loki: o log local
+// do container (json-file) continua com a linha.
 loki.process "docker_logs" {
   stage.drop {
-    expression = "orca://pair|pairing-code"
+    expression = "(?i)orca(://|%3a%2f%2f)pair|pairing[-_ ]?code|[?&]code(=|%3d)"
   }
   forward_to = [loki.write.default.receiver]
 }
