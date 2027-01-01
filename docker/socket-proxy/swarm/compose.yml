@@ -78,8 +78,8 @@ services:
       - socket_proxy_orca
     deploy:
       mode: replicated
-      # Desligado até a stack vision (PR 4): sem consumidor, POST não fica no ar.
-      replicas: 0
+      # Consumidor: o Orca da stack vision (DOCKER_HOST=tcp://socket-proxy_orca-api:2375).
+      replicas: 1
       # Uma task só, no nó do Orca: o container que o Orca cria nasce ali.
       placement:
         constraints:

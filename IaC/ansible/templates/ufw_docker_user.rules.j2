@@ -10,6 +10,8 @@
    o bloco inteiro, sem duplicar regra. Sem o RETURN final do Docker: o fim
    de chain de usuário já devolve o pacote à FORWARD.
 
+   5900/tcp: VNC do Muse (stack vision), só de vision_vnc_cidrs.
+
    Ordem: todo RETURN (faixa autorizada × porta) antes de todo DROP. Trava em
    tests/gates_node_bootstrap.py. #}
 *filter
@@ -19,7 +21,11 @@
 -A DOCKER-USER -s {{ faixa }} -p tcp -m tcp --dport 1514 -m comment --comment "homelab: gerencia autorizada 1514/tcp" -j RETURN
 -A DOCKER-USER -s {{ faixa }} -p udp -m udp --dport 1514 -m comment --comment "homelab: gerencia autorizada 1514/udp" -j RETURN
 {% endfor %}
+{% for faixa in vision_vnc_cidrs %}
+-A DOCKER-USER -s {{ faixa }} -p tcp -m tcp --dport 5900 -m comment --comment "homelab: VNC do Muse 5900/tcp" -j RETURN
+{% endfor %}
 -A DOCKER-USER -p tcp -m tcp --dport 9000 -m comment --comment "homelab: fecha 9000/tcp" -j DROP
 -A DOCKER-USER -p tcp -m tcp --dport 1514 -m comment --comment "homelab: fecha 1514/tcp" -j DROP
 -A DOCKER-USER -p udp -m udp --dport 1514 -m comment --comment "homelab: fecha 1514/udp" -j DROP
+-A DOCKER-USER -p tcp -m tcp --dport 5900 -m comment --comment "homelab: fecha 5900/tcp" -j DROP
 COMMIT

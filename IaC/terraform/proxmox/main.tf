@@ -1085,8 +1085,10 @@ resource "proxmox_virtual_environment_container" "scf_agenda" {
   # mp0/mp1 e hookscript: do 13-scf-agenda.yml (shares do NAS montados no nó).
   # features (nesting+keyctl, para o dockerd): do 00-proxmox-setup --tags
   # docker_ct, como no CT do Orca. `started`: um apply não religa o CT que
-  # alguém desligou de propósito.
+  # alguém desligou de propósito. `environment_variables`: o PVE copia o ENV
+  # da imagem OCI para a config do CT (PATH, CLAUDE_CODE_VERSION); sem isto,
+  # todo plan quer apagá-las.
   lifecycle {
-    ignore_changes = [mount_point, hook_script_file_id, features, started]
+    ignore_changes = [mount_point, hook_script_file_id, features, started, environment_variables]
   }
 }

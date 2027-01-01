@@ -78,7 +78,8 @@ checar(d.get("metube_fila_mountpoint") == "/mnt/vibe-fila", "metube_fila_mountpo
 
 # --- Playbook ---
 plays = yaml.safe_load(ler("playbooks/11-metube-nas.yml")) or []
-checar(len(plays) == 1 and plays[0].get("hosts") == "proxmox", "11 tem um play, no grupo proxmox")
+checar(len(plays) == 2 and plays[0].get("hosts") == "proxmox" and plays[1].get("hosts") == "omv",
+       "11 tem dois plays: nó (proxmox) e NAS (omv)")
 play = plays[0] if plays else {}
 pv = play.get("vars") or {}
 tasks = list(achatar(play.get("tasks")))
@@ -146,8 +147,8 @@ checar(len(mnt) == 1, "uma entrada de fstab")
 if mnt:
     mm = mnt[0]["ansible.posix.mount"]
     opts = str(mm.get("opts", "")).strip()
-    checar(opts == "credentials={{ _credencial }},uid=1001,gid=100,file_mode=0664,dir_mode=2775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev",
-           "fstab: opções exatas (uid 1001/gid 100 sem +100000, noauto, nofail, sem senha)")
+    checar(opts == "credentials={{ _credencial }},uid=1001,gid=100,file_mode=0664,dir_mode=02775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev",
+           "fstab: opções exatas (uid 1001/gid 100 sem +100000, dir_mode octal com 0, noauto, nofail, sem senha)")
     checar(mm.get("state") == "present" and mm.get("fstype") == "cifs"
            and mm.get("path") == "{{ metube_pve_fila_dir }}"
            and mm.get("src") == "//{{ metube_nas_host }}/{{ metube_nas_share }}/{{ metube_fila_subdir }}",
@@ -203,6 +204,27 @@ cur = idx(lambda t: "pct config {{ metube_vmid }} --current" in str(modulo(t, "c
 rb = idx(lambda t: "pct reboot {{ metube_vmid }}" in str(modulo(t, "command") or ""))
 checar(len(rb) == 1 and bool(cur) and cur[0] < rb[0] and "_metube_ct_atual" in str(tasks[rb[0]].get("when"))
        and "^mp0:" in str(tasks[rb[0]].get("when")), "reboot do CT só se o mp0 não está em vigor (--current)")
+
+# --- 2º play: fila e .tmp com 02775 em cada disco do pool (sem UUID no repo) ---
+nas = plays[1] if len(plays) > 1 else {}
+nv = nas.get("vars") or {}
+nt = list(achatar(nas.get("tasks")))
+br = [t for t in nt if "user.mergerfs.branches" in str(modulo(t, "command") or "")]
+checar(len(br) == 1 and br[0].get("changed_when") is False and br[0].get("check_mode") is False,
+       "NAS: discos lidos do xattr do mergerfs (leitura, roda no check)")
+checar("dev-disk-by-uuid-" not in yaml.safe_dump(nas).replace("^/srv/dev-disk-by-uuid-[^/]+$", ""),
+       "NAS: nenhum disco literal no play (só o padrão do assert)")
+checar(nv.get("_fila_dirs") == ["", ".tmp"], "NAS: fila e .tmp (TEMP_DIR do MeTube)")
+pai = [t for t in nt if "_fila_pai.results" in str(that_de(t))]
+fs = [t for t in nt if modulo(t, "file")]
+checar(len(fs) == 1 and bool(pai) and nt.index(pai[0]) < nt.index(fs[0]),
+       "NAS: exige o pai da fila em cada disco antes de criar")
+if fs:
+    f = modulo(fs[0], "file")
+    checar(f.get("state") == "directory" and str(f.get("mode")) == "02775"
+           and str(f.get("owner")) == "1001" and str(f.get("group")) == "100" and "recurse" not in f,
+           "NAS: directory 1001:100 02775, sem recurse")
+    checar("product(_fila_dirs)" in str(fs[0].get("loop")), "NAS: cada disco × cada pasta")
 
 # --- Templates ---
 hook = ler("templates/nas/nas-pre-start.sh.j2")

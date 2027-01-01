@@ -147,6 +147,7 @@ GENERATED = [
     # host que monta o share as grava na credencial do CIFS.
     ("paperless_smb_password", "senha", False, ""),
     ("galeria_smb_password", "senha", False, ""),
+    ("vision_midia_smb_password", "senha", False, ""),
     ("triagem_ro_smb_password", "senha", False, ""),
     # Dois usuários do NUT, duas senhas. Separar não é zelo: o usuário
     # `upsmon` primary pode declarar FSD e derrubar o parque inteiro, e o
@@ -184,6 +185,10 @@ GENERATED = [
     ("midia_radarr_api_key", "hex", False, ""),
     ("midia_lidarr_api_key", "hex", False, ""),
     ("midia_prowlarr_api_key", "hex", False, ""),
+    # Senha do x11vnc da stack vision (sidecar muse4ai-vnc, 14-stack-vision.yml).
+    # Humana: é digitada no cliente VNC. O protocolo VNC só usa os 8 primeiros
+    # caracteres.
+    ("vision_muse_vnc_senha", "senha", True, "Muse4AI — VNC (só os 8 primeiros caracteres contam)"),
 ]
 
 # Impossíveis de gerar: vêm do console de um terceiro. O valor está em imprimir

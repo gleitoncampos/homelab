@@ -37,5 +37,6 @@ Este documento descreve o que o repositório define. O estado em execução pode
 | Stirling-PDF | ferramentas de PDF | `docker/_catalog/stirling-pdf/swarm/compose.yml` | `05-stack-utilities.yml` |
 | ByteStash | trechos de código | `docker/_catalog/bytestash/swarm/compose.yml` | `05-stack-utilities.yml` |
 | IT-Tools | utilitários web | `docker/_catalog/it-tools/swarm/compose.yml` | `05-stack-utilities.yml` |
+| vision | agentes: Orca, Hermes, Muse4AI (OpenBot desligado) | `docker/vision/swarm/compose.yml` | `14-stack-vision.yml` |
 
 As demais definições (incluindo Dozzle, em `docker/dozzle/`) não têm playbook. A lista completa está em `docker/README.md` e `docker/_catalog/README.md`.

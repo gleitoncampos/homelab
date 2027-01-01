@@ -62,6 +62,16 @@ if ! docker run --rm -v "$WORKDIR":/work "$IMAGE_NAME" "/work/$(basename "$DB_PA
 fi
 
 # ============================
+# Dono dos dados
+# ============================
+# Este script roda como root e o Portainer roda como 65532.
+PORTAINER_DATA=/srv/containers/portainer
+if [[ -d "$PORTAINER_DATA" ]] && ! chown -R 65532:65532 "$PORTAINER_DATA"; then
+  echo "❌ Falha no chown de $PORTAINER_DATA: rode como root antes de subir o Portainer"
+  exit 1
+fi
+
+# ============================
 # Verificação final
 # ============================
 echo ">>> Verificando SwarmID no portainer.db..."

@@ -35,7 +35,7 @@ TFLINT_IMAGE     := ghcr.io/terraform-linters/tflint:v0.66.0@sha256:65b9944a9274
         render-proxmox-ifaces render-openwrt-led render-openwrt-network render-openwrt-wifi-neighbors render-opnsense-kea render-opnsense-wan6 render-opnsense-dnsbl render-opnsense-pf-estados render-opnsense-dns-bypass gates-unbound-overrides render-opnsense-antiportscan render-opnsense-ipv6 render-opnsense-ssh render-opnsense-syslog gates-node-bootstrap gates-swarm-ct gates-pve-exporter gates-monitoring gates-statuspage-promql gates-alertas gates-alertas-log gates-notificacao gates-nut gates-openwrt-nfc gates-openwrt-upgrade \
         gates-ordem-vlan gateway-metrics gates-crowdsec-metrics inventario-diretorio gates-identidade \
         gates-tailscale gates-vault-local gates-cpu-pinning validate-alloy render-traefik \
-        gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-docker-prune gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-metube-nas gates-nas-docs-galeria gates-scf-agenda test-scf-agenda-oci gates-metube gates-midia gates-paperless gates-galeria gates-securo gates-socket-proxy gates-higiene \
+        gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-docker-prune gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-metube-nas gates-nas-docs-galeria gates-scf-agenda test-scf-agenda-oci gates-metube gates-midia gates-paperless gates-galeria gates-securo gates-socket-proxy gates-vision gates-higiene \
         gates-imagens-fabrica gates-imagens-fabrica-rede
 
 help: ## Lista os alvos
@@ -70,7 +70,7 @@ ssh-keys: ## Instala a chave gerada pelo bootstrap em todo host do inventário (
 test-bootstrap: ## Testa os renderizadores do bootstrap contra os consumidores reais
 	@python3 IaC/bootstrap/test_render.py
 
-check: lint validate-tf validate-compose validate-ansible validate-patterns check-common-copies links test-bootstrap render-opnsense render-monitoring render-proxmox-ifaces render-openwrt-led render-openwrt-network render-openwrt-wifi-neighbors render-opnsense-kea render-opnsense-wan6 render-opnsense-dnsbl render-opnsense-pf-estados render-opnsense-dns-bypass gates-unbound-overrides render-opnsense-antiportscan render-opnsense-ipv6 render-opnsense-ssh render-opnsense-syslog gates-node-bootstrap gates-swarm-ct gates-pve-exporter gates-monitoring gates-statuspage-promql gates-alertas gates-alertas-log gates-notificacao gates-nut gates-openwrt-nfc gates-openwrt-upgrade gates-ordem-vlan gateway-metrics gates-crowdsec-metrics inventario-diretorio gates-identidade gates-tailscale gates-vault-local gates-cpu-pinning validate-alloy render-traefik gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-docker-prune gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-metube-nas gates-nas-docs-galeria gates-scf-agenda test-scf-agenda-oci gates-metube gates-midia gates-paperless gates-galeria gates-securo gates-socket-proxy gates-higiene gates-imagens-fabrica ## Tudo que a CI roda
+check: lint validate-tf validate-compose validate-ansible validate-patterns check-common-copies links test-bootstrap render-opnsense render-monitoring render-proxmox-ifaces render-openwrt-led render-openwrt-network render-openwrt-wifi-neighbors render-opnsense-kea render-opnsense-wan6 render-opnsense-dnsbl render-opnsense-pf-estados render-opnsense-dns-bypass gates-unbound-overrides render-opnsense-antiportscan render-opnsense-ipv6 render-opnsense-ssh render-opnsense-syslog gates-node-bootstrap gates-swarm-ct gates-pve-exporter gates-monitoring gates-statuspage-promql gates-alertas gates-alertas-log gates-notificacao gates-nut gates-openwrt-nfc gates-openwrt-upgrade gates-ordem-vlan gateway-metrics gates-crowdsec-metrics inventario-diretorio gates-identidade gates-tailscale gates-vault-local gates-cpu-pinning validate-alloy render-traefik gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-docker-prune gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-metube-nas gates-nas-docs-galeria gates-scf-agenda test-scf-agenda-oci gates-metube gates-midia gates-paperless gates-galeria gates-securo gates-socket-proxy gates-vision gates-higiene gates-imagens-fabrica ## Tudo que a CI roda
 	@echo
 	@echo "✓ check completo"
 
@@ -123,10 +123,11 @@ lint-workflows: ## actionlint e zizmor nos workflows (imagens pinadas, via docke
 	  "$${run[@]}" -e HOME=/tmp "$${rede[@]}" $(ZIZMOR_IMAGE) "$${modo[@]}" --no-progress .github/workflows/ && echo "✓ zizmor"; \
 	else echo "– docker ausente, pulado"; fi
 
+# DOCKER_GID é obrigatório (`:?`) no compose e vem do playbook; aqui basta um valor.
 validate-compose: ## docker stack config nas stacks no ar
 	@if command -v docker >/dev/null; then \
 	  for f in $(COMPOSES); do \
-	    docker stack config -c "$$f" >/dev/null || { echo "✗ $$f"; exit 1; }; \
+	    DOCKER_GID=0 docker stack config -c "$$f" >/dev/null || { echo "✗ $$f"; exit 1; }; \
 	  done; \
 	  echo "✓ docker stack config ($(words $(COMPOSES)) stacks)"; \
 	else echo "– docker ausente, pulado"; fi
@@ -385,6 +386,9 @@ gates-securo: ## Confere o Securo: tag fixa, sem porta, rotas atrás de rede-adm
 gates-socket-proxy: ## Confere o socket-proxy: ro global e só leitura, orca-api preso ao nó vision, sem exec/swarm/secrets, sem porta
 	@python3 $(ANSIBLE_DIR)/tests/gates_socket_proxy.py
 
+gates-vision: ## Confere a stack vision: nó vision, E5 (volume no NAS), E6 (VNC sem noVNC), E7 (sem sandbox sob cap_drop ALL), E8 (Orca 1.4.323), segredos fora do compose
+	@python3 $(ANSIBLE_DIR)/tests/gates_vision.py
+
 gates-imagens-fabrica: ## Confere que toda imagem implantada é da fábrica com digest ou está na lista de pendências, e testa a task do cosign
 	@python3 $(ANSIBLE_DIR)/tests/gates_imagens_fabrica.py
 
@@ -407,7 +411,7 @@ gates-imagens-fabrica-rede: ## (rede) cosign real contra imagem publicada da fá
 validate-alloy: ## Valida config.alloy com o binário do Alloy, na versão do compose
 	@if ! command -v docker >/dev/null 2>&1; then \
 	  echo -e "\033[33m  ! docker ausente — validação do Alloy pulada\033[0m"; exit 0; fi; \
-	img=$$(grep -oE 'grafana/alloy:[^"[:space:]]+' docker/monitoring/swarm/compose.yml | head -1); \
+	img=$$(grep -oE 'ghcr\.io/gleitoncampos/alloy:[^"[:space:]]+' docker/monitoring/swarm/compose.yml | head -1); \
 	if [ -z "$$img" ]; then echo "✗ não achei a imagem do Alloy no compose"; exit 1; fi; \
 	docker run --rm -v "$(CURDIR)/docker/monitoring/swarm:/c:ro" --entrypoint /bin/alloy "$$img" \
 	  validate /c/config.alloy && echo "✓ config.alloy válido ($$img)"

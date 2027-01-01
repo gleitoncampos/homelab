@@ -90,7 +90,7 @@ sequenceDiagram
     end
 ```
 
-- Rotas para o que não é container (firewall, access point, hipervisores, NAS, Hermes) são geradas de `docker/traefik/swarm/rotas.yml.j2`.
+- Rotas para o que não é container (firewall, access point, hipervisores, NAS) são geradas de `docker/traefik/swarm/rotas.yml.j2`.
 - `rede-admin` e `rede-ntfy` limitam a origem por `traefik_admin_cidrs` e `traefik_ntfy_cidrs`.
 - O firewall anuncia na tailnet a LAN, HOMELAB e MAIN, e se oferece como exit node. A aprovação das rotas e o DNS dos clientes são configurados no console da Tailscale.
 

@@ -16,6 +16,11 @@
 # 99-local.yml (metube_nas_host, metube_nas_user). Os defaults versionados são
 # TROCAR. A senha é a `kamartaj_smb_password` do vault (a mesma do hulk).
 #
+# 2º play (NAS): a fila e a .tmp com 02775 em cada disco da união do mergerfs.
+# O pool cria o arquivo no disco mais vazio (lus) e, se a pasta não existe
+# ali, copia o caminho sem o setgid; o stat pela união (ff) passa a mostrar a
+# cópia em 775. Com a pasta certa em todos os discos, não há cópia.
+#
 #   ansible-playbook playbooks/11-metube-nas.yml
 # =============================================================================
 
@@ -146,13 +151,15 @@
     # o automount no start, e um NAS mudo travaria o start do CT. `nofail`:
     # nada no boot depende dele. uid/gid = dono da fila no NAS (smb:users), que
     # é o USER da imagem do MeTube; sem +100000 porque o CT é privilegiado.
+    # dir_mode com o 0 na frente: sem ele, o kernel lê 2775 como decimal e
+    # monta com 05327 (o dono perde a leitura do diretório).
     - name: Declarar a fila do share NEW no fstab do nó
       ansible.posix.mount:
         src: "//{{ metube_nas_host }}/{{ metube_nas_share }}/{{ metube_fila_subdir }}"
         path: "{{ metube_pve_fila_dir }}"
         fstype: cifs
         opts: >-
-          credentials={{ _credencial }},uid=1001,gid=100,file_mode=0664,dir_mode=2775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev
+          credentials={{ _credencial }},uid=1001,gid=100,file_mode=0664,dir_mode=02775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev
         state: present
 
     - name: Instalar a unit que monta a fila com retentativa  # noqa: no-relative-paths
@@ -276,3 +283,61 @@
       ansible.builtin.command: "pct reboot {{ metube_vmid }}"
       when: not (_metube_ct_atual.stdout is search('(?m)^mp0:\s'))
       changed_when: true
+
+- name: "11 - NAS: fila e .tmp com 02775 em cada disco do pool do share"
+  # Os discos vêm do próprio mergerfs (xattr do .mergerfs), não do inventário:
+  # os UUIDs reais ficam fora do repo e um disco novo entra sem editar nada.
+  hosts: omv
+  become: true
+  vars:
+    # Pool onde mora o share (mergerfs_base_pool_name do 00-omv-setup.yml).
+    _pool: /srv/mergerfs/DATA_NOCACHE
+    _fila_rel: "{{ hostvars[groups['proxmox'][0]].metube_nas_share }}/{{ hostvars[groups['proxmox'][0]].metube_fila_subdir }}"
+    # .tmp = TEMP_DIR do MeTube (docker/_catalog/metube/swarm/compose.yml).
+    _fila_dirs: ["", ".tmp"]
+  tasks:
+    - name: Ler os discos do pool
+      ansible.builtin.command: "getfattr -n user.mergerfs.branches --only-values {{ _pool }}/.mergerfs"
+      register: _pool_branches
+      changed_when: false
+      check_mode: false
+
+    # Formato: /caminho=RW:/caminho=RW (o modo depois do = sai).
+    - name: Guardar os discos do pool
+      ansible.builtin.set_fact:
+        _discos: "{{ _pool_branches.stdout | trim | split(':') | map('regex_replace', '=[A-Z]+$', '') | list }}"
+
+    - name: Exigir discos do OMV no pool
+      ansible.builtin.assert:
+        that:
+          - _discos | length > 0
+          - _discos | reject('match', '^/srv/dev-disk-by-uuid-[^/]+$') | list | length == 0
+        fail_msg: "Discos inesperados em {{ _pool }}: {{ _discos }}"
+        quiet: true
+
+    # O pai (share/vibe) já tem de existir em cada disco: o play não inventa
+    # dono nem modo para ele.
+    - name: Ler o pai da fila em cada disco
+      ansible.builtin.stat:
+        path: "{{ item }}/{{ _fila_rel | dirname }}"
+      loop: "{{ _discos }}"
+      register: _fila_pai
+
+    - name: Exigir o pai da fila em cada disco
+      ansible.builtin.assert:
+        that: _fila_pai.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: >-
+          {{ _fila_rel | dirname }} não existe em
+          {{ _fila_pai.results | rejectattr('stat.exists') | map(attribute='item') | list }}.
+        quiet: true
+
+    # 1001:100 = dono da fila no NAS (smb:users), o mesmo uid/gid da montagem
+    # no nó. 02775: setgid, tudo herda o grupo users.
+    - name: Fila e .tmp com 02775 em cada disco
+      ansible.builtin.file:
+        path: "{{ (item.0 ~ '/' ~ _fila_rel ~ '/' ~ item.1) | regex_replace('/$', '') }}"
+        state: directory
+        owner: "1001"
+        group: "100"
+        mode: "02775"
+      loop: "{{ _discos | product(_fila_dirs) | list }}"

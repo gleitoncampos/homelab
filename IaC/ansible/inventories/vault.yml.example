@@ -254,6 +254,14 @@ midia_lidarr_api_key: "TROCAR-hex"
 midia_prowlarr_api_key: "TROCAR-hex"
 # API keys dos arrs, fixadas por <APP>__AUTH__APIKEY (32 primeiros caracteres)
 # para o Recyclarr e o Cleanuparr. O `make bootstrap` gera as quatro.
+# --- Stack vision (playbooks/14-stack-vision.yml, 12 e 00-omv-setup.yml) -----
+# Senha do VNC do Muse4AI (só os 8 primeiros caracteres contam). O
+# `make bootstrap` pergunta.
+vision_muse_vnc_senha: "TROCAR-senha-do-vnc-do-muse"
+# Usuário SMB `vision-midia`, dono único do share da mídia do Muse4AI. O
+# 00-omv-setup.yml cria o usuário com ela; o 12 a grava em
+# /root/.smb-vision-midia (root, 0600) no nó do CT 201.
+vision_midia_smb_password: "TROCAR-senha-do-usuario-smb-vision-midia"
 
 # Exporter do Proxmox: usuário DEDICADO só leitura (role PVEAuditor), criado nos
 # dois hosts pelo playbooks/00-proxmox-api-token.yml com esta senha. O
@@ -318,7 +326,7 @@ opnsense_etpro_telemetry_token: ""
 # =============================================================================
 # FQDNs — não existem mais neste arquivo.
 # =============================================================================
-# Os fqdn_* (traefik, portainer, paperless, actualbudget, vikunja etc.) são
+# Os fqdn_* (traefik, portainer, paperless, vikunja etc.) são
 # DERIVADOS de `homelab_domain` em `inventories/_common/all.yml`. Não os
 # reintroduza aqui: `group_vars/all/` faz merge em ordem alfabética, e
 # `vault.yml` carrega DEPOIS de `main.yml`/`00-common.yml` — logo qualquer
@@ -350,9 +358,6 @@ opnsense_etpro_telemetry_token: ""
 #             PB_ADMIN_PASSWORD     → pricebuddy_admin_password
 #             DB_PASSWORD           → pricebuddy_db_password
 #             DB_ROOT_PASSWORD      → pricebuddy_db_root_password
-# firefly3    APP_KEY               → firefly_app_key            (exatamente 32 caracteres, sem "#")
-#             POSTGRES_PASSWORD     → postgres_firefly_password
-#             SITE_OWNER            → firefly_site_owner
 # linkwarden  NEXTAUTH_SECRET       → linkwarden_nextauth_secret (hoje reusa a senha do Postgres — separar)
 #             ^ o compose do Linkwarden NÃO referencia ${NEXTAUTH_SECRET}: a
 #               chave foi digitada direto no formulário do Portainer e só existe

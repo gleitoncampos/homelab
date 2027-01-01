@@ -110,9 +110,9 @@ print("Serviço ntfy no compose:")
 _compose = yaml.safe_load(COMPOSE)
 _svc = _compose["services"].get("ntfy") or {}
 checar(bool(_svc), "serviço ntfy no compose")
-_m = re.fullmatch(r"binwiederhier/ntfy:v(\d+)\.(\d+)\.(\d+)", _svc.get("image", ""))
+_m = re.fullmatch(r"ghcr\.io/gleitoncampos/ntfy:v(\d+)\.(\d+)\.(\d+)@sha256:[0-9a-f]{64}", _svc.get("image", ""))
 checar(_m is not None and tuple(int(x) for x in _m.groups()) >= TAG_MINIMA,
-       f"imagem binwiederhier/ntfy com tag fixa >= v{'.'.join(map(str, TAG_MINIMA))} ({_svc.get('image')})")
+       f"imagem ntfy da fábrica com tag fixa >= v{'.'.join(map(str, TAG_MINIMA))} ({_svc.get('image')})")
 checar("ports" not in _svc, "ntfy sem `ports:` (só o Traefik publica 80/443)")
 checar("container_name" not in _svc, "ntfy sem container_name (Swarm)")
 checar("labels" not in _svc, "nenhuma label fora de deploy.labels (o provider swarm só lê as de serviço)")

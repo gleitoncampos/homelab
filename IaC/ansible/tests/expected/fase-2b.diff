@@ -75,7 +75,32 @@
          <geoip>
            <url/>
          </geoip>
-@@ -838,23 +895,6 @@
+@@ -787,6 +844,24 @@
+             <categories/>
+             <description>DOH List - Dibdot + Hagezi</description>
+           </alias>
++          <alias uuid="a1000000-0000-4000-8000-0000000ce1a1">
++            <enabled>1</enabled>
++            <name>DOH_EXCECAO_VERCEL</name>
++            <type>network</type>
++            <path_expression/>
++            <proto/>
++            <interface/>
++            <counters>0</counters>
++            <updatefreq/>
++            <content>66.33.60.0/24
++76.76.21.0/24</content>
++            <password/>
++            <username/>
++            <authtype/>
++            <expire/>
++            <categories/>
++            <description>Vercel anycast, excecao da DOH_list</description>
++          </alias>
+           <alias uuid="b5b1911d-4f28-4658-a796-73ea25bce1ea">
+             <enabled>1</enabled>
+             <name>crowdsec_blacklists</name>
+@@ -838,23 +913,6 @@
              <categories/>
              <description>Spamhaus DROP List</description>
            </alias>
@@ -99,7 +124,7 @@
            <alias uuid="5aeba382-8760-42dd-bea3-9dd5241fbe14">
              <enabled>1</enabled>
              <name>DNS_REDIRECT_BYPASS</name>
-@@ -1002,7 +1042,44 @@
+@@ -1002,7 +1060,44 @@
              <authtype/>
              <expire/>
              <categories/>
@@ -145,7 +170,7 @@
            </alias>
            <alias uuid="d8c7b6a5-f4e3-2109-8765-443322110099">
              <enabled>1</enabled>
-@@ -1018,22 +1095,23 @@
+@@ -1018,22 +1113,23 @@
  80
  443
  8080
@@ -173,7 +198,7 @@
              <enabled>1</enabled>
              <statetype>keep</statetype>
              <state-policy/>
-@@ -1041,10 +1119,10 @@
+@@ -1041,10 +1137,10 @@
              <action>block</action>
              <quick>1</quick>
              <interfacenot>0</interfacenot>
@@ -186,7 +211,7 @@
              <icmptype/>
              <icmp6type/>
              <source_net>any</source_net>
-@@ -1052,7 +1130,7 @@
+@@ -1052,7 +1148,7 @@
              <source_port/>
              <destination_net>any</destination_net>
              <destination_not>0</destination_not>
@@ -195,7 +220,7 @@
              <divert-to/>
              <gateway/>
              <replyto/>
-@@ -1062,9 +1140,9 @@
+@@ -1062,9 +1158,9 @@
              <nosync>0</nosync>
              <nopfsync>0</nopfsync>
              <statetimeout/>
@@ -207,7 +232,7 @@
              <enabled>1</enabled>
              <statetype>keep</statetype>
              <state-policy/>
-@@ -1072,10 +1150,10 @@
+@@ -1072,10 +1168,10 @@
              <action>block</action>
              <quick>1</quick>
              <interfacenot>0</interfacenot>
@@ -220,7 +245,7 @@
              <icmptype/>
              <icmp6type/>
              <source_net>any</source_net>
-@@ -1093,7 +1171,7 @@
+@@ -1093,7 +1189,7 @@
              <nosync>0</nosync>
              <nopfsync>0</nopfsync>
              <statetimeout/>
@@ -229,7 +254,7 @@
            </rule>
            <rule uuid="a9b8c7d6-e5f4-3210-9876-112233445566">
              <enabled>1</enabled>
-@@ -1126,7 +1204,7 @@
+@@ -1126,7 +1222,7 @@
              <statetimeout/>
              <description>Bloqueio Outbound SMTP Anti-Spam em IoT e Visitantes (Portas 25, 465)</description>
            </rule>
@@ -238,7 +263,7 @@
              <enabled>1</enabled>
              <statetype>keep</statetype>
              <state-policy/>
-@@ -1134,7 +1212,7 @@
+@@ -1134,7 +1230,7 @@
              <action>block</action>
              <quick>1</quick>
              <interfacenot>0</interfacenot>
@@ -247,7 +272,7 @@
              <direction>in</direction>
              <ipprotocol>inet</ipprotocol>
              <protocol>tcp</protocol>
-@@ -1145,7 +1223,7 @@
+@@ -1145,7 +1241,7 @@
              <source_port/>
              <destination_net>any</destination_net>
              <destination_not>0</destination_not>
@@ -256,7 +281,7 @@
              <divert-to/>
              <gateway/>
              <replyto/>
-@@ -1155,9 +1233,7 @@
+@@ -1155,9 +1251,7 @@
              <nosync>0</nosync>
              <nopfsync>0</nopfsync>
              <statetimeout/>
@@ -267,7 +292,7 @@
            </rule>
            <rule uuid="c1d2e3f4-a5b6-7890-1234-555566667777">
              <enabled>1</enabled>
-@@ -1203,7 +1279,7 @@
+@@ -1203,7 +1297,7 @@
              <interface>lan,vlan10,vlan20,vlan30,vlan40,vlan50</interface>
              <direction>in</direction>
              <ipprotocol>inet</ipprotocol>

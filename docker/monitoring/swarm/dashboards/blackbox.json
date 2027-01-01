@@ -1216,7 +1216,7 @@
             ]
           },
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed"
           },
           "custom": {
             "fillOpacity": 80,

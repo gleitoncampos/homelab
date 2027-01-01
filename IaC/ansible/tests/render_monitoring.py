@@ -326,7 +326,7 @@ for caminho, fornecidas in pares:
         checar(False, f"compose referenciado pelo playbook existe ({caminho})")
         continue
     txt = arq.read_text(encoding="utf-8")
-    usadas = set(re.findall(r"\$\{([A-Z_][A-Z0-9_]*)\}", txt))
+    usadas = set(re.findall(r"\$\{([A-Z_][A-Z0-9_]*)(?::\?[^}]*)?\}", txt))
 
     # (1) Usada no compose e nunca injetada: a stack sobe com o valor vazio,
     #     sem erro nenhum na subida.

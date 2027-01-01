@@ -135,6 +135,9 @@
       - name: midia
         comment: "Acervo e downloads da stack de midia"
         user: midia
+      - name: vision-midia
+        comment: "Mídia do Muse4AI (stack vision)"
+        user: vision-midia
       # Ponto de montagem do Google Drive (rclone, abaixo): o share SMB expõe o
       # Drive, não o disco. Desmontado, a pasta do pool fica vazia e imutável.
       - name: "{{ omv_gdrive_share }}"
@@ -153,6 +156,9 @@
       - name: midia
         segredo: midia_smb_password
         comment: "Stack de midia - share midia"
+      - name: vision-midia
+        segredo: vision_midia_smb_password
+        comment: "Muse4AI - share vision-midia"
       - name: triagem-ro
         segredo: triagem_ro_smb_password
         comment: "Galeria - leitura do share triagem"
@@ -250,6 +256,7 @@
           - homelab_local_smb_password
           - paperless_smb_password
           - galeria_smb_password
+          - vision_midia_smb_password
           - triagem_ro_smb_password
           - scf_agenda_smb_password
           - midia_smb_password
