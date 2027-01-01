@@ -292,18 +292,18 @@ def casa_arquivo(manager, rel):
     return any(re.search(p.strip("/"), rel) for p in manager.get("managerFilePatterns") or [])
 
 
-# test_renovate_fabrica_sem_espera: a regra posterior vence; a da fábrica é a última.
+# test_renovate_fabrica_espera_3_dias: a regra posterior vence; a da fábrica é a última.
 ultima = regras[-1] if regras else {}
 checar(ultima.get("matchPackageNames") == ["ghcr.io/gleitoncampos/**"]
-       and ultima.get("minimumReleaseAge") == "0 days"
+       and ultima.get("minimumReleaseAge") == "3 days"
        and ultima.get("dependencyDashboardApproval") is False
        and not ultima.get("automerge")
        and "fabrica" in (ultima.get("labels") or []),
-       "Renovate: regra da fábrica é a última, sem espera, sem aprovação, sem automerge, label fabrica")
+       "Renovate: regra da fábrica é a última, espera 3 dias, sem aprovação, sem automerge, label fabrica")
 desc_fabrica = " ".join(ultima.get("description") or []) if isinstance(ultima.get("description"), list) \
     else str(ultima.get("description", ""))
-checar(all(x in desc_fabrica for x in ("3 dias", "merge humano")),
-       "Renovate: description da regra da fábrica explica a espera 0 (fábrica espera 3 dias, merge humano)")
+checar(all(x in desc_fabrica for x in ("3 dias", "não espera", "GHCR", "releaseTimestamp", "merge humano")),
+       "Renovate: description da regra da fábrica explica a espera e o limite (GHCR sem releaseTimestamp, merge humano)")
 
 # test_renovate_cobre_cosign: o regex da fábrica no gpu e o do cosign nas três cópias do group_vars/all.
 DIG = "sha256:" + "a" * 64
