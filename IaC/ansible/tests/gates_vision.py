@@ -3,13 +3,16 @@
 
 Trava o desenho do PR 4 do plano de 25/12/2026 (agentes no Swarm) com as
 escolhas de 01/01/2027:
-  E5 — dado volumoso do Muse no share homelab-local (bind); home do Orca, dados
-       do Hermes e SQLite em disco local do nó.
+  E5 — mídia do Muse no share vision-midia (só do uid 10001); home do Orca,
+       dados do Hermes e SQLite em disco local do nó.
+E depois (01/01/2027, revisão do Hades): Hermes numa overlay só com o Traefik
+(traefik_hermes), proxy de saída negando destino interno, VNC só da tailnet.
   E6 — sem noVNC: só o sidecar x11vnc a 0 réplica, porta 5900 em modo host,
        sem rota no Traefik.
   E7 — MUSE4AI_NO_SANDBOX=1 com cap_drop ALL.
   E8 — Orca 1.4.323.
 """
+import ipaddress
 import re
 import sys
 from pathlib import Path
@@ -22,9 +25,13 @@ COMPOSE = "docker/vision/swarm/compose.yml"
 PLAY = RAIZ / "playbooks" / "14-stack-vision.yml"
 TPL = RAIZ / "templates" / "vision" / "hermes-config.yaml.j2"
 ROTAS = REPO / "docker" / "traefik" / "swarm" / "rotas.yml.j2"
+TRAEFIK = REPO / "docker" / "traefik" / "swarm" / "compose.yml"
+CLUSTER = RAIZ / "playbooks" / "02-bootstrap-cluster.yml"
+PROXY = RAIZ / "files" / "vision" / "tinyproxy"
 CONTRATO = {"FQDN_ORCA", "FQDN_HERMES", "VNC_PASSWORD", "TZ", "HOMELAB_ARQUIVOS_LOCAIS"}
 ESPERADOS = {"orca", "hermes", "muse4ai", "muse4ai-proxy", "muse4ai-vnc", "openbot"}
 NAS = "/mnt/homelab-local"
+MIDIA = "/mnt/vision-midia"
 falhas = []
 
 
@@ -126,10 +133,12 @@ if ESPERADOS <= set(svcs):
         checar(not any("traefik" in lab for lab in labels(svcs[n])), f"{n}: sem Traefik")
     for n in ("muse4ai", "openbot", "muse4ai-proxy", "orca", "hermes"):
         checar("ports" not in svcs[n], f"{n}: sem porta publicada")
-    for n, porta in (("orca", "6768"), ("hermes", "9120")):
-        lab = " ".join(labels(svcs[n]))
-        checar("traefik.http.routers" in lab and "rede-admin@file" in lab
-               and f"loadbalancer.server.port={porta}" in lab, f"{n}: rota na {porta} atrás de rede-admin")
+    for n, porta, rede in (("orca", "6768", "traefik_public"), ("hermes", "9120", "traefik_hermes")):
+        lab = labels(svcs[n])
+        checar("traefik.http.routers" in " ".join(lab) and "rede-admin@file" in " ".join(lab)
+               and f"loadbalancer.server.port={porta}" in " ".join(lab), f"{n}: rota na {porta} atrás de rede-admin")
+        checar(f"traefik.swarm.network={rede}" in lab and not any("traefik.docker." in x for x in lab),
+               f"{n}: traefik.swarm.network={rede}")
 
     # E6: VNC só pelo sidecar, 5900 em modo host, sem noVNC.
     portas_vnc = v.get("ports") or []
@@ -151,8 +160,7 @@ if ESPERADOS <= set(svcs):
 
     # E5: dado volumoso no share, estado em disco local.
     bm = {t: s for s, t in binds(m)}
-    checar((bm.get("/home/muse4ai/Pictures/Muse4AI") or "").startswith(f"{NAS}/vision/"),
-           "E5: mídia do Muse no share homelab-local/vision")
+    checar(bm.get("/home/muse4ai/Pictures/Muse4AI") == MIDIA, "E5: mídia do Muse no share vision-midia")
     checar((bm.get("/home/muse4ai/.config/MuseStudio") or "").startswith("/srv/containers/vision/"),
            "E5: dados (SQLite, vault) do Muse em disco local")
     checar(any(s.startswith("/srv/containers/vision/hermes") and t == "/opt/data" for s, t in binds(h))
@@ -163,10 +171,14 @@ if ESPERADOS <= set(svcs):
 
     checar(set(redes_do(m)) == {"vision_interna"}, "muse4ai só na rede interna")
     checar(set(redes_do(p)) == {"vision_interna", "vision_saida"}, "muse4ai-proxy: interna + saída")
+    checar(set(redes_do(h)) == {"traefik_hermes", "vision_interna"}, "hermes: traefik_hermes + interna, sem traefik_public")
+    checar(("/srv/containers/vision/muse4ai-proxy", "/etc/tinyproxy") in binds(p)
+           and "/srv/containers/vision/muse4ai-proxy:/etc/tinyproxy:ro" in (p.get("volumes") or [])
+           and set(env_dict(p)) == {"TZ"}, "muse4ai-proxy: config própria só leitura, sem env de config")
     checar(set(redes_do(b)) == {"vision_interna"}, "openbot só na rede interna")
     checar((redes.get("vision_interna") or {}).get("internal") is True, "vision_interna internal")
     checar((redes.get("vision_saida") or {}).get("internal") is not True, "vision_saida com saída")
-    for ext in ("traefik_public", "socket_proxy_orca"):
+    for ext in ("traefik_public", "traefik_hermes", "socket_proxy_orca"):
         checar((redes.get(ext) or {}).get("external") is True, f"rede {ext} externa")
     checar("socket_proxy_orca" in redes_do(o) and set(redes_do(o)) <= {"traefik_public", "vision_interna",
                                                                        "socket_proxy_orca"},
@@ -192,6 +204,35 @@ checar("/var/run/docker.sock" not in texto, "nenhum serviço monta o socket")
 checar(not re.search(r"(?i)(password|token|secret|key)\w*\s*[:=]\s*[\"']?(?![$\"'{\s])\S", codigo), "nenhum segredo literal")
 checar(set(re.findall(r"(?<!\$)\$\{(\w+)", texto)) == CONTRATO, "interpolações = contrato")
 checar("groups['hermes']" not in ler(ROTAS), "rota antiga do Hermes saiu do rotas.yml.j2")
+trf = yaml.safe_load(ler(TRAEFIK)) or {}
+checar("traefik_hermes" in redes_do((trf.get("services") or {}).get("traefik") or {})
+       and ((trf.get("networks") or {}).get("traefik_hermes") or {}).get("external") is True,
+       "Traefik na traefik_hermes")
+rede_blk = bloco(ler(CLUSTER), "name: traefik_hermes")
+checar("driver: overlay" in rede_blk and "attachable: false" in rede_blk, "02 cria a traefik_hermes overlay, não attachable")
+
+# ------------------------------------------------------------ proxy de saída --
+print("\n== filtro do muse4ai-proxy ==")
+conf = ler(PROXY / "tinyproxy.conf")
+for linha in ('Filter "/etc/tinyproxy/filter"', "FilterType ere", "FilterURLs Off", "FilterDefaultDeny No",
+              "Allow 10.0.0.0/8", "Port 8888"):
+    checar(re.search(rf"(?m)^{re.escape(linha)}\s*$", conf), f"tinyproxy.conf: {linha}")
+# Mesma semântica do arquivo no tinyproxy: `#` é comentário, espaço encerra o padrão,
+# ere sem distinção de caixa.
+padroes = [re.compile(l.split("#")[0].split()[0], re.I) for l in ler(PROXY / "filter").splitlines()
+           if l.split("#")[0].strip()]
+checar(bool(padroes), "filter com padrões")
+# Bordas de cada faixa negada: primeiro e último host dentro, vizinhos fora.
+# Gerados das faixas, sem endereço privado literal (o pre-commit barra).
+faixas = [ipaddress.ip_network(f) for f in
+          ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10")]
+dentro = [str(ip) for f in faixas for ip in (f[1], f[-2])]
+fora = [str(ip) for f in faixas for ip in (f.network_address - 1, f.broadcast_address + 1)]
+for host in dentro + ["167772161", "10.1", "10.0.1", "012.0.0.1", "0xa.0.0.1", "0x0A000001",
+                      "fe80::1", f"::ffff:{dentro[0]}"]:
+    checar(any(p.search(host) for p in padroes), f"filter nega {host}")
+for host in fora + ["api.openai.com", "openrouter.ai", "8.8.8.8", "10x.com", "0day.example.com"]:
+    checar(not any(p.search(host) for p in padroes), f"filter deixa {host}")
 
 # ----------------------------------------------------------------- playbook --
 print("\n== playbook 14 e template do Hermes ==")
@@ -213,8 +254,23 @@ checar(re.search(r"mode:\s*['\"]?0600", bloco(play, "muse4ai/api_key")), "chave 
 checar("no_log: true" in bloco(play, "muse4ai/api_key"), "chave do Muse no Orca com no_log")
 links = bloco(play, "state: link")
 checar("follow: false" in links and "force" not in links, "links dos arquivos locais sem force, follow false")
-checar(re.search(r"-\s*findmnt\n", play) and "smb3" in play, "share homelab-local conferido no nó antes do deploy")
-checar(f"vision_nas: {NAS}" in play and "{{ vision_nas }}/vision/" in play, "E5: pasta vision criada no share")
+mnt = bloco(play, "- findmnt")
+checar(re.search(r"-\s*findmnt\n", play) and "smb3" in play and '"{{ vision_nas }}"' in mnt
+       and '"{{ vision_midia }}"' in mnt, "shares homelab-local e vision-midia conferidos no nó antes do deploy")
+checar(f"vision_nas: {NAS}" in play and f"vision_midia: {MIDIA}" in play
+       and "{{ vision_nas }}/vision" not in play, "E5: nada da vision criado no homelab-local")
+checar(re.search(r"-\s*network\s*\n\s*-\s*inspect\s*\n\s*(-\s*.*\n\s*)*-\s*traefik_hermes", play),
+       "trusted_proxies lido da traefik_hermes")
+checar("follow: false" in bloco(play, "Dar o clone ao uid do Orca"), "chown recursivo do clone sem seguir link")
+checar("OPENROUTER_API_KEY='{{ hermes_api_key }}'" in env_blk
+       and "MUSE4AI_API_KEY='{{ vision_muse4ai_api_key }}'" in env_blk, ".env com valores entre aspas")
+checar("vision_hermes_provedor == 'openrouter'" in play, "provedor travado em openrouter (chave vai como OPENROUTER)")
+checar("files/vision/tinyproxy/" in play, "14 entrega a config do proxy")
+reinicio = bloco(play, "--force")
+checar(all(x in reinicio for x in ("_vision_hermes_cfg is changed", "_vision_hermes_env is changed",
+                                   "_vision_hermes_skill is changed", "_vision_proxy_cfg is changed",
+                                   "vision_{{ item.svc }}", "not ansible_check_mode")),
+       "14 reinicia Hermes e proxy quando arquivo muda")
 comum = yaml.safe_load(ler(RAIZ / "inventories" / "_common" / "all.yml")) or {}
 orca_def = yaml.safe_load(ler(RAIZ / "inventories" / "prod" / "group_vars" / "orca" / "10-defaults.yml")) or {}
 checar(bool(comum.get("vision_orca_arquivos_locais"))

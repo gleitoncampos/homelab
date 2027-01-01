@@ -8,14 +8,15 @@ terminal:
   backend: "local"
 approvals:
   mode: "smart"
-# Todas as interfaces do container: só o Traefik (traefik_public) chega na porta.
+# Todas as interfaces do container: o Traefik chega pela traefik_hermes.
 webapp:
   enabled: true
   host: "0.0.0.0"
   port: 9120  # a mesma do router do Traefik no compose
   public_url: "https://{{ fqdn_hermes }}"
 dashboard:
-  # Sub-redes reais da traefik_public, lidas pelo 14 com `docker network inspect`.
+  # Sub-redes reais da traefik_hermes (só Traefik e Hermes), lidas pelo 14 com
+  # `docker network inspect`.
   trusted_proxies:
 {% for rede in vision_traefik_subredes %}
     - "{{ rede }}"

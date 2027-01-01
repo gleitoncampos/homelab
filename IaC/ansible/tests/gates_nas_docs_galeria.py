@@ -67,7 +67,8 @@ checar(set(por_vmid) == {200, 201}, "nas_docs_cts: CTs 200 e 201")
 for v, c in por_vmid.items():
     checar(literais.get(v) == c.get("hostname"), f"CT {v}: hostname = o do main.tf")
 shares = {s["share"]: (c["vmid"], s) for c in cts for s in c.get("shares", [])}
-checar(set(shares) == {"paperless", "galeria", "triagem", "homelab-local"}, "shares: paperless, galeria, triagem, homelab-local")
+checar(set(shares) == {"paperless", "galeria", "triagem", "homelab-local", "vision-midia"},
+       "shares: paperless, galeria, triagem, homelab-local, vision-midia")
 checar(shares.get("paperless", (0,))[0] == 200, "paperless vai ao CT 200")
 checar(shares.get("galeria", (0,))[0] == 201 and shares.get("triagem", (0,))[0] == 201, "galeria e triagem vão ao CT 201")
 # Stack vision (plano de 25/12/2026): o Orca no Swarm lê e grava no mesmo share do
@@ -75,6 +76,18 @@ checar(shares.get("galeria", (0,))[0] == 201 and shares.get("triagem", (0,))[0] 
 hl = shares.get("homelab-local", (0, {}))
 checar(hl[0] == 201 and hl[1].get("user") == "homelab-local" and hl[1].get("segredo") == "homelab_local_smb_password"
        and hl[1].get("destino") == "/mnt/homelab-local", "homelab-local: CT 201, usuário do 00-omv-setup, em /mnt/homelab-local")
+# Sem leitura para outros uids do CT (como o 09): só o dono, uid padrão 1000.
+checar(hl[1].get("file_mode") == "0600" and hl[1].get("dir_mode") == "0700" and "uid" not in hl[1],
+       "homelab-local: uid 1000, 0600/0700")
+vm = shares.get("vision-midia", (0, {}))
+checar(vm[0] == 201 and vm[1].get("user") == "vision-midia" and vm[1].get("segredo") == "vision_midia_smb_password"
+       and vm[1].get("destino") == "/mnt/vision-midia" and vm[1].get("uid") == 10001
+       and vm[1].get("file_mode") == "0600" and vm[1].get("dir_mode") == "0700",
+       "vision-midia: CT 201, usuário próprio, uid do Muse (10001), 0600/0700, em /mnt/vision-midia")
+omv = ler("playbooks/00-omv-setup.yml")
+checar(re.search(r"- name: vision-midia\n\s+comment: .*\n\s+user: vision-midia\n", omv) is not None
+       and re.search(r"- name: vision-midia\n\s+segredo: vision_midia_smb_password\n", omv) is not None,
+       "00-omv-setup: share vision-midia só do usuário vision-midia")
 tri = shares.get("triagem", (0, {}))[1]
 checar(tri.get("ro") is True and tri.get("user") == "triagem-ro" and tri.get("segredo") == "triagem_ro_smb_password",
        "triagem: ro, usuário triagem-ro")
@@ -123,12 +136,25 @@ checar(len(mnt) == 1, "uma entrada de fstab (por share)")
 if mnt:
     mm = mnt[0]["ansible.posix.mount"]
     checar(str(mm.get("opts", "")).strip() ==
-           "{{ 'ro,' if item.1.ro else '' }}credentials=/root/.smb-{{ item.1.user }},uid=1000,gid=1000,"
-           "file_mode=0664,dir_mode=02775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev",
-           "fstab: opções exatas (ro no share só leitura, uid/gid 1000, dir_mode octal com 0, noauto, nofail, sem senha)")
+           "{{ 'ro,' if item.1.ro else '' }}credentials=/root/.smb-{{ item.1.user }},"
+           "uid={{ item.1.uid | default(1000) }},gid={{ item.1.uid | default(1000) }},"
+           "file_mode={{ item.1.file_mode | default('0664') }},dir_mode={{ item.1.dir_mode | default('02775') }},"
+           "iocharset=utf8,vers=3.0,noauto,nofail,_netdev",
+           "fstab: opções exatas (ro no share só leitura, uid/gid 1000 ou do share, modos do share ou 0664/02775, noauto, nofail, sem senha)")
     checar(mm.get("state") == "present" and mm.get("fstype") == "cifs"
            and mm.get("path") == "/mnt/nas-{{ item.1.share }}" and mm.get("src") == "//{{ nas_docs_host }}/{{ item.1.share }}",
            "fstab: cifs //host/<share> em /mnt/nas-<share>, só declarado")
+    checar(mnt[0].get("register") == "_fstab", "fstab: registrado em _fstab")
+
+# Opção nova num share montado: desmonta, a unit remonta e o CT reinicia.
+um = idx(lambda t: "umount /mnt/nas-{{ item.item.1.share }}" in str(modulo(t, "command") or ""))
+checar(len(um) == 1 and bool(mnt) and tasks.index(mnt[0]) < um[0]
+       and tasks[um[0]].get("loop") == "{{ _fstab.results }}" and tasks[um[0]].get("register") == "_desmontado"
+       and "item.changed" in str(tasks[um[0]].get("when")) and "_montado.results[_i].rc == 0" in str(tasks[um[0]].get("when")),
+       "desmonta só o share montado cuja entrada do fstab mudou")
+ini = idx(lambda t: (modulo(t, "systemd") or {}).get("state") == "started")
+checar(len(ini) == 1 and bool(um) and um[0] < ini[0] and "_desmontado.results[_i].changed" in str(tasks[ini[0]].get("when")),
+       "a unit monta de novo o share desmontado")
 
 imut = [t for t in tasks if (modulo(t, "file") or {}).get("attributes")]
 checar(len(imut) == 1 and "+i" in str(modulo(imut[0], "file")["attributes"]) and "item.rc != 0" in str(imut[0].get("when")),
@@ -173,6 +199,7 @@ checar(len(set_hk) == 1 and bool(ass_hk) and ass_hk[0] < set_hk[0], "hookscript:
 cur = idx(lambda t: "--current" in str(modulo(t, "command") or ""))
 rb = idx(lambda t: "pct reboot" in str(modulo(t, "command") or ""))
 checar(len(rb) == 1 and bool(cur) and cur[0] < rb[0], "reboot só depois de ler o --current")
+checar(len(rb) == 1 and "item.item.vmid in _remontados" in str(tasks[rb[0]].get("when")), "reboot também do CT com share remontado")
 sw = idx(lambda t: "Swarm.LocalNodeState" in str(modulo(t, "command") or ""))
 checar(bool(sw) and bool(rb) and rb[0] < sw[0], "espera o Swarm ativo no CT reiniciado antes do próximo nó")
 

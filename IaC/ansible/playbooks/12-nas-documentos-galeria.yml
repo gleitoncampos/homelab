@@ -33,6 +33,7 @@
           - galeria_smb_password
           - triagem_ro_smb_password
           - homelab_local_smb_password
+          - vision_midia_smb_password
 
   tasks:
     # Os nós não são cluster: o .conf de um CT só existe no nó dono.
@@ -134,21 +135,39 @@
       when: item.rc != 0
 
     # `noauto`: quem monta é a unit com retentativa. SEM automount (travaria o
-    # start do CT com o NAS mudo). uid/gid 1000 = USER das imagens; sem +100000
-    # porque o CT é privilegiado. `ro` no CIFS do share só leitura.
-    # dir_mode com o 0 na frente: sem ele, o kernel (7.0) lê 2775 como decimal
-    # e monta com 05327 (o dono perde a leitura do diretório).
+    # start do CT com o NAS mudo). uid/gid 1000 = USER das imagens (ou o `uid`
+    # do share); sem +100000 porque o CT é privilegiado. `ro` no CIFS do share
+    # só leitura. dir_mode com o 0 na frente: sem ele, o kernel (7.0) lê 2775
+    # como decimal e monta com 05327 (o dono perde a leitura do diretório).
     - name: Declarar cada share no fstab do nó
       ansible.posix.mount:
         src: "//{{ nas_docs_host }}/{{ item.1.share }}"
         path: "/mnt/nas-{{ item.1.share }}"
         fstype: cifs
         opts: >-
-          {{ 'ro,' if item.1.ro else '' }}credentials=/root/.smb-{{ item.1.user }},uid=1000,gid=1000,file_mode=0664,dir_mode=02775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev
+          {{ 'ro,' if item.1.ro else '' }}credentials=/root/.smb-{{ item.1.user }},uid={{ item.1.uid | default(1000) }},gid={{ item.1.uid | default(1000) }},file_mode={{ item.1.file_mode | default('0664') }},dir_mode={{ item.1.dir_mode | default('02775') }},iocharset=utf8,vers=3.0,noauto,nofail,_netdev
         state: present
       loop: "{{ _meus | subelements('shares') }}"
       loop_control:
         label: "{{ item.1.share }}"
+      register: _fstab
+
+    # Opção nova num share já montado (ex.: modo mais fechado) só vale
+    # desmontando: o cifs não troca uid nem modo no remount. A unit abaixo
+    # monta de novo; o CT segura a montagem antiga até reiniciar (no fim).
+    - name: Desmontar o share montado cujas opções mudaram
+      ansible.builtin.command: "umount /mnt/nas-{{ item.item.1.share }}"
+      when: item.changed and _montado.results[_i].rc == 0 and not ansible_check_mode
+      changed_when: true
+      loop: "{{ _fstab.results }}"
+      loop_control:
+        label: "{{ item.item.1.share }}"
+        index_var: _i
+      register: _desmontado
+
+    - name: Guardar os CTs com share remontado
+      ansible.builtin.set_fact:
+        _remontados: "{{ _desmontado.results | selectattr('changed') | map(attribute='item.item.0.vmid') | list }}"
 
     - name: Instalar a unit que monta cada share com retentativa  # noqa: no-relative-paths
       ansible.builtin.template:
@@ -184,7 +203,8 @@
       loop: "{{ _montado.results }}"
       loop_control:
         label: "{{ item.item.1.share }}"
-      when: item.rc != 0 and not ansible_check_mode
+        index_var: _i
+      when: (item.rc != 0 or _desmontado.results[_i].changed) and not ansible_check_mode
 
     # Sem o share montado, o mpN entraria sobre o diretório vazio. A unit é
     # `simple` e volta antes de montar: espera aqui, com teto. Em --check nada
@@ -304,12 +324,14 @@
       check_mode: false
 
     # mpN PENDENTE (CT ligado quando o pct set rodou): sem o reboot, o share não
-    # existe no CT. Só dispara na 1ª vez. ⚠️ O CT é nó do Swarm: no reboot as
+    # existe no CT. Share remontado (opção nova): o CT ainda vê a montagem
+    # antiga. Só dispara nesses casos. ⚠️ O CT é nó do Swarm: no reboot as
     # réplicas dele sobem em outro nó.
-    - name: Reiniciar o CT para os mpN pendentes valerem
+    - name: Reiniciar o CT para os mpN pendentes e os shares remontados valerem
       ansible.builtin.command: "pct reboot {{ item.item.vmid }}"
       when: >-
-        item.item.shares | map(attribute='mp')
+        item.item.vmid in _remontados
+        or item.item.shares | map(attribute='mp')
         | difference(item.stdout | regex_findall('(?m)^(mp\d+):')) | length > 0
       changed_when: true
       loop: "{{ _atual.results }}"

@@ -81,15 +81,22 @@ checar(tpl.exists(), "existe o template do bloco DOCKER-USER do UFW")
 if tpl.exists():
     from jinja2 import Environment, StrictUndefined
     bloco = Environment(undefined=StrictUndefined, trim_blocks=True).from_string(
-        tpl.read_text(encoding="utf-8")).render(mgmt_allowed_cidrs=["192.0.2.0/24", "198.51.100.0/24"])
+        tpl.read_text(encoding="utf-8")).render(mgmt_allowed_cidrs=["192.0.2.0/24", "198.51.100.0/24"],
+                                                   vision_vnc_cidrs=["100.64.0.0/10"])
     linhas = [l for l in bloco.splitlines() if l.startswith("-A DOCKER-USER")]
     ret = [i for i, l in enumerate(linhas) if l.endswith("-j RETURN")]
     drop = [i for i, l in enumerate(linhas) if l.endswith("-j DROP")]
     checar(bloco.lstrip().startswith("*filter") and bloco.rstrip().endswith("COMMIT"),
            "o bloco é *filter ... COMMIT")
     checar(":DOCKER-USER - [0:0]" in bloco, "o bloco declara a chain DOCKER-USER (reload a reconstrói)")
-    checar(len(ret) == 6 and len(drop) == 3, f"6 RETURN e 3 DROP com 2 faixas (veio {len(ret)}/{len(drop)})")
+    checar(len(ret) == 7 and len(drop) == 4, f"7 RETURN e 4 DROP com 2 faixas e 1 do VNC (veio {len(ret)}/{len(drop)})")
+    vnc = [l for l in linhas if "--dport 5900" in l]
+    checar(vnc == ['-A DOCKER-USER -s 100.64.0.0/10 -p tcp -m tcp --dport 5900 -m comment --comment "homelab: VNC do Muse 5900/tcp" -j RETURN',
+                   '-A DOCKER-USER -p tcp -m tcp --dport 5900 -m comment --comment "homelab: fecha 5900/tcp" -j DROP'],
+           "5900/tcp (VNC do Muse): RETURN só de vision_vnc_cidrs, depois DROP")
     checar(ret and drop and max(ret) < min(drop), "todo RETURN vem antes de todo DROP")
+checar("_drops | length == 4" in regras and "vision_vnc_cidrs | length" in regras,
+       "a conferência da chain conta o DROP e os RETURN do VNC")
 
 # 02-bootstrap-cluster: Portainer 2.39+ sem admin só aceita o
 # /api/users/admin/init com o X-Setup-Token que ele registra no log

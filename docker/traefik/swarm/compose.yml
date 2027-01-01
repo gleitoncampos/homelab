@@ -84,6 +84,11 @@ services:
         condition: any
     networks:
       - traefik_public
+      # Só Traefik e Hermes (stack vision): o trusted_proxies do Hermes confia
+      # só nesta sub-rede. Criada pelo 02.
+      - traefik_hermes
 networks:
   traefik_public:
+    external: true
+  traefik_hermes:
     external: true

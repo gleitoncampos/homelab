@@ -4,9 +4,10 @@
 # os arquivos do Hermes no nó. Trava em tests/gates_vision.py.
 #
 # Escolhas de 01/01/2027:
-#   E5 — dado volumoso e ocioso (mídia do Muse) vai ao share homelab-local do
-#        NAS por bind; home do Orca, dados do Hermes e SQLite ficam em disco
-#        local (o CIFS do share não tem symlink, socket nem lock de SQLite).
+#   E5 — dado volumoso e ocioso (mídia do Muse) vai ao NAS por bind, no share
+#        vision-midia (só do uid do Muse); home do Orca, dados do Hermes e
+#        SQLite ficam em disco local (o CIFS não tem symlink, socket nem lock
+#        de SQLite).
 #   E6 — sem noVNC: só o sidecar x11vnc a 0 réplica, acessado por cliente VNC
 #        pela tailnet na 5900 do nó.
 #   E7 — Muse sem o sandbox do Chromium (MUSE4AI_NO_SANDBOX=1) sob cap_drop ALL.
@@ -64,7 +65,7 @@ services:
           memory: 4096M
       labels:
         - "traefik.enable=true"
-        - "traefik.docker.network=traefik_public"
+        - "traefik.swarm.network=traefik_public"
         - "traefik.http.routers.orca.rule=Host(\"${FQDN_ORCA}\")"
         - "traefik.http.routers.orca.entrypoints=websecure"
         - "traefik.http.services.orca.loadbalancer.server.port=6768"
@@ -86,7 +87,9 @@ services:
         target: /dev/shm
         tmpfs:
           size: 1073741824
-    networks: [traefik_public, vision_interna]
+    # traefik_hermes: overlay só do Traefik e do Hermes; o trusted_proxies da
+    # config confia só na sub-rede dela (o 14 a lê).
+    networks: [traefik_hermes, vision_interna]
     # s6-overlay exige PID 1 root e rebaixa os serviços para o usuário hermes:
     # só o mínimo para o chown do HERMES_HOME e a troca de usuário.
     cap_drop: [ALL]
@@ -100,7 +103,7 @@ services:
           memory: 3072M
       labels:
         - "traefik.enable=true"
-        - "traefik.docker.network=traefik_public"
+        - "traefik.swarm.network=traefik_hermes"
         - "traefik.http.routers.hermes.rule=Host(\"${FQDN_HERMES}\")"
         - "traefik.http.routers.hermes.entrypoints=websecure"
         - "traefik.http.services.hermes.loadbalancer.server.port=9120"
@@ -117,8 +120,8 @@ services:
     volumes:
       # Dados em disco local, 0700: SQLite e o vault.json em texto puro.
       - /srv/containers/vision/muse4ai/data:/home/muse4ai/.config/MuseStudio
-      # E5: mídia gerada vai ao share do NAS.
-      - /mnt/homelab-local/vision/muse4ai/media:/home/muse4ai/Pictures/Muse4AI
+      # E5: mídia gerada vai ao share vision-midia do NAS (uid 10001, 0600/0700).
+      - /mnt/vision-midia:/home/muse4ai/Pictures/Muse4AI
       # Socket do X (:99) partilhado com o muse4ai-vnc.
       - /srv/containers/vision/muse4ai/x11:/tmp/.X11-unix
       - type: tmpfs
@@ -149,14 +152,13 @@ services:
 
   muse4ai-proxy:
     image: ghcr.io/gleitoncampos/tinyproxy:1.7-r13@sha256:a4aacc33e2ef423d0d5504652caedc744b9b51680fa5d5b8be59d3df9449218e
-    # A imagem gera a config no start (/etc/tinyproxy): rootfs não é read_only.
+    # Config própria (files/vision/tinyproxy, gravada pelo 14): com o
+    # tinyproxy.conf presente a imagem não gera outra. Nega destino RFC1918,
+    # link-local e a faixa CGNAT da tailnet (Filter).
     environment:
-      PORT: "8888"
-      # Pool padrão das overlays do Swarm: só quem está na vision_interna alcança.
-      ALLOWED_NETWORKS: "10.0.0.0/8"
-      DISABLE_VIA_HEADER: "yes"
-      LOG_LEVEL: Warning
       TZ: "${TZ}"
+    volumes:
+      - /srv/containers/vision/muse4ai-proxy:/etc/tinyproxy:ro
     networks: [vision_interna, vision_saida]
     cap_drop: [ALL]
     deploy:
@@ -223,6 +225,8 @@ services:
 
 networks:
   traefik_public:
+    external: true
+  traefik_hermes:
     external: true
   socket_proxy_orca:
     external: true

@@ -122,6 +122,16 @@
         state: present
         attachable: true
 
+    # Só Traefik e Hermes (stack vision): o trusted_proxies do Hermes confia só
+    # nesta sub-rede, sem os outros serviços da traefik_public. Sem attachable:
+    # nenhum container avulso entra nela.
+    - name: Criar rede overlay traefik_hermes
+      community.docker.docker_network:
+        name: traefik_hermes
+        driver: overlay
+        state: present
+        attachable: false
+
     # Label da stack vision (Orca, Hermes, Muse): marca só os hosts com
     # `homelab_vision_node=true` na linha do inventário, sem hostname no
     # versionado. O nome do nó no Swarm é o hostname do host, não o nome do

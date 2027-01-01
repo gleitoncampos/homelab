@@ -1,0 +1,20 @@
+# Destinos que o proxy do Muse4AI recusa (ERE contra o host do pedido).
+# ⚠️ Vale para o host como veio no pedido: nome que resolve para IP interno
+# passa. Trava em tests/gates_vision.py.
+# RFC1918
+^10\.
+^172\.(1[6-9]|2[0-9]|3[01])\.
+^192\.168\.
+# Link-local
+^169\.254\.
+# CGNAT, faixa da tailnet do Tailscale
+^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.
+# IPv4 fora da forma canônica (inteiro, menos de 4 partes, octal, hexa): o
+# resolvedor aceita e o endereço escaparia das linhas acima.
+^[0-9]+$
+^[0-9]+\.[0-9]+$
+^[0-9]+\.[0-9]+\.[0-9]+$
+^([0-9]+\.)*0[0-9]+(\.[0-9]+)*$
+^([0-9a-fx]+\.)*0x[0-9a-f]*(\.[0-9a-fx]+)*$
+# IPv6 literal (link-local fe80::/10, ULA, ::ffff:<IPv4>): só ele tem `:`.
+:

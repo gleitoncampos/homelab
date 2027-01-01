@@ -561,6 +561,14 @@ hermes_porta: 9120
 vision_hermes_provedor: openrouter
 vision_hermes_modelo: TROCAR
 vision_hermes_webapp_usuario: TROCAR
+# Origens que alcançam o VNC do Muse (5900/tcp publicada em modo host, fora do
+# UFW) na chain DOCKER-USER (tasks/docker_user_rules.yml, rodada pelo 01).
+# Padrão: só a faixa da tailnet (CGNAT). ⚠️ Com o SNAT do tailscaled no firewall
+# (disable_snat '0' em _common/opnsense.yml) o peer chega com o IP do firewall,
+# não com o da faixa: com o padrão, o VNC fica fechado. Abrir é pôr o /32 do
+# firewall na VLAN do nó no 99-local.yml.
+vision_vnc_cidrs:
+  - 100.64.0.0/10
 # Arquivos ignorados pelo git que viram symlink para o share homelab-local no
 # clone do homelab dentro do home do Orca. Cópia de orca_arquivos_locais
 # (group_vars/orca, do CT antigo, que sai no PR 5); o gates-vision exige as

@@ -3,8 +3,11 @@
 # desligado, no nó com `homelab_vision_node=true` (o 02 põe a label
 # homelab.vision nele). Prepara os binds no nó, o clone do homelab do Orca com os
 # arquivos locais apontando para o share, a config e o .env do Hermes, e faz o
-# deploy pelo Portainer. Pré-requisitos: 02 (label), 07 (socket-proxy, rede
-# socket_proxy_orca) e o share homelab-local montado no nó.
+# deploy pelo Portainer. Pré-requisitos, nesta ordem: 02 (label, rede
+# traefik_hermes com o Traefik nela e sem a rota antiga do Hermes por @file:
+# rodar o 02 antes ou junto do 14), 07 (socket-proxy, rede socket_proxy_orca),
+# 12 (shares homelab-local e vision-midia montados no nó) e 01 (DOCKER-USER
+# com a 5900 do VNC só de vision_vnc_cidrs).
 # Gate: make gates-vision.
 - name: "14 - Deploy da stack vision"
   hosts: homelab_managers
@@ -12,6 +15,7 @@
   vars:
     vision_dir: /srv/containers/vision
     vision_nas: /mnt/homelab-local
+    vision_midia: /mnt/vision-midia
     vision_orca_home: "{{ vision_dir }}/orca/home"
     vision_orca_homelab: "{{ vision_orca_home }}/homelab"
     vision_hermes_data: "{{ vision_dir }}/hermes/data"
@@ -48,18 +52,21 @@
       ansible.builtin.assert:
         that:
           - _vision_nos | length == 1
+          - vision_hermes_provedor == 'openrouter'
           - vision_hermes_modelo != 'TROCAR'
           - vision_hermes_webapp_usuario != 'TROCAR'
         fail_msg: >-
           Precisa de exatamente um host do grupo homelab com homelab_vision_node=true
           (achados: {{ _vision_nos }}) e de vision_hermes_modelo e
-          vision_hermes_webapp_usuario no 99-local.yml.
+          vision_hermes_webapp_usuario no 99-local.yml. Provedor só openrouter:
+          a chave vai ao .env como OPENROUTER_API_KEY.
         quiet: true
       tags: [always]
   tasks:
-    # trusted_proxies do Hermes = sub-redes reais da traefik_public (o Traefik
-    # chega por ela), lidas aqui em vez de fixadas no repositório.
-    - name: Ler as sub-redes da rede do Traefik
+    # trusted_proxies do Hermes = sub-redes reais da traefik_hermes (só o
+    # Traefik e o Hermes estão nela), lidas aqui em vez de fixadas no
+    # repositório. Sem a rede (02 não rodou), o inspect falha aqui.
+    - name: Ler as sub-redes da rede traefik_hermes
       ansible.builtin.command:
         argv:
           - docker
@@ -67,24 +74,24 @@
           - inspect
           - --format
           - '{{ "{{" }}range .IPAM.Config{{ "}}" }}{{ "{{" }}.Subnet{{ "}}" }} {{ "{{" }}end{{ "}}" }}'
-          - "{{ swarm_network_name }}"
+          - traefik_hermes
       register: _vision_traefik_rede
       changed_when: false
       check_mode: false
 
-    - name: Guardar as sub-redes do Traefik
+    - name: Guardar as sub-redes da traefik_hermes
       ansible.builtin.set_fact:
         vision_traefik_subredes: "{{ _vision_traefik_rede.stdout.split() }}"
 
-    - name: Exigir ao menos uma sub-rede do Traefik
+    - name: Exigir ao menos uma sub-rede na traefik_hermes
       ansible.builtin.assert:
         that:
           - vision_traefik_subredes | length > 0
-        fail_msg: "{{ swarm_network_name }} sem sub-rede no IPAM: trusted_proxies ficaria vazio."
+        fail_msg: "traefik_hermes sem sub-rede no IPAM: trusted_proxies ficaria vazio."
         quiet: true
 
     # findmnt lê só o mountinfo, sem stat: não trava em CIFS pendurado.
-    - name: Ler o fstype do share homelab-local no nó da vision
+    - name: Ler o fstype dos shares homelab-local e vision-midia no nó da vision
       delegate_to: "{{ _vision_nos | first }}"
       ansible.builtin.command:
         argv:
@@ -93,22 +100,28 @@
           - -o
           - FSTYPE
           - --mountpoint
-          - "{{ vision_nas }}"
+          - "{{ item }}"
+      loop:
+        - "{{ vision_nas }}"
+        - "{{ vision_midia }}"
       register: _vision_nas
       changed_when: false
       failed_when: false
       check_mode: false
 
-    - name: Exigir o share homelab-local montado do NAS
+    - name: Exigir os shares homelab-local e vision-midia montados do NAS
       ansible.builtin.assert:
         that:
-          - _vision_nas.rc == 0
-          - _vision_nas.stdout | trim in ['cifs', 'smb3']
+          - item.rc == 0
+          - item.stdout | trim in ['cifs', 'smb3']
         fail_msg: >-
-          {{ vision_nas }} no nó da vision não é o share do NAS (rc={{ _vision_nas.rc }},
-          fstype='{{ _vision_nas.stdout | trim }}'): sem ele a mídia do Muse e os
-          arquivos locais do Orca cairiam no disco do CT.
+          {{ item.item }} no nó da vision não é o share do NAS (rc={{ item.rc }},
+          fstype='{{ item.stdout | trim }}'): sem ele a mídia do Muse ou os
+          arquivos locais do Orca cairiam no disco do CT. Rode o 12.
         quiet: true
+      loop: "{{ _vision_nas.results }}"
+      loop_control:
+        label: "{{ item.item }}"
 
     # uid:gid de cada imagem: Orca e OpenBot 1000, Hermes 10000 (useradd da
     # imagem upstream), Muse4AI 10001.
@@ -139,15 +152,6 @@
         - muse4ai/data
         - muse4ai/x11
 
-    # E5: só a mídia vai ao share (CIFS sem mfsymlinks: nada de symlink nem
-    # permissão fina aqui).
-    - name: Criar a pasta vision no share homelab-local
-      delegate_to: "{{ _vision_nos | first }}"
-      ansible.builtin.file:
-        path: "{{ vision_nas }}/vision/muse4ai/media"
-        state: directory
-        mode: "0775"
-
     # Clone do homelab que o Orca usa (HOMELAB_DIR); update false: quem atualiza
     # é o próprio Orca, com git pull.
     - name: Clonar o homelab na home do Orca
@@ -166,6 +170,7 @@
         owner: "1000"
         group: "1000"
         recurse: true
+        follow: false
 
     # Pastas ignoradas pelo git inteiras não vêm no clone.
     - name: Criar as pastas dos arquivos locais no clone
@@ -198,6 +203,7 @@
         owner: "10000"
         group: "10000"
         mode: "0600"
+      register: _vision_hermes_cfg
 
     - name: Gravar os segredos do Hermes (hermes/data/.env)
       delegate_to: "{{ _vision_nos | first }}"
@@ -207,14 +213,15 @@
         group: "10000"
         mode: "0600"
         content: |
-          OPENROUTER_API_KEY={{ hermes_api_key }}
+          OPENROUTER_API_KEY='{{ hermes_api_key }}'
           HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH='{{ hermes_webapp_senha_hash }}'
           HERMES_DASHBOARD_BASIC_AUTH_SECRET='{{ hermes_webapp_segredo }}'
           {% if vision_muse4ai_api_key is defined %}
-          MUSE4AI_API_KEY={{ vision_muse4ai_api_key }}
+          MUSE4AI_API_KEY='{{ vision_muse4ai_api_key }}'
           {% endif %}
       no_log: true
       diff: false
+      register: _vision_hermes_env
 
     - name: Entregar a skill do Orca ao Hermes  # noqa: no-relative-paths
       delegate_to: "{{ _vision_nos | first }}"
@@ -225,6 +232,20 @@
         group: "10000"
         mode: "0644"
         directory_mode: "0755"
+      register: _vision_hermes_skill
+
+    # Config do proxy de saída do Muse (Filter de destino interno). Sem
+    # segredo: root, 0644, montada só leitura em /etc/tinyproxy.
+    - name: Gravar a config do muse4ai-proxy (tinyproxy.conf e filter)  # noqa: no-relative-paths
+      delegate_to: "{{ _vision_nos | first }}"
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/vision/tinyproxy/"
+        dest: "{{ vision_dir }}/muse4ai-proxy/"
+        owner: root
+        group: root
+        mode: "0644"
+        directory_mode: "0755"
+      register: _vision_proxy_cfg
 
     # Opcional: a chave só existe depois de gerada na UI do Muse (via VNC).
     - name: Criar a pasta da chave do Muse na home do Orca
@@ -277,3 +298,16 @@
         portainer_url: "http://localhost:9000"
         portainer_endpoint_id: "{{ endpoint_id }}"
       no_log: true
+
+    # O redeploy não reinicia serviço cuja definição não mudou: config, .env,
+    # skill ou filter novos só valem reiniciando.
+    - name: Reiniciar o Hermes e o muse4ai-proxy com arquivo novo
+      ansible.builtin.command:
+        argv: [docker, service, update, --force, --detach, "vision_{{ item.svc }}"]
+      loop:
+        - { svc: hermes, mudou: "{{ _vision_hermes_cfg is changed or _vision_hermes_env is changed or _vision_hermes_skill is changed }}" }
+        - { svc: muse4ai-proxy, mudou: "{{ _vision_proxy_cfg is changed }}" }
+      loop_control:
+        label: "{{ item.svc }}"
+      when: item.mudou | bool and not ansible_check_mode
+      changed_when: true
