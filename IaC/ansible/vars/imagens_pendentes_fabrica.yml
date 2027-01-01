@@ -17,12 +17,6 @@
 # linha em branco nem comentário no meio: o regex do Renovate para na
 # primeira linha que não é item.
 imagens_pendentes_fabrica:
-  # docker/traefik/swarm/compose.yml (02)
-  - traefik:v3.6
-  # docker/portainer/swarm/compose.yml (02)
-  - portainer/agent:2.39.5
-  - portainer/portainer-ce:2.39.5
-  - registry.k8s.io/pause:3.10
   # docker/monitoring/swarm/compose.yml (03)
   - quay.io/prometheus/prometheus:v3.13.2
   - quay.io/prometheus/node-exporter:v1.9.1
