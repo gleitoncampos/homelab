@@ -373,6 +373,8 @@
 - name: "14 - CT da mídia: base, Docker, Agent e observabilidade"
   hosts: midia
   become: true
+  # Sem gather implícito: o play do nó pode ter acabado de reiniciar o CT.
+  gather_facts: false
   vars:
     # Nós do Swarm (Traefik, Prometheus, Portainer central) e o hulk (node do
     # Tdarr). Sem IP no repo: sai do inventário.
@@ -412,6 +414,16 @@
       - media/musica
       - tdarr-cache
   pre_tasks:
+    # O play do nó reinicia o CT quando mp0/devN ficou pendente.
+    - name: Esperar o CT voltar do reboot
+      ansible.builtin.wait_for_connection:
+        timeout: 600
+      tags: [always]
+
+    - name: Coletar os fatos do CT
+      ansible.builtin.setup:
+      tags: [always]
+
     - name: Exigir hostname e VMID reais do CT (99-local.yml)
       ansible.builtin.assert:
         that:
@@ -987,7 +999,7 @@
 # ------------------------------------------------------------ órfãos --
 # O Portainer 2.39.5 ignora o `prune` no redeploy standalone: serviço que saiu
 # do compose seguiria rodando. Aqui, depois do deploy, sai todo container do
-# projeto cujo serviço não está mais no compose do checkout. Volume e dado em
+# projeto cujo serviço não está mais no compose do ref remoto. Volume e dado em
 # /srv/containers e /data não são tocados.
 - name: "14 - CT da mídia: remover containers órfãos das stacks"
   hosts: midia
@@ -995,10 +1007,26 @@
   gather_facts: false
   tags: [midia-observ, midia-download, midia-arr, midia-jellyfin, midia-musica, midia-tdarr]
   tasks:
+    # Mesma fonte do deploy: o Portainer clona a ponta de github_repo_branch,
+    # não o checkout local (atrás do remoto, o serviço novo seria removido).
+    # SHA do FETCH_HEAD no mesmo shell, como no portainer_stack.yml.
+    - name: Ler o compose de cada stack no ref remoto  # noqa: command-instead-of-module
+      ansible.builtin.shell: >-
+        git -C {{ playbook_dir | quote }} fetch --quiet {{ github_repo_url | quote }} {{ github_repo_branch | quote }}
+        && sha=$(git -C {{ playbook_dir | quote }} rev-parse FETCH_HEAD)
+        && git -C {{ playbook_dir | quote }} show "$sha":{{ ('docker/_catalog/' ~ item ~ '/standalone/compose.yml') | quote }}
+      loop: "{{ midia_stacks }}"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: false
+      check_mode: false
+      register: _compose_remoto
+
     - name: Remover do CT o serviço que saiu do compose da stack
       ansible.builtin.shell: |
         set -o pipefail
-        docker ps -aq --filter "label=com.docker.compose.project={{ item }}" | while read -r id; do
+        docker ps -aq --filter "label=com.docker.compose.project={{ item.item }}" | while read -r id; do
           svc=$(docker inspect -f '{% raw %}{{ index .Config.Labels "com.docker.compose.service" }}{% endraw %}' "$id")
           case " {{ _servicos | join(' ') }} " in
             *" $svc "*) ;;
@@ -1008,9 +1036,9 @@
       args:
         executable: /bin/bash
       vars:
-        _servicos: >-
-          {{ (lookup('ansible.builtin.file', playbook_dir ~ '/../../../docker/_catalog/' ~ item ~ '/standalone/compose.yml')
-              | from_yaml).services | list }}
-      loop: "{{ midia_stacks }}"
+        _servicos: "{{ (item.stdout | from_yaml).services | list }}"
+      loop: "{{ _compose_remoto.results }}"
+      loop_control:
+        label: "{{ item.item }}"
       register: _orfaos
       changed_when: _orfaos.stdout | length > 0

@@ -154,8 +154,15 @@ if len(plays) == 4:
     orf = plays[3]
     checar(set(orf.get("tags") or []) == set(STACKS), "órfãos rodam com a tag de qualquer stack")
     sh = [t for t in orf.get("tasks") or [] if modulo(t, "shell")]
-    checar(len(sh) == 1 and "docker rm -f" in str(sh[0]) and sh[0].get("loop") == "{{ midia_stacks }}",
-           "órfãos: docker rm -f do serviço fora do compose, em todas as stacks")
+    ct = plays[1]
+    rem = [t for t in sh if "git" in str(modulo(t, "shell"))]
+    checar(len(rem) == 1 and "github_repo_branch" in str(modulo(rem[0], "shell")) and rem[0].get("loop") == "{{ midia_stacks }}",
+           "órfãos: compose lido no ref remoto (o que o Portainer implanta), não no checkout")
+    rm = [t for t in sh if "docker rm -f" in str(modulo(t, "shell"))]
+    checar(len(rm) == 1 and rm[0].get("loop") == "{{ _compose_remoto.results }}",
+           "órfãos: docker rm -f do serviço fora do compose remoto, em todas as stacks")
+    checar(ct.get("gather_facts") is False and "wait_for_connection" in str(ct.get("pre_tasks")),
+           "play do CT espera o reboot antes dos fatos")
     ct = plays[1]
     dup = [t for t in ct.get("tasks") or [] if modulo(t, "blockinfile")]
     checar(len(dup) == 1 and "ufw-docker-user.rules.j2" in str(dup[0]), "DOCKER-USER pelo template da mídia")
