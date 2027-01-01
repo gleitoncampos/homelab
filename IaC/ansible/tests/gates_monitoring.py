@@ -464,6 +464,42 @@ if all(_portainer_tasks) and shutil.which("ansible-playbook"):
 elif not shutil.which("ansible-playbook"):
     checar(not os.environ.get("CI"), "ansible-playbook disponível para testar pré-voo (obrigatório no CI)")
 
+# Troca de modo do Alloy (replicated para global): o Swarm recusa com "service
+# mode change is not allowed"; o 03 remove o serviço antigo antes do deploy, e
+# só quando ele ainda é replicated. Roda as tasks reais com um `docker` falso.
+_i_alloy_le = _idx("Ler o modo atual do serviço do Alloy")
+_i_alloy_rm = _idx("Remover o Alloy replicated")
+checar(None not in (_i_alloy_le, _i_alloy_rm, _i_deploy) and _i_alloy_le < _i_alloy_rm < _i_deploy,
+       "03 lê o modo e remove o Alloy replicated antes do deploy")
+if None not in (_i_alloy_le, _i_alloy_rm) and shutil.which("ansible-playbook"):
+    def _alloy_exec(modo, rc_inspect=0, check=False):
+        with tempfile.TemporaryDirectory() as d:
+            pasta = Path(d)
+            chamadas = pasta / "chamadas"
+            docker = pasta / "docker"
+            docker.write_text("#!/bin/sh\n"
+                              f"echo \"$*\" >> {chamadas}\n"
+                              f"[ \"$2\" = inspect ] && {{ echo {modo}; exit {rc_inspect}; }}\n"
+                              "exit 0\n", encoding="utf-8")
+            docker.chmod(0o755)
+            tarefas = copy.deepcopy([_tarefas[_i_alloy_le], _tarefas[_i_alloy_rm]])
+            jogo = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": tarefas}]
+            play = pasta / "jogo.yml"
+            play.write_text(yaml.safe_dump(jogo, allow_unicode=True), encoding="utf-8")
+            env = dict(os.environ, ANSIBLE_CONFIG=str(pasta / "inexistente.cfg"), ANSIBLE_NOCOLOR="1",
+                       PATH=str(pasta) + os.pathsep + os.environ.get("PATH", ""))
+            args = ["ansible-playbook", "-i", "localhost,", str(play)] + (["--check"] if check else [])
+            r = subprocess.run(args, capture_output=True, text=True, cwd=pasta, env=env)
+            linhas = chamadas.read_text().splitlines() if chamadas.exists() else []
+            return r.returncode, [l for l in linhas if l.startswith("service rm")]
+
+    checar(_alloy_exec("replicated") == (0, ["service rm monitoring_alloy"]), "Alloy replicated é removido")
+    checar(_alloy_exec("global") == (0, []), "Alloy já global não é removido (idempotente)")
+    checar(_alloy_exec("", rc_inspect=1) == (0, []), "Alloy ausente não é removido nem falha")
+    checar(_alloy_exec("replicated", check=True) == (0, []), "--check não remove o Alloy")
+elif not shutil.which("ansible-playbook"):
+    checar(not os.environ.get("CI"), "ansible-playbook disponível para testar a troca de modo do Alloy (obrigatório no CI)")
+
 if falhas:
     sys.exit(f"\n✗ gates-monitoring: {len(falhas)} falha(s)")
 print("\n✓ gates-monitoring")

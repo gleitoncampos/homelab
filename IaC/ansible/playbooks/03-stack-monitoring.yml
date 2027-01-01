@@ -227,6 +227,26 @@
       no_log: true
       register: ntfy_servidor
 
+    # O Swarm não troca o modo de um serviço existente: com o `monitoring_alloy`
+    # ainda `replicated`, o deploy do compose (agora `mode: global`) falha com
+    # "service mode change is not allowed". Remover o serviço antigo deixa o
+    # deploy recriá-lo global. Custo: alguns segundos sem coleta de log no Loki,
+    # só na primeira rodada depois da troca; já global, nada é removido.
+    - name: Ler o modo atual do serviço do Alloy
+      ansible.builtin.command: >-
+        docker service inspect --format
+        '{{ "{{" }}if .Spec.Mode.Global{{ "}}" }}global{{ "{{" }}else{{ "}}" }}replicated{{ "{{" }}end{{ "}}" }}'
+        monitoring_alloy
+      register: alloy_modo
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Remover o Alloy replicated para o deploy recriá-lo global
+      when: alloy_modo.stdout | trim == "replicated"
+      ansible.builtin.command: docker service rm monitoring_alloy
+      changed_when: true
+
     - name: Fazer Login na API do Portainer
       when: not ansible_check_mode
       ansible.builtin.include_tasks: "../tasks/portainer_login.yml"
