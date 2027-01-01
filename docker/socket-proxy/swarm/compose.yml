@@ -7,17 +7,19 @@
 # Imagem da fábrica (homelab-images) por tag e digest, assinada pela cadeia.
 x-endurecido: &endurecido
   image: ghcr.io/gleitoncampos/docker-socket-proxy:v0.5.0-r13@sha256:837fc4c11ab9ad39dc0a3b04ea7300533837811c8f81341df26bea25d2e00ca3
-  volumes:
-    - /var/run/docker.sock:/var/run/docker.sock:ro
   # O HAProxy roda como root (o socket é root:docker 0660 e o Swarm não aplica
   # group_add); sem capability, rootfs só leitura, escrita só nos tmpfs. Sem
-  # `security_opt`: o `docker stack deploy` descarta a chave.
+  # `security_opt` nem `tmpfs:`: o `docker stack deploy` descarta as duas
+  # chaves; o tmpfs vai em `volumes` (o entrypoint grava /tmp/haproxy.cfg).
+  volumes:
+    - /var/run/docker.sock:/var/run/docker.sock:ro
+    - type: tmpfs
+      target: /run
+    - type: tmpfs
+      target: /tmp
   read_only: true
   cap_drop:
     - ALL
-  tmpfs:
-    - /run
-    - /tmp
 
 services:
   ro:
