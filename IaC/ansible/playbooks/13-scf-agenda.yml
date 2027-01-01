@@ -327,7 +327,7 @@
     # mpN PENDENTE (CT ligado quando o pct set rodou): sem o reboot, o share não
     # existe no CT. Só dispara na 1ª vez, e nunca na janela da agenda (hora do nó).
     - name: Reiniciar o CT para os mpN pendentes valerem
-      # `_atual is defined`: o `always` da janela está neste bloco, e com uma
+      # `_atual.stdout is defined`: o `always` da janela está neste bloco, e com uma
       # tag de fora do play o pct config acima não roda.
       when: >-
         _atual.stdout is defined and
