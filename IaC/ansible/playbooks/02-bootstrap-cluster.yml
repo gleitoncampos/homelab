@@ -283,6 +283,21 @@
       retries: 12
       delay: 5
 
+    - name: Subir a Stack do socket-proxy via Portainer (create-or-update)
+      ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
+      vars:
+        stack_name: "socket-proxy"
+        stack_repo_url: "{{ github_repo_url }}"
+        stack_repo_ref: "{{ github_repo_branch }}"
+        stack_compose_path: "docker/socket-proxy/swarm/compose.yml"
+        # Sem segredo; o portainer_stack.yml exige lista não vazia.
+        stack_env:
+          - name: "TZ"
+            value: "{{ timezone }}"
+        portainer_endpoint_id: "{{ endpoint_id }}"
+      # Sem segredo no stack_env; no_log segue o padrão (as tasks levam o JWT).
+      no_log: true
+
     - name: Exibir confirmação do Bootstrap de Infraestrutura
       ansible.builtin.debug:
         msg: "🚀 Bootstrap de Infraestrutura concluído com sucesso! Cluster Swarm ativo (Manager + Workers) + Portainer + Traefik online e prontos!"
