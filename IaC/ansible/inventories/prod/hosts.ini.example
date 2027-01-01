@@ -2,7 +2,7 @@
 node1 ansible_host=<IP-DO-MANAGER> ansible_user=nuvidio
 
 [homelab_workers]
-node2 ansible_host=<IP-DO-WORKER-1> ansible_user=nuvidio
+node2 ansible_host=<IP-DO-WORKER-1> ansible_user=nuvidio homelab_vision_node=true
 
 [opnsense]
 # opnsense ansible_host=<IP-DA-OPNSENSE> ansible_user=root

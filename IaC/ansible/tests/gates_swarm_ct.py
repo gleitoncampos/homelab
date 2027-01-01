@@ -17,6 +17,8 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[2]
 MAIN = (RAIZ / "terraform" / "proxmox" / "main.tf").read_text(encoding="utf-8")
 PB = (RAIZ / "ansible" / "playbooks" / "00-proxmox-setup.yml").read_text(encoding="utf-8")
+PLAY02 = (RAIZ / "ansible" / "playbooks" / "02-bootstrap-cluster.yml").read_text(encoding="utf-8")
+HOSTS_EXEMPLO = (RAIZ / "ansible" / "inventories" / "prod" / "hosts.ini.example").read_text(encoding="utf-8")
 falhas = []
 
 
@@ -88,6 +90,14 @@ checar("aclmod / -user" in TOKEN and "aclmod / -token" in TOKEN,
 # o IPVS recebia e a resposta não saía (13/10/2026, timeout em 80/443).
 checar(re.search(r"^\s*net\.ipv4\.ip_forward\s*=\s*1\s*$", PB, re.M) is not None,
        "00-proxmox-setup liga net.ipv4.ip_forward=1 no host")
+
+# Label homelab.vision (stack vision, plano de 25/12/2026): o 02 marca só os nós com
+# `homelab_vision_node=true` na linha do host do inventário, sem hostname no versionado.
+checar("community.docker.docker_node" in PLAY02 and "homelab.vision" in PLAY02,
+       "02 aplica a label homelab.vision com docker_node")
+checar("homelab_vision_node | default(false)" in PLAY02,
+       "label só nos hosts com homelab_vision_node (sem hostname no versionado)")
+checar("homelab_vision_node=true" in HOSTS_EXEMPLO, "hosts.ini.example documenta homelab_vision_node")
 
 if falhas:
     sys.exit(f"\n✗ gates-swarm-ct: {len(falhas)} falha(s)")

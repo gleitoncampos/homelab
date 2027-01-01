@@ -122,6 +122,27 @@
         state: present
         attachable: true
 
+    # Label da stack vision (Orca, Hermes, Muse): marca só os hosts com
+    # `homelab_vision_node=true` na linha do inventário, sem hostname no
+    # versionado. O nome do nó no Swarm é o hostname do host, não o nome do
+    # inventário: os facts vêm do próprio host, mesmo com --limit no manager.
+    - name: Coletar o hostname dos nós da stack vision
+      ansible.builtin.setup:
+        gather_subset: [min]
+      delegate_to: "{{ item }}"
+      delegate_facts: true
+      loop: "{{ groups['homelab'] }}"
+      when: hostvars[item].homelab_vision_node | default(false) | bool
+
+    - name: Aplicar a label homelab.vision nos nós da stack vision
+      community.docker.docker_node:
+        hostname: "{{ hostvars[item].ansible_hostname }}"
+        labels:
+          homelab.vision: "true"
+        labels_state: merge
+      loop: "{{ groups['homelab'] }}"
+      when: hostvars[item].homelab_vision_node | default(false) | bool
+
     - name: Criar diretório do manifest do Portainer no nó Manager
       ansible.builtin.file:
         path: "{{ stack_manifest_dir }}/portainer"
