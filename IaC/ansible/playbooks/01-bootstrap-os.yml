@@ -158,6 +158,7 @@
           - docker_prune_idade_minima | default('24h') is match('^[1-9][0-9]*h$')
         fail_msg: "docker_prune_idade_minima precisa ser horas inteiras >= 1 (ex.: 24h), achado: {{ docker_prune_idade_minima | default('24h') }}"
         quiet: true
+      tags: [docker_prune]
 
     - name: Instalar o serviço de limpeza do Docker (build cache e imagens dangling)
       ansible.builtin.copy:
@@ -176,6 +177,7 @@
         owner: root
         group: root
         mode: '0644'
+      tags: [docker_prune]
 
     - name: Agendar a limpeza do Docker (diária)
       ansible.builtin.copy:
@@ -195,6 +197,7 @@
         owner: root
         group: root
         mode: '0644'
+      tags: [docker_prune]
 
     # Fora do --check: lá o copy acima é só simulado e o systemd falharia em
     # "Could not find the requested service" (mesmo motivo do timer de trim
@@ -206,6 +209,7 @@
         state: started
         enabled: true
         daemon_reload: true
+      tags: [docker_prune]
 
     # O journal do systemd não tem teto por padrão: ele usa até 10% do disco.
     # Medido neste nó, 2,7 GB — encostado no teto de um disco de 32 GB. Reiniciar
