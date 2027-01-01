@@ -151,6 +151,31 @@
         group: root
         mode: "0755"
 
+    # Portainer e Traefik da fábrica rodam como 65532 e quem acerta o dono do
+    # /data é o 01. Sem ele o Portainer entra em crash loop ("permission
+    # denied" no portainer.db) e a gerência fica fora: parar antes de trocar.
+    - name: Ler o dono dos dados do Portainer e do Traefik
+      ansible.builtin.stat:
+        path: "{{ containers_base_dir }}/{{ item }}"
+      register: dono_dados
+      loop:
+        - portainer
+        - traefik/data
+        - traefik/data/acme.json
+
+    # O acme.json não existe em host novo: o Traefik o cria no primeiro ACME.
+    - name: Exigir dados do Portainer e do Traefik com dono 65532
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists or item.item == 'traefik/data/acme.json'
+          - not item.stat.exists or item.stat.uid == 65532
+        fail_msg: >-
+          {{ containers_base_dir }}/{{ item.item }} não existe ou não é do uid
+          65532. Rode o 01-bootstrap-os.yml antes deste playbook.
+      loop: "{{ dono_dados.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
     # O docker_stack sobe a cópia do compose do disco do control node: aqui o
     # disco é a fonte certa (no portainer_stack.yml é o ref remoto). Vem antes
     # da cópia para o nó não receber compose com imagem recusada.
@@ -248,6 +273,20 @@
       loop_control:
         label: "{{ item.dest }}"
 
+    # O Traefik roda como 65532 no grupo docker do nó; o GID varia por host.
+    - name: Obter o GID do grupo docker
+      ansible.builtin.getent:
+        database: group
+        key: docker
+
+    - name: Recusar GID do grupo docker vazio
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.getent_group['docker'][1] | default('') | length > 0
+        fail_msg: >-
+          GID do grupo docker vazio no nó manager: o Traefik subiria sem acesso
+          ao socket e às rotas.
+
     - name: Subir a Stack do Traefik Ingress via Portainer (create-or-update)
       ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
       vars:
@@ -265,6 +304,8 @@
             value: "{{ cloudflare_api_token }}"
           - name: "ACME_CASERVER"
             value: "{{ acme_caserver }}"
+          - name: "DOCKER_GID"
+            value: "{{ ansible_facts.getent_group['docker'][1] }}"
         portainer_endpoint_id: "{{ endpoint_id }}"
       no_log: true
 
