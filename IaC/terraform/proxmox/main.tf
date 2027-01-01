@@ -892,21 +892,53 @@ resource "proxmox_virtual_environment_container" "hermes_node" {
 # Não crítico: vai para o nó secundário. Nasce da imagem OCI da fábrica
 # (`ghcr.io/gleitoncampos/scf-agenda`, systemd como PID 1, dockerd e cron),
 # baixada pelo próprio PVE (`oci-registry-pull`) para o storage de arquivos.
-# Trocar o digest RECRIA o CT (rootfs, logins do Claude e estado): o SO é
+# Trocar a tag RECRIA o CT (rootfs, logins do Claude e estado): o SO é
 # atualizado no lugar pelo 13-scf-agenda.yml (tag `atualizar`); imagem nova só
 # na troca de base.
+#
+# ⚠️ O provider e a API do PVE só aceitam `<repo>:<tag>`: o pull vai pela tag,
+# sem o digest, e o `terraform_data.scf_agenda_digest` confere no nó, antes de
+# o CT nascer, que o arquivo baixado é o do digest fixado. Digest novo com a
+# mesma tag não baixa de novo: a conferência falha e pede a tag nova.
 resource "proxmox_oci_image" "scf_agenda" {
   provider = proxmox.secondary
 
   node_name    = var.proxmox_node_secondary
   datastore_id = var.file_datastore_id
-  reference    = var.scf_agenda_imagem
+  reference    = replace(var.scf_agenda_imagem, "/@sha256:[0-9a-f]{64}$/", "")
+}
+
+# Conferência do digest depois do pull: roda `conferir-digest-oci.sh` no nó
+# secundário por ssh (mesmo usuário do provider). Divergência falha o apply e
+# o CT, que depende deste recurso, não é criado.
+resource "terraform_data" "scf_agenda_digest" {
+  triggers_replace = [proxmox_oci_image.scf_agenda.id, var.scf_agenda_imagem]
+
+  input = {
+    no     = regex("^https?://([^:/]+)", var.proxmox_api_url_secondary)[0]
+    volid  = proxmox_oci_image.scf_agenda.id
+    imagem = var.scf_agenda_imagem
+  }
+
+  provisioner "local-exec" {
+    command = "ssh -o BatchMode=yes \"$USUARIO@$NO\" bash -s -- \"$VOLID\" \"$IMAGEM\" < \"$SCRIPT\""
+    environment = {
+      USUARIO = var.proxmox_ssh_username
+      NO      = self.input.no
+      VOLID   = self.input.volid
+      IMAGEM  = self.input.imagem
+      SCRIPT  = "${path.module}/conferir-digest-oci.sh"
+    }
+  }
 }
 
 resource "proxmox_virtual_environment_container" "scf_agenda" {
   node_name = var.proxmox_node_secondary
   provider  = proxmox.secondary
   vm_id     = var.scf_agenda_vm_id
+
+  # Só nasce depois da conferência do digest da imagem.
+  depends_on = [terraform_data.scf_agenda_digest]
 
   unprivileged = true
 
