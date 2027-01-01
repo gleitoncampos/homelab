@@ -10,6 +10,24 @@
   vars_files:
     - "../../inventories/_common/opnsense.yml"
   pre_tasks:
+    # ⚠️ Primeira task, antes de qualquer outra: este play só roda no prod. O dev
+    # não tem OPNsense próprio, e o grupo [opnsense] do inventário dev alcança o
+    # firewall real — rodar com `-i inventories/dev/...` aplicaria no equipamento
+    # de produção. Sem `homelab_env` definido também recusa (falha fechada). A
+    # mensagem não referencia variável que possa estar indefinida: o Ansible
+    # renderiza fail_msg/success_msg antes de avaliar o `that`.
+    - name: Abortar fora do prod (dev não tem OPNsense próprio)
+      ansible.builtin.assert:
+        that:
+          - homelab_env is defined
+          - homelab_env == 'prod'
+        fail_msg: >-
+          Este play só roda no inventário prod. O dev não tem OPNsense próprio:
+          o grupo [opnsense] do inventário dev alcança o firewall real, e
+          aplicar por ele alteraria o equipamento de produção. Use
+          -i inventories/prod/hosts.ini.
+        success_msg: "Ambiente: prod"
+
     # Este play SUBSTITUI o /conf/config.xml inteiro e recarrega tudo. Se um
     # segredo faltar, o firewall receberia senha vazia e o acesso à GUI e a WAN
     # cairiam. Por isso a validação vem antes de qualquer escrita, e nenhuma
@@ -39,9 +57,10 @@
     # nada na saída do playbook denuncia a troca.
     #
     # ⚠️ Tirar o default do template NÃO fecha o buraco, e é aqui que a
-    # intuição erra. `10-defaults.yml` é VERSIONADO e sempre entrega um valor,
-    # então o StrictUndefined nunca dispara — sem `99-local.yml` o render sai
-    # limpo, com o nome de documentação. Só este assert vê a diferença.
+    # intuição erra. No prod, `10-defaults.yml` é VERSIONADO e sempre entrega um
+    # valor (no dev a variável não existe), então o StrictUndefined nunca
+    # dispara — sem `99-local.yml` o render sai limpo, com o nome de
+    # documentação. Só este assert vê a diferença.
     #
     # Recusa qualquer nome terminado em `.example` (RFC 2606), que é a marca
     # dos valores de documentação, do mesmo jeito que `validate_vault.yml`
@@ -59,7 +78,7 @@
           equipamento. Defina o nome real em
           inventories/{{ homelab_env | default('prod') }}/group_vars/network/99-local.yml
           (gitignorado). Ver 1.1.5 no roadmap.
-        success_msg: "Identidade: {{ opnsense_hostname }}"
+        success_msg: "Identidade: {{ opnsense_hostname | default('(indefinido)') }}"
 
     # A rota HOMELAB do Tailscale deriva o CIDR trocando o último octeto do
     # gateway por 0 (`opnsense_tailscale.subnets`): fora de /24 anunciaria a

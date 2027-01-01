@@ -28,8 +28,10 @@ Este documento descreve o que o repositório define. O estado em execução pode
 |---|---|---|---|
 | Traefik | ingress e certificados (Let's Encrypt, DNS-01 no Cloudflare) | `docker/traefik/swarm/compose.yml` | `02-bootstrap-cluster.yml` |
 | Portainer | gestão do Swarm e deploy a partir do Git | `docker/portainer/swarm/compose.yml` | `02-bootstrap-cluster.yml` |
+| socket-proxy | acesso filtrado ao socket do Docker, sem porta publicada | `docker/socket-proxy/swarm/compose.yml` | `02-bootstrap-cluster.yml` |
 | Monitoring | Prometheus, Grafana, Loki, Alloy, Alertmanager, ntfy, exporters | `docker/monitoring/swarm/compose.yml` | `03-stack-monitoring.yml` |
 | Securo | finanças pessoais | `docker/_catalog/securo/swarm/compose.yml` | `04-stack-management.yml` |
+| MeTube | fila de downloads do YouTube para o NAS | `docker/_catalog/metube/swarm/compose.yml` | `04-stack-management.yml` |
 | Cronicle | agendador de tarefas | `docker/_catalog/cronicle/swarm/compose.yml` | `05-stack-utilities.yml` |
 | Linkwarden | favoritos | `docker/_catalog/linkwarden/swarm/compose.yml` | `05-stack-utilities.yml` |
 | Stirling-PDF | ferramentas de PDF | `docker/_catalog/stirling-pdf/swarm/compose.yml` | `05-stack-utilities.yml` |

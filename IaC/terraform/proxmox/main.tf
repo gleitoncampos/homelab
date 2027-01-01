@@ -273,7 +273,7 @@ resource "proxmox_virtual_environment_container" "docker_swarm_node01" {
   }
 
   memory {
-    dedicated = 4096 # 4GB RAM (13/10/2026: aumentar quando a carga pedir)
+    dedicated = 6144 # 6GB RAM (30/12/2026: folga para paperless-ngx; plano D1)
     swap      = 2048 # 2GB Swap ZRAM
   }
 
@@ -321,9 +321,13 @@ resource "proxmox_virtual_environment_container" "docker_swarm_node01" {
   # ignore_changes porque o provider frequentemente reporta um valor
   # derivado após import que não bate 1:1 com o que foi digitado aqui,
   # gerando diff perpétuo sem nenhuma mudança real no CT.
+  #
+  # O share paperless do NAS entra como bind mount (mp0) e o hookscript que
+  # espera por ele no pre-start, os dois pelo Ansible (12-nas-documentos-
+  # galeria.yml), pelo mesmo motivo do CT 201: sem ignorar, o plan os tiraria.
   lifecycle {
     prevent_destroy = true
-    ignore_changes  = [operating_system, features] # features: keyctl é do Ansible
+    ignore_changes  = [operating_system, features, mount_point, hook_script_file_id] # features: keyctl é do Ansible
   }
 }
 
@@ -532,13 +536,19 @@ resource "proxmox_virtual_environment_container" "docker_swarm_node02" {
     }
   }
 
+  # 30/12/2026: Noodle Gallery (servidor + ML) pede 4 cores. `cores = 4` = todos os
+  # núcleos do N100 (cpuset 0-3, sem pinning), como no CT 200; `limit = 3` deixa um
+  # núcleo de tempo para o host e os demais guests do nó (plano D1).
   cpu {
-    cores = 1 # decisão de 13/10/2026: aumentar quando a carga pedir
+    cores = 4
+    limit = 3
   }
 
   memory {
-    dedicated = 4096 # 4GB RAM (13/10/2026: aumentar quando a carga pedir)
-    swap      = 2048 # 2GB Swap ZRAM
+    # 31/12/2026: 12 GB para a stack vision (Orca, Hermes, Muse; plano de 25/12) somada à
+    # Noodle Gallery (30/12/2026: pede 6 mínimo, 8 recomendado; plano D1). Limite, não reserva.
+    dedicated = 12288 # 12GB RAM
+    swap      = 2048  # 2GB Swap ZRAM
   }
 
   # SEM bloco `features`: em CT privilegiado o PVE só aceita QUALQUER feature
@@ -556,10 +566,13 @@ resource "proxmox_virtual_environment_container" "docker_swarm_node02" {
 
   disk {
     datastore_id = var.vm_datastore_id
-    # 32 e não 64 como o CT 200: o thin pool do nó secundário tem ~54 GB e
+    # 48 e não 64 como o CT 200: o thin pool do nó secundário tem ~54 GB e
     # hospeda também o CT 210 e a VM 300. Com 64 aqui eram 160 GB alocados
     # num pool de 54 (12/10/2026) — cheio, todos os guests do nó travam em I/O.
-    size = 32 # 32GB SSD Storage LVM-Thin
+    # 32 -> 48 em 30/12/2026 para as imagens da galeria (plano D1); o espaço real
+    # usado é o que pesa no thin pool: vigiar o alerta de disco do `local-lvm`.
+    # Disco de CT só cresce: voltar para 32 exige recriar o CT.
+    size = 48 # 48GB SSD Storage LVM-Thin
   }
 
   operating_system {
@@ -580,9 +593,14 @@ resource "proxmox_virtual_environment_container" "docker_swarm_node02" {
 
   # Mesmo caso do CT 200: só vale depois de
   #   terraform import proxmox_virtual_environment_container.docker_swarm_node02 <node>/201
+  #
+  # A fila do NAS entra como bind mount (mp0) e o hookscript que espera por ela
+  # no pre-start, os dois pelo Ansible (11-metube-nas.yml): o token não é
+  # root@pam e não cria bind mount nem hookscript. Sem ignorar, o plan tiraria
+  # os dois.
   lifecycle {
     prevent_destroy = true
-    ignore_changes  = [operating_system, features] # features: keyctl é do Ansible
+    ignore_changes  = [operating_system, features, mount_point, hook_script_file_id] # features: keyctl é do Ansible
   }
 }
 
@@ -867,5 +885,123 @@ resource "proxmox_virtual_environment_container" "hermes_node" {
   # não religa o CT que alguém desligou de propósito.
   lifecycle {
     ignore_changes = [started]
+  }
+}
+
+# ------------------------------------------------------------------------------
+# CT da agenda do segundo-cerebro-feeder (scf-agenda)
+# ------------------------------------------------------------------------------
+# Não crítico: vai para o nó secundário. Nasce da imagem OCI da fábrica
+# (`ghcr.io/gleitoncampos/scf-agenda`, systemd como PID 1, dockerd e cron),
+# baixada pelo próprio PVE (`oci-registry-pull`) para o storage de arquivos.
+# Trocar a tag RECRIA o CT (rootfs, logins do Claude e estado): o SO é
+# atualizado no lugar pelo 13-scf-agenda.yml (tag `atualizar`); imagem nova só
+# na troca de base.
+#
+# ⚠️ O provider e a API do PVE só aceitam `<repo>:<tag>`: o pull vai pela tag,
+# sem o digest, e o `terraform_data.scf_agenda_digest` confere no nó, antes de
+# o CT nascer, que o arquivo baixado é o do digest fixado. Digest novo com a
+# mesma tag não baixa de novo: a conferência falha e pede a tag nova.
+resource "proxmox_oci_image" "scf_agenda" {
+  provider = proxmox.secondary
+
+  node_name    = var.proxmox_node_secondary
+  datastore_id = var.file_datastore_id
+  reference    = replace(var.scf_agenda_imagem, "/@sha256:[0-9a-f]{64}$/", "")
+}
+
+# Conferência do digest depois do pull: roda `conferir-digest-oci.sh` no nó
+# secundário por ssh (mesmo usuário do provider). Divergência falha o apply e
+# o CT, que depende deste recurso, não é criado.
+resource "terraform_data" "scf_agenda_digest" {
+  triggers_replace = [proxmox_oci_image.scf_agenda.id, var.scf_agenda_imagem]
+
+  input = {
+    no     = regex("^https?://([^:/]+)", var.proxmox_api_url_secondary)[0]
+    volid  = proxmox_oci_image.scf_agenda.id
+    imagem = var.scf_agenda_imagem
+  }
+
+  provisioner "local-exec" {
+    command = "ssh -o BatchMode=yes \"$USUARIO@$NO\" bash -s -- \"$VOLID\" \"$IMAGEM\" < \"$SCRIPT\""
+    environment = {
+      USUARIO = var.proxmox_ssh_username
+      NO      = self.input.no
+      VOLID   = self.input.volid
+      IMAGEM  = self.input.imagem
+      SCRIPT  = "${path.module}/conferir-digest-oci.sh"
+    }
+  }
+}
+
+resource "proxmox_virtual_environment_container" "scf_agenda" {
+  node_name = var.proxmox_node_secondary
+  provider  = proxmox.secondary
+  vm_id     = var.scf_agenda_vm_id
+
+  # Só nasce depois da conferência do digest da imagem.
+  depends_on = [terraform_data.scf_agenda_digest]
+
+  unprivileged = true
+
+  initialization {
+    hostname = var.scf_agenda_hostname
+
+    ip_config {
+      ipv4 {
+        address = var.scf_agenda_node_ip
+        gateway = var.swarm_gateway
+      }
+    }
+
+    dns {
+      domain  = var.guest_search_domain
+      servers = [var.swarm_gateway]
+    }
+
+    user_account {
+      keys = [var.ssh_public_key]
+    }
+  }
+
+  cpu {
+    cores = var.scf_agenda_cores
+  }
+
+  memory {
+    dedicated = var.scf_agenda_memory
+    swap      = var.scf_agenda_swap
+  }
+
+  network_interface {
+    name    = "eth0"
+    bridge  = var.network_bridge
+    vlan_id = var.vlan_homelab
+  }
+
+  disk {
+    datastore_id = var.vm_datastore_id
+    size         = var.scf_agenda_disk_size
+  }
+
+  operating_system {
+    template_file_id = proxmox_oci_image.scf_agenda.id
+    type             = "debian"
+  }
+
+  started = true
+
+  # Mesma ordem/tempo de desligamento dos CTs do nó secundário (ver CT 210).
+  startup {
+    order      = 3
+    down_delay = 30
+  }
+
+  # mp0/mp1 e hookscript: do 13-scf-agenda.yml (shares do NAS montados no nó).
+  # features (nesting+keyctl, para o dockerd): do 00-proxmox-setup --tags
+  # docker_ct, como no CT do Orca. `started`: um apply não religa o CT que
+  # alguém desligou de propósito.
+  lifecycle {
+    ignore_changes = [mount_point, hook_script_file_id, features, started]
   }
 }

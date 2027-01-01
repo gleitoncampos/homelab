@@ -38,6 +38,36 @@ for nome, sv in servicos.items():
     cond = ((sv.get("deploy") or {}).get("restart_policy") or {}).get("condition", "any")
     checar(cond == "any", f"monitoring/{nome}: restart_policy.condition = any (veio {cond})")
 
+# Alloy em todo nó (plano de 25/12/2026, stack vision): o log dos containers do
+# worker só chega ao Loki com um Alloy ali. Portas em mode host: o syslog aponta
+# para o IP do manager, e em ingress o Swarm repartiria os pacotes entre os nós.
+import re  # noqa: E402
+
+alloy = servicos.get("alloy") or {}
+checar((alloy.get("deploy") or {}).get("mode") == "global", "alloy global")
+checar("node.role == manager" not in str((alloy.get("deploy") or {}).get("placement", "")),
+       "alloy sem constraint de manager")
+checar(bool(alloy.get("ports")) and all(isinstance(p, dict) and p.get("mode") == "host" for p in alloy["ports"]),
+       "1514/1515 em mode host")
+alloy_cfg = (REPO / "docker/monitoring/swarm/config.alloy").read_text(encoding="utf-8")
+_drop = re.search(r'loki\.process\s+"docker_logs"\s*\{.*?stage\.drop\s*\{[^}]*expression\s*=\s*"([^"]+)"', alloy_cfg, re.S)
+checar(_drop is not None, "loki.process docker_logs tem stage.drop com expression")
+if _drop:
+    # A expressão é RE2 (Go); as amostras só usam a parte comum com o `re`.
+    _expr = re.compile(_drop.group(1).replace("\\\\", "\\"))
+    for _linha in ("orca://pair?code=abc123",
+                   "Web client URL: http://h:6768/?pair=orca%3A%2F%2Fpair%3Fcode%3Dabc123",
+                   "ORCA://PAIR?CODE=abc123", "Pairing code: QX7-KP2", "pairing_code=QX7KP2",
+                   "http://h:6768/connect?code=abc123"):
+        checar(_expr.search(_linha) is not None, f"stage.drop descarta {_linha!r}")
+    for _linha in ("Orca server ready", "GET /health 200", "Bound endpoint: ws://0.0.0.0:6768"):
+        checar(_expr.search(_linha) is None, f"stage.drop mantém {_linha!r}")
+checar(re.search(r'loki\.source\.docker\s+"docker_logs"\s*\{[^}]*forward_to\s*=\s*\[loki\.process\.docker_logs\.receiver\]',
+                 alloy_cfg, re.S) is not None, "log de container passa pelo loki.process")
+play03 = (ANSIBLE / "playbooks/03-stack-monitoring.yml").read_text(encoding="utf-8")
+checar(re.search(r"hosts:\s*homelab_workers\b", play03) is not None and "config.alloy" in play03,
+       "03 entrega config.alloy também nos workers")
+
 boot = (ANSIBLE / "playbooks/01-bootstrap-os.yml").read_text(encoding="utf-8")
 checar("influxdb" not in boot, "01-bootstrap-os não cria diretório do influxdb")
 
@@ -171,6 +201,10 @@ def _alvos_validos(alvos, origem):
     checar({a.get("modulo") for a in alvos} <= _modulos, f"{origem}: todo módulo existe no blackbox.yml")
     checar({a.get("grupo") for a in alvos} <= _dash_grupos, f"{origem}: todo grupo é um dos do dashboard ({sorted(_dash_grupos)})")
     checar(_dash_nomes <= {a.get("nome") for a in alvos}, f"{origem}: tem os nomes que o dashboard compara ({sorted(_dash_nomes)})")
+    # Módulo sem TLS só para serviço do Swarm pela overlay, nunca para host de fora.
+    checar(all(re.fullmatch(r"http://[a-z0-9-]+_[a-z0-9_-]+:\d+(/\S*)?", a.get("alvo", ""))
+               for a in alvos if a.get("modulo") == "http_interno"),
+           f"{origem}: http_interno só com alvo http://<stack>_<serviço>:<porta>")
     nomes = [a.get("nome") for a in alvos]
     checar(len(nomes) == len(set(nomes)), f"{origem}: nome de alvo sem duplicata")
 
@@ -208,7 +242,11 @@ def _bind_local(v):
     return isinstance(origem, str) and origem.startswith("/srv/containers/")
 
 
+# Exceção única: o `alloy` é global, e o `03b` entrega o `config.alloy` nos
+# workers (check do Alloy em todo nó, no topo); `alloy/data` vem do `01`.
 for _nome, _svc in servicos.items():
+    if _nome == "alloy":
+        continue
     if any(_bind_local(v) for v in (_svc.get("volumes") or [])):
         checar("node.role == manager" in (((_svc.get("deploy") or {}).get("placement") or {}).get("constraints") or []),
                f"{_nome}: bind em /srv/containers (disco local, entregue só nos managers) exige node.role == manager")
@@ -293,7 +331,7 @@ if _local.exists():
 _prom_svc = servicos.get("prometheus") or {}
 _alertas_mount = "/srv/containers/prometheus/alertas:/etc/prometheus/alertas:ro"
 checar(_alertas_mount in (_prom_svc.get("volumes") or []), "prometheus monta o diretório de regras somente-leitura")
-_mon_play = yaml.safe_load(mon)[1]
+_mon_play = next(p for p in yaml.safe_load(mon) if p.get("hosts") == "homelab_managers")
 _tarefas = _mon_play["tasks"]
 
 
@@ -325,8 +363,10 @@ if None not in (_i_dir, _i_copia, _i_deploy, _i_recria):
     _loop = _tarefas[_i_recria]["loop"]
     checar(bool(_reg) and _reg in _loop, "o loop do recriar consome o registro da cópia das regras")
 
-    def _recria(regras_changed, render_changed=False, senha_changed=False, ntfy_changed=False, log_changed=False):
-        ctx = {"sidecar_render": {"results": [{"changed": render_changed, "item": {"servico": "prometheus"}}]},
+    def _recria(regras_changed, render_changed=False, senha_changed=False, ntfy_changed=False, log_changed=False,
+                alloy_worker=None):
+        ctx = {"alloy_workers_mudados": [{"changed": True}] if alloy_worker else []} if alloy_worker is not None else {}
+        ctx |= {"sidecar_render": {"results": [{"changed": render_changed, "item": {"servico": "prometheus"}}]},
                "sidecar_copia": {"results": [{"changed": False, "item": {"servico": "loki"}}]},
                "senha_alertmanager": {"changed": senha_changed},
                "ntfy_servidor": {"changed": ntfy_changed},
@@ -342,6 +382,11 @@ if None not in (_i_dir, _i_copia, _i_deploy, _i_recria):
         checar(_recria(False, False, True) == ["alertmanager"], f"senha do ntfy mudou: recria alertmanager (veio {_recria(False, False, True)!r})")
         checar(_recria(False, False, False, True) == ["ntfy"], f"server.yml do ntfy mudou: recria ntfy (veio {_recria(False, False, False, True)!r})")
         checar(_recria(False, log_changed=True) == ["loki"], f"regra de log mudou: recria loki (veio {_recria(False, log_changed=True)!r})")
+        # Worker fora numa rodada recebe o config.alloy na seguinte sem mudança no
+        # manager: sem isto o Alloy dele seguiria com o arquivo velho (bind por inode).
+        checar(_recria(False, alloy_worker=True) == ["alloy"],
+               f"config.alloy mudou só num worker: recria alloy (veio {_recria(False, alloy_worker=True)!r})")
+        checar(_recria(False, alloy_worker=False) == [], "config.alloy igual nos workers: não recria nada")
 
 # Executa os includes reais em --check com rede bloqueada. No modo normal,
 # substitui só os arquivos incluídos por marcadores locais, sem API nem Docker.
@@ -418,6 +463,42 @@ if all(_portainer_tasks) and shutil.which("ansible-playbook"):
                f"controle negativo: remover guarda {_i + 1} faz a sonda do pré-voo falhar")
 elif not shutil.which("ansible-playbook"):
     checar(not os.environ.get("CI"), "ansible-playbook disponível para testar pré-voo (obrigatório no CI)")
+
+# Troca de modo do Alloy (replicated para global): o Swarm recusa com "service
+# mode change is not allowed"; o 03 remove o serviço antigo antes do deploy, e
+# só quando ele ainda é replicated. Roda as tasks reais com um `docker` falso.
+_i_alloy_le = _idx("Ler o modo atual do serviço do Alloy")
+_i_alloy_rm = _idx("Remover o Alloy replicated")
+checar(None not in (_i_alloy_le, _i_alloy_rm, _i_deploy) and _i_alloy_le < _i_alloy_rm < _i_deploy,
+       "03 lê o modo e remove o Alloy replicated antes do deploy")
+if None not in (_i_alloy_le, _i_alloy_rm) and shutil.which("ansible-playbook"):
+    def _alloy_exec(modo, rc_inspect=0, check=False):
+        with tempfile.TemporaryDirectory() as d:
+            pasta = Path(d)
+            chamadas = pasta / "chamadas"
+            docker = pasta / "docker"
+            docker.write_text("#!/bin/sh\n"
+                              f"echo \"$*\" >> {chamadas}\n"
+                              f"[ \"$2\" = inspect ] && {{ echo {modo}; exit {rc_inspect}; }}\n"
+                              "exit 0\n", encoding="utf-8")
+            docker.chmod(0o755)
+            tarefas = copy.deepcopy([_tarefas[_i_alloy_le], _tarefas[_i_alloy_rm]])
+            jogo = [{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": tarefas}]
+            play = pasta / "jogo.yml"
+            play.write_text(yaml.safe_dump(jogo, allow_unicode=True), encoding="utf-8")
+            env = dict(os.environ, ANSIBLE_CONFIG=str(pasta / "inexistente.cfg"), ANSIBLE_NOCOLOR="1",
+                       PATH=str(pasta) + os.pathsep + os.environ.get("PATH", ""))
+            args = ["ansible-playbook", "-i", "localhost,", str(play)] + (["--check"] if check else [])
+            r = subprocess.run(args, capture_output=True, text=True, cwd=pasta, env=env)
+            linhas = chamadas.read_text().splitlines() if chamadas.exists() else []
+            return r.returncode, [l for l in linhas if l.startswith("service rm")]
+
+    checar(_alloy_exec("replicated") == (0, ["service rm monitoring_alloy"]), "Alloy replicated é removido")
+    checar(_alloy_exec("global") == (0, []), "Alloy já global não é removido (idempotente)")
+    checar(_alloy_exec("", rc_inspect=1) == (0, []), "Alloy ausente não é removido nem falha")
+    checar(_alloy_exec("replicated", check=True) == (0, []), "--check não remove o Alloy")
+elif not shutil.which("ansible-playbook"):
+    checar(not os.environ.get("CI"), "ansible-playbook disponível para testar a troca de modo do Alloy (obrigatório no CI)")
 
 if falhas:
     sys.exit(f"\n✗ gates-monitoring: {len(falhas)} falha(s)")

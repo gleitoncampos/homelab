@@ -105,7 +105,7 @@ terraform/
 
 2. **CT 200 (`docker-swarm-node01`)**:
    - **SO**: Debian 13 Trixie (Container LXC Desprivilegiado).
-   - **Hardware**: 4 CPU Cores, 8GB RAM, 2GB Swap ZRAM, 64GB SSD LVM-Thin.
+   - **Hardware**: 4 CPU Cores (`cpulimit 2`), 6GB RAM, 2GB Swap ZRAM, 64GB SSD LVM-Thin.
    - **Rede**: IP Estático (`var.docker_swarm_node01_ip`) na VLAN homelab.
    - **Segurança**: `nesting = true` e `keyctl = true` ativados para suporte completo ao Docker Swarm.
    - **Criado do zero pelo IaC** - ver o aviso crítico no topo deste README.
@@ -124,7 +124,7 @@ terraform/
 
 4. **CT 201 (`docker-swarm-node02`)**:
    - **SO**: Debian 13 Trixie (Container LXC Desprivilegiado).
-   - **Hardware**: 4 CPU Cores, 8GB RAM, 2GB Swap ZRAM, 64GB SSD LVM-Thin.
+   - **Hardware**: 4 CPU Cores (`cpulimit 3`), 8GB RAM, 2GB Swap ZRAM, 48GB SSD LVM-Thin.
    - **Rede**: IP Estático (`var.docker_swarm_node02_ip`) na VLAN homelab.
    - **Segurança**: `nesting = true` e `keyctl = true` ativados para ingressar no cluster Docker Swarm.
    - **Criado do zero pelo IaC** - ver o aviso crítico no topo deste README.

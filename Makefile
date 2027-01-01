@@ -35,7 +35,7 @@ TFLINT_IMAGE     := ghcr.io/terraform-linters/tflint:v0.66.0@sha256:65b9944a9274
         render-proxmox-ifaces render-openwrt-led render-openwrt-network render-openwrt-wifi-neighbors render-opnsense-kea render-opnsense-wan6 render-opnsense-dnsbl render-opnsense-pf-estados render-opnsense-dns-bypass gates-unbound-overrides render-opnsense-antiportscan render-opnsense-ipv6 render-opnsense-ssh render-opnsense-syslog gates-node-bootstrap gates-swarm-ct gates-pve-exporter gates-monitoring gates-statuspage-promql gates-alertas gates-alertas-log gates-notificacao gates-nut gates-openwrt-nfc gates-openwrt-upgrade \
         gates-ordem-vlan gateway-metrics gates-crowdsec-metrics inventario-diretorio gates-identidade \
         gates-tailscale gates-vault-local gates-cpu-pinning validate-alloy render-traefik \
-        gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-securo gates-higiene \
+        gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-docker-prune gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-metube-nas gates-nas-docs-galeria gates-scf-agenda test-scf-agenda-oci gates-metube gates-paperless gates-galeria gates-securo gates-socket-proxy gates-higiene \
         gates-imagens-fabrica gates-imagens-fabrica-rede
 
 help: ## Lista os alvos
@@ -70,7 +70,7 @@ ssh-keys: ## Instala a chave gerada pelo bootstrap em todo host do inventário (
 test-bootstrap: ## Testa os renderizadores do bootstrap contra os consumidores reais
 	@python3 IaC/bootstrap/test_render.py
 
-check: lint validate-tf validate-compose validate-ansible validate-patterns check-common-copies links test-bootstrap render-opnsense render-monitoring render-proxmox-ifaces render-openwrt-led render-openwrt-network render-openwrt-wifi-neighbors render-opnsense-kea render-opnsense-wan6 render-opnsense-dnsbl render-opnsense-pf-estados render-opnsense-dns-bypass gates-unbound-overrides render-opnsense-antiportscan render-opnsense-ipv6 render-opnsense-ssh render-opnsense-syslog gates-node-bootstrap gates-swarm-ct gates-pve-exporter gates-monitoring gates-statuspage-promql gates-alertas gates-alertas-log gates-notificacao gates-nut gates-openwrt-nfc gates-openwrt-upgrade gates-ordem-vlan gateway-metrics gates-crowdsec-metrics inventario-diretorio gates-identidade gates-tailscale gates-vault-local gates-cpu-pinning validate-alloy render-traefik gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-securo gates-higiene gates-imagens-fabrica ## Tudo que a CI roda
+check: lint validate-tf validate-compose validate-ansible validate-patterns check-common-copies links test-bootstrap render-opnsense render-monitoring render-proxmox-ifaces render-openwrt-led render-openwrt-network render-openwrt-wifi-neighbors render-opnsense-kea render-opnsense-wan6 render-opnsense-dnsbl render-opnsense-pf-estados render-opnsense-dns-bypass gates-unbound-overrides render-opnsense-antiportscan render-opnsense-ipv6 render-opnsense-ssh render-opnsense-syslog gates-node-bootstrap gates-swarm-ct gates-pve-exporter gates-monitoring gates-statuspage-promql gates-alertas gates-alertas-log gates-notificacao gates-nut gates-openwrt-nfc gates-openwrt-upgrade gates-ordem-vlan gateway-metrics gates-crowdsec-metrics inventario-diretorio gates-identidade gates-tailscale gates-vault-local gates-cpu-pinning validate-alloy render-traefik gates-repositorios gates-proxmox-hardening gates-omv-spindown gates-docker-prune gates-openipmi gates-gpu-host gates-orca-host gates-hermes-host gates-metube-nas gates-nas-docs-galeria gates-scf-agenda test-scf-agenda-oci gates-metube gates-paperless gates-galeria gates-securo gates-socket-proxy gates-higiene gates-imagens-fabrica ## Tudo que a CI roda
 	@echo
 	@echo "✓ check completo"
 
@@ -338,6 +338,9 @@ gates-proxmox-hardening: ## Confere unattended-upgrades só de segurança, sysct
 gates-repositorios: ## Afirma que a tag repositorios cobre o bloco inteiro e não arrasta o dist-upgrade
 	@python3 $(ANSIBLE_DIR)/tests/gates_repositorios.py
 
+gates-docker-prune: ## Confere a limpeza diária do Docker nos nós do Swarm (só build cache e imagens dangling, com idade mínima)
+	@python3 $(ANSIBLE_DIR)/tests/gates_docker_prune.py
+
 gates-omv-spindown: ## Confere o spindown dos HDDs do NAS pelo OMV (setHdParm), wcache ligado e hdparm.conf do pacote
 	@python3 $(ANSIBLE_DIR)/tests/gates_omv_spindown.py
 
@@ -353,8 +356,32 @@ gates-orca-host: ## Confere o CT do Orca: fora do grupo homelab, defaults orca_*
 gates-hermes-host: ## Confere o CT do Hermes: fora do grupo homelab, defaults hermes_*, segredos só no vault e o playbook 10
 	@python3 $(ANSIBLE_DIR)/tests/gates_hermes_host.py
 
+gates-metube-nas: ## Confere o 11-metube-nas: subpasta da fila do share montada no nó, entregue ao CT do node02 por mp0, hookscript e ignore_changes no main.tf
+	@python3 $(ANSIBLE_DIR)/tests/gates_metube_nas.py
+
+gates-nas-docs-galeria: ## Confere o 12-nas-documentos-galeria: shares paperless, galeria e triagem (ro) montados no nó, entregues aos CTs por mpN, hookscript e ignore_changes no main.tf
+	@python3 $(ANSIBLE_DIR)/tests/gates_nas_docs_galeria.py
+
+gates-scf-agenda: ## Confere o CT da agenda (13): sem privilégio, imagem OCI com digest, shares NEW e gdrive por mp0/mp1, janela recusada, Drive do OMV sem ler o rclone.conf
+	@python3 $(ANSIBLE_DIR)/tests/gates_scf_agenda.py
+
+test-scf-agenda-oci: ## Plan offline do CT da agenda (o provider só aceita a tag na oci_image; controle negativo) e a conferência do digest contra oci-archive sintético
+	@bash $(TF_DIR)/test-scf-agenda-oci.sh
+
+gates-metube: ## Confere o MeTube: imagem da fábrica, sem porta, atrás de rede-admin, fila do NAS conferida no 04 antes do deploy
+	@python3 $(ANSIBLE_DIR)/tests/gates_metube.py
+
+gates-paperless: ## Confere o paperless-ngx: imagens da fábrica, sem porta, atrás de rede-admin, share do NAS conferido no 04, só a parte do paperless com a tag paperless
+	@python3 $(ANSIBLE_DIR)/tests/gates_paperless.py
+
+gates-galeria: ## Confere a Noodle Gallery: imagens da fábrica, sem porta, atrás de rede-admin, shares galeria (rw) e triagem (ro) conferidos no 04, só a parte da galeria com a tag galeria
+	@python3 $(ANSIBLE_DIR)/tests/gates_galeria.py
+
 gates-securo: ## Confere o Securo: tag fixa, sem porta, rotas atrás de rede-admin, plugins isolados, dados em /srv/containers/securo
 	@python3 $(ANSIBLE_DIR)/tests/gates_securo.py
+
+gates-socket-proxy: ## Confere o socket-proxy: ro global e só leitura, orca-api preso ao nó vision, sem exec/swarm/secrets, sem porta
+	@python3 $(ANSIBLE_DIR)/tests/gates_socket_proxy.py
 
 gates-imagens-fabrica: ## Confere que toda imagem implantada é da fábrica com digest ou está na lista de pendências, e testa a task do cosign
 	@python3 $(ANSIBLE_DIR)/tests/gates_imagens_fabrica.py

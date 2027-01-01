@@ -23,7 +23,7 @@ A rede overlay `traefik_public` e o `docker swarm init` são feitos por `02-boot
 - **Statping** (`docker/_catalog/statping/`): Dashboard de status de serviços e alertas de uptime.
 
 ### 3. Demais stacks
-Das 27 no total, tirando Traefik e Portainer já apresentadas na §1, sobram 25. Elas chegam ao cluster por um destes dois caminhos, nunca por edição manual do serviço já no ar: 7 são implantadas pelos playbooks `03` a `05` (6 de `_catalog/` mais a Monitoring Stack); as outras 18 — Dozzle inclusive, apesar de já estar fora de `_catalog/` — não têm playbook e sobem pelo formulário de Stacks do Portainer. `docker/` vs. `docker/_catalog/` não é "implantado" vs. "não implantado": é "convenção de Swarm ok para promover" vs. "ainda precisa adequação" — ver [`docker/_catalog/README.md`](./_catalog/README.md).
+Das 28 no total, tirando Traefik e Portainer já apresentadas na §1, sobram 26. Elas chegam ao cluster por um destes dois caminhos, nunca por edição manual do serviço já no ar: 8 são implantadas pelos playbooks `03` a `05` (7 de `_catalog/` mais a Monitoring Stack); as outras 18 — Dozzle inclusive, apesar de já estar fora de `_catalog/` — não têm playbook e sobem pelo formulário de Stacks do Portainer. `docker/` vs. `docker/_catalog/` não é "implantado" vs. "não implantado": é "convenção de Swarm ok para promover" vs. "ainda precisa adequação" — ver [`docker/_catalog/README.md`](./_catalog/README.md).
 
 ---
 
@@ -41,6 +41,7 @@ Das 27 no total, tirando Traefik e Portainer já apresentadas na §1, sobram 25.
 | :--- | :--- | :--- | :--- |
 | **Infra & Ingress** | Traefik | `docker/traefik/` | Reverse Proxy & SSL Auto-Certificates |
 | | Portainer | `docker/portainer/` | Interface de Gerenciamento do Swarm |
+| | socket-proxy | `docker/socket-proxy/` | Proxy filtrado do socket do Docker (leitura em todo nó; instância do Orca) |
 | **Monitoramento** | Monitoring Stack | `docker/monitoring/` | Grafana, Prometheus, Loki, Alloy |
 | | Dozzle | `docker/dozzle/` | Visualizador de Logs de Containers em Tempo Real |
 | | Statping | `docker/_catalog/statping/` | Status Page & Uptime Monitoring |
@@ -65,4 +66,5 @@ Das 27 no total, tirando Traefik e Portainer já apresentadas na §1, sobram 25.
 | **Utilitários & Mídia** | Cronicle | `docker/_catalog/cronicle/` | Agendador de Tarefas Distribuído |
 | | JDownloader | `docker/_catalog/jdownloader/` | Gerenciador de Downloads |
 | | KASM Workspaces | `docker/_catalog/kasm/` | Ambientes Desktop / Navegador isolados |
+| | MeTube | `docker/_catalog/metube/` | Fila de Downloads do YouTube (yt-dlp) para o NAS |
 | | ZoneMinder | `docker/_catalog/zoneminder/` | Sistema NVR / Monitoramento de Câmeras |

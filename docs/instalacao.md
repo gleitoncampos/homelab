@@ -200,7 +200,7 @@ como "o único que basta guardar".
 ## 5. Hipervisor, primeira passada
 
 ```bash
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install --no-deps -r requirements.yml
 ansible-playbook playbooks/00-proxmox-setup.yml --check --diff
 ansible-playbook playbooks/00-proxmox-setup.yml
 ```
@@ -502,6 +502,48 @@ false`), depois com `gpu_rede_estatica: true`, que grava o netplan **sem
 aplicar**. A troca de VLAN na porta do switch e o reboot são manuais. Sem
 `gpu_mac` no `99-local.yml`, o play aborta.
 
+## Fila do MeTube no NAS
+
+Antes do `11-metube-nas.yml`, defina o endereço do NAS e o usuário SMB (os
+defaults versionados são `TROCAR` e o play os recusa):
+
+```bash
+$EDITOR inventories/prod/group_vars/proxmox/99-local.yml
+# metube_nas_host: 192.168.x.y
+# metube_nas_user: usuario
+ansible-playbook playbooks/11-metube-nas.yml
+```
+
+O download parcial fica em `.tmp`, dentro da própria fila: quem consome a fila
+deve ignorar dotdirs.
+
+## Shares do paperless e da galeria no NAS
+
+O `12-nas-documentos-galeria.yml` monta no nó os shares `paperless` (CT do
+node01, `/mnt/paperless`), `galeria` e `triagem` (CT do node02, `/mnt/galeria`
+e `/mnt/triagem`, este só leitura). Usa o mesmo `metube_nas_host` do
+`99-local.yml` e as senhas do vault com que o `00-omv-setup.yml` criou os
+usuários. Na 1ª vez reinicia cada CT (um nó por vez, `serial: 1`):
+
+```bash
+ansible-playbook playbooks/12-nas-documentos-galeria.yml
+```
+
+O paperless-ngx sobe pelo `04` (`--tags paperless` deploya só ele) e recusa o
+deploy sem o share montado. O superusuário nasce no primeiro boot:
+`paperless_admin_user` do vault, senha `paperless_admin_password` entregue por
+docker secret (`paperless_admin_password`, criado pelo `04` só se faltar). Trocar a
+senha depois é pela interface: o secret só vale para a criação.
+
+A galeria (Noodle Gallery) sobe pelo `04` (`--tags galeria` deploya só ela) e
+recusa o deploy se `/mnt/galeria` não for o share gravável ou `/mnt/triagem`
+não for o share só leitura. Depois do deploy o `04` cadastra o admin pela API
+se o servidor ainda não tiver um: login `galeria_admin_email`, senha
+`galeria_admin_password` e nome `galeria_admin_name`, todos do vault. Em
+seguida garante a biblioteca externa `triagem` (`/mnt/triagem`, sem `@eaDir`,
+pastas ocultas e `#recycle`), o scan diário à meia-noite e o watch desligado;
+o primeiro scan sai quando a biblioteca é criada.
+
 ## Conferência
 
 ```bash
@@ -528,11 +570,16 @@ isso restringe o **passo**. `--limit` restringe **hosts**, nunca playbooks:
 | stacks de observabilidade | `ansible-playbook playbooks/03-stack-monitoring.yml` | `homelab_managers` |
 | nobreak (NUT) | `ansible-playbook playbooks/07-nut-ups.yml` | `proxmox` |
 | stacks de gestão | `ansible-playbook playbooks/04-stack-management.yml` | `homelab_managers` |
+| só o paperless-ngx | `ansible-playbook playbooks/04-stack-management.yml --tags paperless` | `homelab_managers` |
+| só a galeria | `ansible-playbook playbooks/04-stack-management.yml --tags galeria` | `homelab_managers` |
 | stacks de utilitários | `ansible-playbook playbooks/05-stack-utilities.yml` | `homelab_managers` |
 | backup dos convidados | `ansible-playbook playbooks/06-backup.yml` | `proxmox` |
 | host de GPU | `ansible-playbook playbooks/08-gpu-host.yml --limit gpu,homelab_managers` | `gpu` |
 | CT do Orca | `ansible-playbook playbooks/09-orca-host.yml` | `orca` |
 | CT do Hermes | `ansible-playbook playbooks/10-hermes-host.yml` | `hermes` |
+| fila do MeTube no NAS | `ansible-playbook playbooks/11-metube-nas.yml` | `proxmox` |
+| shares do paperless e da galeria no NAS | `ansible-playbook playbooks/12-nas-documentos-galeria.yml` | `proxmox` |
+| CT da agenda do feeder | `ansible-playbook playbooks/13-scf-agenda.yml` (fora da janela 23:00-06:00) | `scf_agenda`, `proxmox`, `gpu`, `homelab_managers` |
 | firewall | `ansible-playbook playbooks/network/01-opnsense-setup.yml` | `opnsense` |
 | access point | `ansible-playbook playbooks/network/02-openwrt-setup.yml` | `openwrt` |
 | exportador do AP | `ansible-playbook playbooks/network/02-openwrt-exporter.yml` | `openwrt` |
@@ -568,7 +615,7 @@ storage pendentes (as duas passadas, acima), e o único aviso é o resumo final.
 Ficam **fora** de `site.yml`, disparados à mão: `00-node-bootstrap.yml`,
 `00-proxmox-api-token.yml`, `04-stack-management.yml`, `05-stack-utilities.yml`,
 `06-backup.yml`, `07-nut-ups.yml`, `08-gpu-host.yml`, `09-orca-host.yml`,
-`10-hermes-host.yml` e os de `playbooks/network/`. O `04` e o `05`
+`10-hermes-host.yml`, `11-metube-nas.yml`, `12-nas-documentos-galeria.yml`, `13-scf-agenda.yml` e os de `playbooks/network/`. O `04` e o `05`
 estão fora porque o catálogo deles ainda sobe serviço sem autenticação: rodar só
 depois de revisá-lo.
 
