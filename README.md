@@ -32,8 +32,8 @@ A árvore comentada, com o papel de cada diretório e a regra de onde cada coisa
 
 ## 🌐 Serviços
 
-São 28 stacks definidas: 4 em [`docker/`](./docker) e 24 em `docker/_catalog/`. Dessas, **10 são implantadas por
-automação** — Portainer e Traefik pelo playbook `02`, e mais 8 pelos playbooks `03` a `05`, das quais 7 saem
+São 29 stacks definidas: 5 em [`docker/`](./docker) e 24 em `docker/_catalog/`. Dessas, **11 são implantadas por
+automação** — Portainer, Traefik e socket-proxy pelo playbook `02`, e mais 8 pelos playbooks `03` a `05`, das quais 7 saem
 direto de `_catalog/`. As 18 restantes não têm playbook: o deploy, quando existe, é manual, pelo formulário de
 Stacks do Portainer. A tabela completa, com categoria, caminho e descrição, está em
 [`docker/README.md`](./docker/README.md).
