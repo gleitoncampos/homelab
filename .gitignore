@@ -120,3 +120,10 @@ __pycache__/
 # Binário do NFC do AP: compilado do fonte por `make xinfc`, nunca versionado.
 IaC/ansible/files/xinfc/xinfc-wsc
 IaC/ansible/files/xinfc/xinfc-wsc.sha256
+
+# Backup feito à mão antes de editar um arquivo local (ex.: 99-local.yml.bak-dnsbl-20270101,
+# config.xml.bak.20261213_202538). O original costuma ser gitignorado, mas o
+# sufixo tira o nome do padrão dele e um `git add -A` publicaria a cópia.
+*.bak
+*.bak-*
+*.bak.*
