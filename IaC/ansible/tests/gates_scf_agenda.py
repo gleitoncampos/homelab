@@ -74,6 +74,8 @@ checar(re.search(r"^\s*features\s*\{", ct, re.M) is None, "CT sem bloco features
 ign = re.search(r"ignore_changes\s*=\s*\[([^\]]*)\]", ct)
 checar(ign is not None and {"mount_point", "hook_script_file_id", "features"} <= set(re.findall(r"\w+", ign.group(1))),
        "ignore_changes: mount_point, hook_script_file_id, features")
+checar(ign is not None and "environment_variables" in re.findall(r"\w+", ign.group(1)),
+       "ignore_changes: environment_variables (ENV que o PVE copia da imagem OCI)")
 
 var = ler(TF / "variables.tf")
 for v in ("scf_agenda_vm_id", "scf_agenda_hostname", "scf_agenda_node_ip", "scf_agenda_imagem"):
