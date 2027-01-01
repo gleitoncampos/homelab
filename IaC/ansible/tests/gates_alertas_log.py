@@ -205,7 +205,7 @@ _loki_svc = yaml.safe_load(COMPOSE)["services"].get("loki") or {}
 checar(VOLUME_REGRAS in (_loki_svc.get("volumes") or []),
        f"o serviço loki monta {VOLUME_REGRAS} (somente-leitura)")
 
-_tasks = yaml.safe_load(PLAYBOOK.read_text(encoding="utf-8"))[1]["tasks"]
+_tasks = next(p for p in yaml.safe_load(PLAYBOOK.read_text(encoding="utf-8")) if p.get("hosts") == "homelab_managers")["tasks"]
 _nomes = [t.get("name", "") for t in _tasks]
 _cp = [t for t in _tasks if (t.get("ansible.builtin.copy") or {}).get("dest") == DESTINO_REGRAS]
 _dir = [t for t in _tasks if (t.get("ansible.builtin.file") or {}).get("path") == DESTINO_REGRAS.rstrip("/")]

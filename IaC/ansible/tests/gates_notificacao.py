@@ -272,7 +272,7 @@ if len(_a_ntfy) == 1:
 
 # ---------------------------------------------------------------------------
 print("Playbook 03 (server.yml, dados, segredos, FQDN_NTFY):")
-_play = yaml.safe_load(PLAYBOOK_03.read_text(encoding="utf-8"))[1]
+_play = next(p for p in yaml.safe_load(PLAYBOOK_03.read_text(encoding="utf-8")) if p.get("hosts") == "homelab_managers")
 _tasks = _play["tasks"]
 _nomes = [t.get("name", "") for t in _tasks]
 _cfg = [t for t in _tasks if (t.get("ansible.builtin.template") or {}).get("dest") == "/srv/containers/ntfy/server.yml"]
