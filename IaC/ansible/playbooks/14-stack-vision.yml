@@ -91,14 +91,16 @@
         quiet: true
 
     # findmnt lê só o mountinfo, sem stat: não trava em CIFS pendurado.
-    - name: Ler o fstype dos shares homelab-local e vision-midia no nó da vision
+    # As opções contam: se o 12 falhar entre o fstab e o reboot do CT, a rodada
+    # seguinte não remonta e o mount antigo (0664) segue no CT.
+    - name: Ler fstype e opções dos shares homelab-local e vision-midia no nó da vision
       delegate_to: "{{ _vision_nos | first }}"
       ansible.builtin.command:
         argv:
           - findmnt
           - -rn
           - -o
-          - FSTYPE
+          - FSTYPE,OPTIONS
           - --mountpoint
           - "{{ item }}"
       loop:
@@ -109,15 +111,25 @@
       failed_when: false
       check_mode: false
 
-    - name: Exigir os shares homelab-local e vision-midia montados do NAS
+    - name: Exigir os shares homelab-local e vision-midia montados do NAS, só do dono
+      vars:
+        _campos: "{{ (item.stdout | trim).split(' ') }}"
+        _opcoes: "{{ (_campos | last).split(',') }}"
+        _uid: "{{ '10001' if item.item == vision_midia else '1000' }}"
       ansible.builtin.assert:
         that:
           - item.rc == 0
-          - item.stdout | trim in ['cifs', 'smb3']
+          - _campos | length == 2
+          - _campos | first in ['cifs', 'smb3']
+          - "'uid=' ~ _uid in _opcoes"
+          - "'file_mode=0600' in _opcoes"
+          - "'dir_mode=0700' in _opcoes"
         fail_msg: >-
-          {{ item.item }} no nó da vision não é o share do NAS (rc={{ item.rc }},
-          fstype='{{ item.stdout | trim }}'): sem ele a mídia do Muse ou os
-          arquivos locais do Orca cairiam no disco do CT. Rode o 12.
+          {{ item.item }} no nó da vision não é o share do NAS com uid {{ _uid }}
+          e 0600/0700 (rc={{ item.rc }}, findmnt='{{ item.stdout | trim }}'): sem
+          ele a mídia do Muse ou os arquivos locais do Orca cairiam no disco do CT
+          ou ficariam legíveis por outros uids. Rode o 12 (e pct reboot do CT, se
+          o fstab já estiver certo).
         quiet: true
       loop: "{{ _vision_nas.results }}"
       loop_control:

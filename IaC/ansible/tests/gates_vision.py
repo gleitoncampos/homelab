@@ -225,10 +225,11 @@ checar(bool(padroes), "filter com padrões")
 # Bordas de cada faixa negada: primeiro e último host dentro, vizinhos fora.
 # Gerados das faixas, sem endereço privado literal (o pre-commit barra).
 faixas = [ipaddress.ip_network(f) for f in
-          ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10")]
+          ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",
+           "127.0.0.0/8", "0.0.0.0/8")]
 dentro = [str(ip) for f in faixas for ip in (f[1], f[-2])]
-fora = [str(ip) for f in faixas for ip in (f.network_address - 1, f.broadcast_address + 1)]
-for host in dentro + ["167772161", "10.1", "10.0.1", "012.0.0.1", "0xa.0.0.1", "0x0A000001",
+fora = [str(f.broadcast_address + 1) for f in faixas] + [str(f.network_address - 1) for f in faixas if int(f.network_address)]
+for host in dentro + ["localhost", "LOCALHOST.", "167772161", "10.1", "10.0.1", "012.0.0.1", "0xa.0.0.1", "0x0A000001",
                       "fe80::1", f"::ffff:{dentro[0]}"]:
     checar(any(p.search(host) for p in padroes), f"filter nega {host}")
 for host in fora + ["api.openai.com", "openrouter.ai", "8.8.8.8", "10x.com", "0day.example.com"]:
@@ -257,6 +258,10 @@ checar("follow: false" in links and "force" not in links, "links dos arquivos lo
 mnt = bloco(play, "- findmnt")
 checar(re.search(r"-\s*findmnt\n", play) and "smb3" in play and '"{{ vision_nas }}"' in mnt
        and '"{{ vision_midia }}"' in mnt, "shares homelab-local e vision-midia conferidos no nó antes do deploy")
+exige = bloco(play, "_vision_nas.results")
+checar("FSTYPE,OPTIONS" in mnt and all(x in exige for x in ("'file_mode=0600' in _opcoes", "'dir_mode=0700' in _opcoes",
+                                                            "'uid=' ~ _uid in _opcoes", "'10001' if item.item == vision_midia")),
+       "14 exige uid e 0600/0700 nos dois shares montados")
 checar(f"vision_nas: {NAS}" in play and f"vision_midia: {MIDIA}" in play
        and "{{ vision_nas }}/vision" not in play, "E5: nada da vision criado no homelab-local")
 checar(re.search(r"-\s*network\s*\n\s*-\s*inspect\s*\n\s*(-\s*.*\n\s*)*-\s*traefik_hermes", play),
