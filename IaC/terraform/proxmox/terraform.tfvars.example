@@ -44,6 +44,10 @@ hermes_node_ip          = "198.51.100.14/24"
 # CT do Hermes: VMID e hostname reais só no terraform.tfvars (repo público).
 hermes_vm_id            = 0 # TROCAR: VMID real (>= 100)
 hermes_hostname         = "TROCAR-hostname"
+midia_node_ip           = "198.51.100.17/24"
+# CT da mídia: VMID e hostname reais só no terraform.tfvars (repo público).
+midia_vm_id             = 0 # TROCAR: VMID real (>= 100)
+midia_hostname          = "TROCAR-hostname"
 scf_agenda_node_ip      = "198.51.100.16/24"
 # CT da agenda do feeder: VMID, hostname e digest reais só no terraform.tfvars.
 scf_agenda_vm_id        = 0 # TROCAR: VMID real (>= 100)
