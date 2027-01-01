@@ -129,6 +129,12 @@
       - name: galeria
         comment: "Biblioteca da galeria"
         user: galeria
+      # Acervo e downloads da stack de mídia (CT midia, 14-midia.yml): o nó
+      # monta uma vez e entrega ao CT em /data. Downloads e biblioteca no mesmo
+      # share, para o hardlink dos arrs.
+      - name: midia
+        comment: "Acervo e downloads da stack de midia"
+        user: midia
       # Ponto de montagem do Google Drive (rclone, abaixo): o share SMB expõe o
       # Drive, não o disco. Desmontado, a pasta do pool fica vazia e imutável.
       - name: "{{ omv_gdrive_share }}"
@@ -144,6 +150,9 @@
       - name: galeria
         segredo: galeria_smb_password
         comment: "Galeria - share galeria"
+      - name: midia
+        segredo: midia_smb_password
+        comment: "Stack de midia - share midia"
       - name: triagem-ro
         segredo: triagem_ro_smb_password
         comment: "Galeria - leitura do share triagem"
@@ -243,6 +252,7 @@
           - galeria_smb_password
           - triagem_ro_smb_password
           - scf_agenda_smb_password
+          - midia_smb_password
   tasks:
     # Lido antes do apt: depois de instalado, as fontes do Debian passam a ser
     # do OMV (ver "Entregar as fontes do Debian ao OMV", mais abaixo).

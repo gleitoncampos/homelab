@@ -175,6 +175,15 @@ GENERATED = [
     # Segredo de sessão do Webapp do Hermes: fixo (sem ele a sessão cai a cada
     # restart do serviço).
     ("hermes_webapp_segredo", "hex", False, ""),
+    # Stack de mídia (14-midia.yml): usuário SMB `midia`, dono do share midia
+    # (o 00-omv-setup.yml cria, o nó do CT monta), e as API keys dos arrs,
+    # fixadas por variável de ambiente para o Recyclarr e o Cleanuparr as
+    # lerem do vault (o 14 usa os 32 primeiros caracteres, formato dos arrs).
+    ("midia_smb_password", "senha", False, ""),
+    ("midia_sonarr_api_key", "hex", False, ""),
+    ("midia_radarr_api_key", "hex", False, ""),
+    ("midia_lidarr_api_key", "hex", False, ""),
+    ("midia_prowlarr_api_key", "hex", False, ""),
 ]
 
 # Impossíveis de gerar: vêm do console de um terceiro. O valor está em imprimir
@@ -256,6 +265,13 @@ EXTERNAL = [
         "Hash scrypt da senha do Webapp do Hermes (vazio se não usar o Hermes)",
         "",
         "Cole o HASH, nunca a senha: comando em group_vars/hermes/10-defaults.yml",
+    ),
+    # Stack de mídia: sem ela o 14-midia.yml aborta no gate do vault.
+    (
+        "midia_protonvpn_wireguard_key",
+        "Chave privada WireGuard do ProtonVPN para o Gluetun (vazio se não usar a stack de mídia)",
+        "https://account.protonvpn.com/downloads",
+        "Configuração WireGuard com NAT-PMP (port forwarding) ligado; só a PrivateKey",
     ),
 ]
 
@@ -1258,6 +1274,7 @@ def render_tfvars(resp: dict, seg: dict, ssh_pub: str) -> str:
     orca = resp.get("orca") or {}
     hermes = resp.get("hermes") or {}
     scf_agenda = resp.get("scf_agenda") or {}
+    midia = resp.get("midia") or {}
 
     return f"""\
 # Gerado por IaC/bootstrap/bootstrap.py em {date.today().isoformat()}
@@ -1304,6 +1321,10 @@ scf_agenda_node_ip     = "{ip("scf_agenda")}"
 scf_agenda_vm_id       = {scf_agenda.get("vmid", 0)}
 scf_agenda_hostname    = "{scf_agenda.get("hostname", "")}"
 scf_agenda_imagem      = ""
+# CT da mídia (14-midia.yml): mesma regra do Orca.
+midia_node_ip          = "{ip("midia")}"
+midia_vm_id            = {midia.get("vmid", 0)}
+midia_hostname         = "{midia.get("hostname", "")}"
 swarm_gateway          = "{alvo["gateway"]}"
 """
 
