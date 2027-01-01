@@ -4,10 +4,9 @@
 # secrets, configs, plugins nem system. Nenhum publica porta: quem consome
 # entra na rede overlay interna do proxy que lhe cabe.
 #
-# Imagem de terceiro por tag e digest até a fábrica publicar a própria
-# (IaC/ansible/vars/imagens_pendentes_fabrica.yml).
+# Imagem da fábrica (homelab-images) por tag e digest, assinada pela cadeia.
 x-endurecido: &endurecido
-  image: tecnativa/docker-socket-proxy:v0.5.0@sha256:753044cb0851ce53ab44c2504872ff02ae37be9c294fa8abea3754074e61eab4
+  image: ghcr.io/gleitoncampos/docker-socket-proxy:v0.5.0-r13@sha256:837fc4c11ab9ad39dc0a3b04ea7300533837811c8f81341df26bea25d2e00ca3
   volumes:
     - /var/run/docker.sock:/var/run/docker.sock:ro
   # O HAProxy roda como root (o socket é root:docker 0660 e o Swarm não aplica
@@ -77,7 +76,8 @@ services:
       - socket_proxy_orca
     deploy:
       mode: replicated
-      replicas: 1
+      # Desligado até a stack vision (PR 4): sem consumidor, POST não fica no ar.
+      replicas: 0
       # Uma task só, no nó do Orca: o container que o Orca cria nasce ali.
       placement:
         constraints:
