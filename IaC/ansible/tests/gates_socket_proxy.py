@@ -46,6 +46,9 @@ for n, s in svcs.items():
     checar("/var/run/docker.sock:/var/run/docker.sock:ro" in (s.get("volumes") or []), f"{n}: socket :ro")
     checar(s.get("read_only") is True and s.get("cap_drop") == ["ALL"], f"{n}: read_only e cap_drop ALL")
     checar("security_opt" not in s, f"{n}: nenhum security_opt (o stack deploy descarta)")
+    checar("tmpfs" not in s, f"{n}: nenhuma chave tmpfs (o stack deploy descarta)")
+    tmpfs = {v.get("target") for v in (s.get("volumes") or []) if isinstance(v, dict) and v.get("type") == "tmpfs"}
+    checar({"/run", "/tmp"} <= tmpfs, f"{n}: tmpfs em /run e /tmp via volumes")
     checar("ports" not in s, f"{n}: sem porta publicada")
     proibidas = {"EXEC", "SWARM", "SECRETS", "CONFIGS", "PLUGINS", "SYSTEM"}
     if n == "orca-api":
