@@ -292,6 +292,12 @@ for _pid in (19, 20):
     _cores = [st["color"] for st in _pn["fieldConfig"]["defaults"]["thresholds"]["steps"]]
     checar(_cores == ["green", "blue", "yellow", "orange", "red", "purple"],
            f"painel {_pid}: degraus de cor do mais brando ao DESCONHECIDO ({_cores})")
+# Linha do tempo com mergeValues e cor por thresholds troca o valor pelo rótulo do degrau
+# ("< 1", "2+") e ignora o mapeamento (Grafana, TimelineChart/utils.ts, mergeThresholdValues).
+for _pn in json.loads(_bb_dash)["panels"]:
+    if _pn.get("type") == "state-timeline" and (_pn.get("options") or {}).get("mergeValues"):
+        _modo = ((_pn.get("fieldConfig") or {}).get("defaults") or {}).get("color", {}).get("mode")
+        checar(_modo != "thresholds", f"painel {_pn['id']}: linha do tempo com mergeValues não usa cor por thresholds (mostra texto do mapeamento)")
 # Instância sem indicador conhecido (HTML 200, formato novo, alvo parado) não pode sumir do painel.
 for _job, _met in (("statuspage_status", "statuspage_status_info"), ("statuspage_cstate", "cstate_summary_info")):
     _ex = [e for e in _dash_exprs if _met in e]
