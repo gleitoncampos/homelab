@@ -126,6 +126,63 @@ for arq in ("docker/portainer/swarm/compose.yml", "docker/traefik/swarm/compose.
         cond = ((sv.get("deploy") or {}).get("restart_policy") or {}).get("condition", "any")
         checar(cond == "any", f"{arq.split('/')[1]}/{nome}: restart_policy.condition = any (veio {cond})")
 
+# Traefik rootless da fábrica: uid 65532 com o GID do grupo docker do nó (o
+# socket e o traefik/config são do grupo docker). Sem o DOCKER_GID o Swarm sobe
+# com outro grupo e o Traefik perde as rotas em silêncio. O /data do Traefik e o
+# do Portainer têm de ser do 65532, senão o rerun do 01 devolve root.
+_tr = yaml.safe_load((_raiz_repo / "docker/traefik/swarm/compose.yml").read_text(encoding="utf-8"))
+checar(_tr["services"]["traefik"].get("user") == "65532:${DOCKER_GID:?DOCKER_GID ausente}",
+       "compose do Traefik: user = 65532:${DOCKER_GID:?DOCKER_GID ausente}")
+_t02 = [t for p in yaml.safe_load((PB.parent / "02-bootstrap-cluster.yml").read_text(encoding="utf-8"))
+        for t in (p.get("tasks") or [])]
+_sobe = next((i for i, t in enumerate(_t02) if str(t.get("name", "")).startswith("Subir a Stack do Traefik")), None)
+_env = {e["name"]: e["value"] for e in ((_t02[_sobe].get("vars") or {}).get("stack_env") or [])} if _sobe else {}
+checar("getent_group['docker'][1]" in str(_env.get("DOCKER_GID")),
+       "02: o stack_env do Traefik leva o DOCKER_GID do getent")
+checar(any((t.get("ansible.builtin.getent") or {}) == {"database": "group", "key": "docker"}
+           for t in _t02[:_sobe]), "02: getent do grupo docker antes do deploy do Traefik")
+checar(any("getent_group['docker'][1] | default('') | length > 0"
+           in str((t.get("ansible.builtin.assert") or {}).get("that")) for t in _t02[:_sobe]),
+       "02: assert de DOCKER_GID não vazio antes do deploy do Traefik")
+
+for caminho, modo in (("traefik/data", "0700"), ("traefik/data/acme.json", "0600"), ("portainer", "0700")):
+    donas = [f for t in t01 if (f := t.get("ansible.builtin.file") or {})
+             .get("path") == "{{ containers_base_dir }}/" + caminho]
+    checar(len(donas) == 1 and (donas[0].get("owner"), donas[0].get("group"), donas[0].get("mode"))
+           == ("65532", "65532", modo), f"01: {caminho} com dono 65532:65532 e modo {modo}")
+    if caminho == "portainer":
+        checar(bool(donas) and donas[0].get("recurse") is True, "01: ownership do portainer é recursivo")
+        # `follow` é true por padrão: um symlink nos dados levaria o dono para fora.
+        checar(bool(donas) and donas[0].get("follow") is False,
+               "01: ownership recursivo do portainer não segue symlink (follow: false)")
+checar(not any("portainer" in (t.get("loop") or []) for t in t01),
+       "01: nenhum loop devolve o /data do Portainer ao system_user")
+
+# O 02 sozinho (sem o 01) trocaria o Portainer para 65532 sobre um /data de
+# root: crash loop e gerência fora. O 02 confere o dono antes de subir a stack.
+# As condições são AVALIADAS com o resultado de stat sintético.
+from jinja2 import Environment as _Env
+
+_caminhos = ["portainer", "traefik/data", "traefik/data/acme.json"]
+_i_verif = next((i for i, t in enumerate(_t02) if t.get("name") == "Verificar as imagens da Stack do Portainer"), 0)
+_stat = next((t for t in _t02[:_i_verif] if "ansible.builtin.stat" in t and t.get("loop") == _caminhos), {})
+checar((_stat.get("ansible.builtin.stat") or {}).get("path") == "{{ containers_base_dir }}/{{ item }}",
+       "02: stat de portainer, traefik/data e acme.json antes de verificar as imagens")
+_dono = [t for t in _t02[:_i_verif] if "ansible.builtin.assert" in t and _stat
+         and t.get("loop") == "{{ " + str(_stat.get("register")) + ".results }}"]
+checar(len(_dono) == 1, "02: assert sobre o resultado do stat antes de verificar as imagens")
+if len(_dono) == 1:
+    _conds = [_Env().compile_expression(c) for c in _dono[0]["ansible.builtin.assert"]["that"]]
+    for _caminho, _st, _passa in (
+            *((c, {"exists": True, "uid": 65532}, True) for c in _caminhos),
+            *((c, {"exists": True, "uid": 0}, False) for c in _caminhos),
+            ("portainer", {"exists": False}, False), ("traefik/data", {"exists": False}, False),
+            ("traefik/data/acme.json", {"exists": False}, True)):
+        checar(all(c(item={"item": _caminho, "stat": _st}) for c in _conds) is _passa,
+               f"02: assert do dono {'aceita' if _passa else 'recusa'} {_caminho} {_st}")
+    checar("01-bootstrap-os" in str(_dono[0]["ansible.builtin.assert"].get("fail_msg", "")),
+           "02: a mensagem manda rodar o 01-bootstrap-os antes")
+
 # Deploy de stack tenta de novo: logo depois de a stack do Portainer mudar, os
 # agentes reiniciam e o do worker responde 500 ("unable to redirect request to
 # a manager") até o do manager voltar ao cluster (13/10/2026: 4 s de corrida).
