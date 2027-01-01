@@ -561,11 +561,22 @@
 
     # buildx: o docker build do feeder usa o BuildKit, e a imagem do CT não o
     # traz. jsonschema: vault-gravar e resumo rodam no /usr/bin/python3 do CT.
+    # apt-get, não o módulo apt: o CT não tem python3-apt, que o módulo exige
+    # no --check e instalaria sozinho no apply.
+    - name: Ver se o CT já tem o buildx e o jsonschema
+      ansible.builtin.command:
+        argv: [dpkg-query, -W, -f, "${Status}\n", docker-buildx-plugin, python3-jsonschema]
+      register: _pacotes_ct
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      tags: [feeder, atualizar]
+
     - name: Instalar o buildx e o jsonschema do python do sistema
-      ansible.builtin.apt:
-        name: [docker-buildx-plugin, python3-jsonschema]
-        update_cache: true
-        cache_valid_time: 3600
+      ansible.builtin.command:
+        argv: [sh, -c, "apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends docker-buildx-plugin python3-jsonschema"]
+      when: _pacotes_ct.rc != 0 or (_pacotes_ct.stdout_lines | select('search', 'install ok installed') | list | length) != 2
+      changed_when: true
       tags: [feeder, atualizar]
 
     # ------------------------------------------------------------- feeder --
