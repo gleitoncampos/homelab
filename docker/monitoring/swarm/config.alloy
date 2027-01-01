@@ -192,9 +192,18 @@ discovery.relabel "docker_logs" {
 loki.source.docker "docker_logs" {
   host             = "unix:///var/run/docker.sock"
   targets          = discovery.docker.docker_containers.targets
-  forward_to       = [loki.write.default.receiver]
+  forward_to       = [loki.process.docker_logs.receiver]
   relabel_rules    = discovery.relabel.docker_logs.rules
   refresh_interval = "10s"
+}
+
+// O Orca imprime o link e o código de pareamento no log do container. Quem tem
+// o link pareia um aparelho, então a linha é descartada antes do Loki.
+loki.process "docker_logs" {
+  stage.drop {
+    expression = "orca://pair|pairing-code"
+  }
+  forward_to = [loki.write.default.receiver]
 }
 
 // -------------------------------------------------------------

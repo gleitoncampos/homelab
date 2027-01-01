@@ -16,6 +16,25 @@
     - name: Detectar se este nó tem o cabo USB do nobreak
       ansible.builtin.include_tasks: "../tasks/detect_nut_primary.yml"
 
+# O Alloy é `global` (um por nó, para ler o socket Docker de cada um), e o
+# compose monta `config.alloy` do host. O play principal só roda no manager:
+# este entrega o mesmo arquivo nos workers. `alloy/data` já vem do `01`.
+# Roda antes do principal para o arquivo existir quando a stack subir a task
+# do worker. Mudança só no worker não recria o serviço: o arquivo é o mesmo
+# do manager, cuja cópia dispara o `service update --force` de todos os nós.
+- name: 03b - Entregar o config.alloy nos workers
+  hosts: homelab_workers
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Copiar o config.alloy  # noqa: no-relative-paths
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../../docker/monitoring/swarm/config.alloy"
+        dest: "/srv/containers/alloy/config.alloy"
+        owner: "root"
+        group: "root"
+        mode: "0644"
+
 - name: "03 - Deploy da Stack de Monitoramento & Observabilidade (Grafana/Loki/Prometheus/Alloy)"
   hosts: homelab_managers
   become: true

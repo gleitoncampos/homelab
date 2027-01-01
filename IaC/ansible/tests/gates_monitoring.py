@@ -38,6 +38,26 @@ for nome, sv in servicos.items():
     cond = ((sv.get("deploy") or {}).get("restart_policy") or {}).get("condition", "any")
     checar(cond == "any", f"monitoring/{nome}: restart_policy.condition = any (veio {cond})")
 
+# Alloy em todo nó (plano de 25/12/2026, stack vision): o log dos containers do
+# worker só chega ao Loki com um Alloy ali. Portas em mode host: o syslog aponta
+# para o IP do manager, e em ingress o Swarm repartiria os pacotes entre os nós.
+import re  # noqa: E402
+
+alloy = servicos.get("alloy") or {}
+checar((alloy.get("deploy") or {}).get("mode") == "global", "alloy global")
+checar("node.role == manager" not in str((alloy.get("deploy") or {}).get("placement", "")),
+       "alloy sem constraint de manager")
+checar(bool(alloy.get("ports")) and all(isinstance(p, dict) and p.get("mode") == "host" for p in alloy["ports"]),
+       "1514/1515 em mode host")
+alloy_cfg = (REPO / "docker/monitoring/swarm/config.alloy").read_text(encoding="utf-8")
+checar(re.search(r'loki\.process\s+"docker_logs"\s*\{.*?stage\.drop\s*\{[^}]*orca://pair\|pairing-code', alloy_cfg, re.S)
+       is not None, "loki.process docker_logs descarta o link de pareamento do Orca")
+checar(re.search(r'loki\.source\.docker\s+"docker_logs"\s*\{[^}]*forward_to\s*=\s*\[loki\.process\.docker_logs\.receiver\]',
+                 alloy_cfg, re.S) is not None, "log de container passa pelo loki.process")
+play03 = (ANSIBLE / "playbooks/03-stack-monitoring.yml").read_text(encoding="utf-8")
+checar(re.search(r"hosts:\s*homelab_workers\b", play03) is not None and "config.alloy" in play03,
+       "03 entrega config.alloy também nos workers")
+
 boot = (ANSIBLE / "playbooks/01-bootstrap-os.yml").read_text(encoding="utf-8")
 checar("influxdb" not in boot, "01-bootstrap-os não cria diretório do influxdb")
 
@@ -212,7 +232,11 @@ def _bind_local(v):
     return isinstance(origem, str) and origem.startswith("/srv/containers/")
 
 
+# Exceção única: o `alloy` é global, e o `03b` entrega o `config.alloy` nos
+# workers (check do Alloy em todo nó, no topo); `alloy/data` vem do `01`.
 for _nome, _svc in servicos.items():
+    if _nome == "alloy":
+        continue
     if any(_bind_local(v) for v in (_svc.get("volumes") or [])):
         checar("node.role == manager" in (((_svc.get("deploy") or {}).get("placement") or {}).get("constraints") or []),
                f"{_nome}: bind em /srv/containers (disco local, entregue só nos managers) exige node.role == manager")
@@ -297,7 +321,7 @@ if _local.exists():
 _prom_svc = servicos.get("prometheus") or {}
 _alertas_mount = "/srv/containers/prometheus/alertas:/etc/prometheus/alertas:ro"
 checar(_alertas_mount in (_prom_svc.get("volumes") or []), "prometheus monta o diretório de regras somente-leitura")
-_mon_play = yaml.safe_load(mon)[1]
+_mon_play = next(p for p in yaml.safe_load(mon) if p.get("hosts") == "homelab_managers")
 _tarefas = _mon_play["tasks"]
 
 

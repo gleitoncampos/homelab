@@ -386,17 +386,25 @@ services:
       # Duas portas, uma por FORMATO de syslog — ver o comentário do bloco 1
       # em `config.alloy`. Misturar RFC5424 e RFC3164 no mesmo ouvinte faz o
       # que não casa ser descartado sem erro.
-      - "1514:1514/udp" # RFC5424: OPNsense, Proxmox, OMV
-      - "1514:1514/tcp"
-      - "1515:1515/udp" # RFC3164: OpenWrt (o `logd` não fala 5424)
-      - "1515:1515/tcp"
+      # `mode: host`: com o Alloy em todo nó, o ingress do Swarm repartiria o
+      # syslog que chega ao IP do manager entre os Alloys dos outros nós. Em
+      # host, cada nó atende só o que chega a ele, e o IP de origem real chega
+      # ao Alloy (o ingress troca pelo da rede ingress).
+      # RFC5424: OPNsense, Proxmox, OMV
+      - { target: 1514, published: 1514, protocol: udp, mode: host }
+      - { target: 1514, published: 1514, protocol: tcp, mode: host }
+      # RFC3164: OpenWrt (o `logd` não fala 5424)
+      - { target: 1515, published: 1515, protocol: udp, mode: host }
+      - { target: 1515, published: 1515, protocol: tcp, mode: host }
     # `--disable-reporting`: mesmo motivo do Grafana acima — o Alloy também
     # reporta uso para `stats.grafana.org`, que a DNSBL bloqueia, e ele também
     # repete. Ver o comentário no serviço `grafana`.
     command: "run --disable-reporting --server.http.listen-addr=0.0.0.0:12345 --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy"
+    # `global`: um Alloy por nó, porque o `loki.source.docker` só lê o socket
+    # do próprio nó. Preso ao manager, o log dos containers do worker (stack
+    # vision) não chegava ao Loki. O `03` entrega o `config.alloy` em todo nó.
     deploy:
-      placement:
-        constraints: [node.role == manager]
+      mode: global
       resources:
         limits:
           cpus: '0.5'
