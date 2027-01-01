@@ -122,6 +122,27 @@
         state: present
         attachable: true
 
+    # Label da stack vision (Orca, Hermes, Muse): marca só os hosts com
+    # `homelab_vision_node=true` na linha do inventário, sem hostname no
+    # versionado. O nome do nó no Swarm é o hostname do host, não o nome do
+    # inventário: os facts vêm do próprio host, mesmo com --limit no manager.
+    - name: Coletar o hostname dos nós da stack vision
+      ansible.builtin.setup:
+        gather_subset: [min]
+      delegate_to: "{{ item }}"
+      delegate_facts: true
+      loop: "{{ groups['homelab'] }}"
+      when: hostvars[item].homelab_vision_node | default(false) | bool
+
+    - name: Aplicar a label homelab.vision nos nós da stack vision
+      community.docker.docker_node:
+        hostname: "{{ hostvars[item].ansible_hostname }}"
+        labels:
+          homelab.vision: "true"
+        labels_state: merge
+      loop: "{{ groups['homelab'] }}"
+      when: hostvars[item].homelab_vision_node | default(false) | bool
+
     - name: Criar diretório do manifest do Portainer no nó Manager
       ansible.builtin.file:
         path: "{{ stack_manifest_dir }}/portainer"
@@ -261,6 +282,21 @@
       until: _traefik_portas.stdout.split() == ['host', 'host']
       retries: 12
       delay: 5
+
+    - name: Subir a Stack do socket-proxy via Portainer (create-or-update)
+      ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
+      vars:
+        stack_name: "socket-proxy"
+        stack_repo_url: "{{ github_repo_url }}"
+        stack_repo_ref: "{{ github_repo_branch }}"
+        stack_compose_path: "docker/socket-proxy/swarm/compose.yml"
+        # Sem segredo; o portainer_stack.yml exige lista não vazia.
+        stack_env:
+          - name: "TZ"
+            value: "{{ timezone }}"
+        portainer_endpoint_id: "{{ endpoint_id }}"
+      # Sem segredo no stack_env; no_log segue o padrão (as tasks levam o JWT).
+      no_log: true
 
     - name: Exibir confirmação do Bootstrap de Infraestrutura
       ansible.builtin.debug:

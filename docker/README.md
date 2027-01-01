@@ -41,6 +41,7 @@ Das 28 no total, tirando Traefik e Portainer já apresentadas na §1, sobram 26.
 | :--- | :--- | :--- | :--- |
 | **Infra & Ingress** | Traefik | `docker/traefik/` | Reverse Proxy & SSL Auto-Certificates |
 | | Portainer | `docker/portainer/` | Interface de Gerenciamento do Swarm |
+| | socket-proxy | `docker/socket-proxy/` | Proxy filtrado do socket do Docker (leitura em todo nó; instância do Orca) |
 | **Monitoramento** | Monitoring Stack | `docker/monitoring/` | Grafana, Prometheus, Loki, Alloy |
 | | Dozzle | `docker/dozzle/` | Visualizador de Logs de Containers em Tempo Real |
 | | Statping | `docker/_catalog/statping/` | Status Page & Uptime Monitoring |

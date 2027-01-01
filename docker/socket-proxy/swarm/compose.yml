@@ -1,0 +1,101 @@
+# Proxy do socket do Docker: nenhum serviço novo monta o socket direto.
+# `ro` roda em todo nó e só lê (POST=0); `orca-api` roda no nó com a label
+# homelab.vision (o mesmo do Orca) e pode criar container, sem exec, swarm,
+# secrets, configs, plugins nem system. Nenhum publica porta: quem consome
+# entra na rede overlay interna do proxy que lhe cabe.
+#
+# Imagem de terceiro por tag e digest até a fábrica publicar a própria
+# (IaC/ansible/vars/imagens_pendentes_fabrica.yml).
+x-endurecido: &endurecido
+  image: tecnativa/docker-socket-proxy:v0.5.0@sha256:753044cb0851ce53ab44c2504872ff02ae37be9c294fa8abea3754074e61eab4
+  volumes:
+    - /var/run/docker.sock:/var/run/docker.sock:ro
+  # O HAProxy roda como root (o socket é root:docker 0660 e o Swarm não aplica
+  # group_add); sem capability, rootfs só leitura, escrita só nos tmpfs. Sem
+  # `security_opt`: o `docker stack deploy` descarta a chave.
+  read_only: true
+  cap_drop:
+    - ALL
+  tmpfs:
+    - /run
+    - /tmp
+
+services:
+  ro:
+    <<: *endurecido
+    environment:
+      TZ: ${TZ}
+      POST: "0"
+      CONTAINERS: "1"
+      SERVICES: "1"
+      TASKS: "1"
+      NETWORKS: "1"
+      NODES: "1"
+      INFO: "1"
+      EVENTS: "1"
+      VERSION: "1"
+      EXEC: "0"
+      SWARM: "0"
+      SECRETS: "0"
+      CONFIGS: "0"
+      PLUGINS: "0"
+      SYSTEM: "0"
+    networks:
+      - socket_proxy_ro
+    deploy:
+      mode: global
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+
+  orca-api:
+    <<: *endurecido
+    environment:
+      TZ: ${TZ}
+      # Lista inicial; a final sai do teste do Orca em uso (plano, Task 4.4).
+      POST: "1"
+      CONTAINERS: "1"
+      IMAGES: "1"
+      NETWORKS: "1"
+      VOLUMES: "1"
+      INFO: "1"
+      VERSION: "1"
+      EVENTS: "1"
+      SERVICES: "0"
+      TASKS: "0"
+      NODES: "0"
+      EXEC: "0"
+      SWARM: "0"
+      SECRETS: "0"
+      CONFIGS: "0"
+      PLUGINS: "0"
+      SYSTEM: "0"
+    networks:
+      - socket_proxy_orca
+    deploy:
+      mode: replicated
+      replicas: 1
+      # Uma task só, no nó do Orca: o container que o Orca cria nasce ali.
+      placement:
+        constraints:
+          - node.labels.homelab.vision == true
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+
+networks:
+  socket_proxy_ro:
+    name: socket_proxy_ro
+    driver: overlay
+    internal: true
+  socket_proxy_orca:
+    name: socket_proxy_orca
+    driver: overlay
+    internal: true
+    attachable: true
