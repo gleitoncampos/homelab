@@ -304,7 +304,7 @@ opnsense_etpro_telemetry_token: ""
 # =============================================================================
 # FQDNs — não existem mais neste arquivo.
 # =============================================================================
-# Os fqdn_* (traefik, portainer, paperless, actualbudget, vikunja etc.) são
+# Os fqdn_* (traefik, portainer, paperless, vikunja etc.) são
 # DERIVADOS de `homelab_domain` em `inventories/_common/all.yml`. Não os
 # reintroduza aqui: `group_vars/all/` faz merge em ordem alfabética, e
 # `vault.yml` carrega DEPOIS de `main.yml`/`00-common.yml` — logo qualquer
@@ -336,9 +336,6 @@ opnsense_etpro_telemetry_token: ""
 #             PB_ADMIN_PASSWORD     → pricebuddy_admin_password
 #             DB_PASSWORD           → pricebuddy_db_password
 #             DB_ROOT_PASSWORD      → pricebuddy_db_root_password
-# firefly3    APP_KEY               → firefly_app_key            (exatamente 32 caracteres, sem "#")
-#             POSTGRES_PASSWORD     → postgres_firefly_password
-#             SITE_OWNER            → firefly_site_owner
 # linkwarden  NEXTAUTH_SECRET       → linkwarden_nextauth_secret (hoje reusa a senha do Postgres — separar)
 #             ^ o compose do Linkwarden NÃO referencia ${NEXTAUTH_SECRET}: a
 #               chave foi digitada direto no formulário do Portainer e só existe
