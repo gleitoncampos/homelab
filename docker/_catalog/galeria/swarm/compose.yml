@@ -1,0 +1,149 @@
+# Noodle Gallery v6.0.1 (fork do Immich) — galeria de fotos.
+# Trava em IaC/ansible/tests/gates_galeria.py.
+#
+# - /data (UPLOAD_LOCATION) é o share galeria do NAS e /mnt/triagem é o share
+#   triagem, só leitura: o 12-nas-documentos-galeria.yml monta os dois no nó
+#   Proxmox e os entrega ao CT do node02 (mp1 e mp2). Por isso tudo fica preso
+#   ao node02, e o 04 recusa o deploy se lá faltar um dos dois.
+# - Banco, cache e cache de modelos no disco local do node02, em
+#   /srv/containers/galeria: banco nunca vai para CIFS.
+# - Imagens da fábrica, sem root.
+# - O serviço de ML se chama immich-machine-learning porque é a URL padrão do
+#   servidor (http://immich-machine-learning:3003): sem configuração extra.
+# - Admin cadastrado pelo 04 depois do deploy, pela API, com credenciais do vault.
+# - Biblioteca externa (/mnt/triagem), scan diário e watch desligado: o 04,
+#   pela API, depois do admin.
+# - Variáveis `${...}` vêm do playbook 04, sem padrão.
+
+x-no: &no
+  mode: replicated
+  replicas: 1
+  placement:
+    constraints:
+      - node.hostname == docker-swarm-node02
+  restart_policy:
+    condition: on-failure
+
+services:
+  server:
+    image: ghcr.io/gleitoncampos/gallery-server:v6.0.1-r10@sha256:07693096d48bddce8a471b92dd3e92f66c558401e6279e5f9a4148885b01dbdd
+    user: "1000:1000"
+    environment:
+      DB_HOSTNAME: tasks.database
+      DB_USERNAME: galeria
+      DB_PASSWORD: "${DB_PASSWORD}"
+      DB_DATABASE_NAME: galeria
+      REDIS_HOSTNAME: tasks.redis
+      # Rede do Traefik: o IP do visitante vem no X-Forwarded-For.
+      IMMICH_TRUSTED_PROXIES: "${TRUSTED_PROXIES}"
+      TZ: America/Sao_Paulo
+    volumes:
+      - /mnt/galeria:/data
+      - /srv/containers/galeria/cache:/cache
+      - /mnt/triagem:/mnt/triagem:ro
+    networks: [traefik_public, galeria]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD-SHELL", "immich-healthcheck"]
+      interval: 30s
+      timeout: 10s
+      # Primeira subida roda as migrações antes de abrir a porta.
+      start_period: 300s
+      retries: 5
+    deploy:
+      <<: *no
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2560M
+          pids: 1024
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.routers.galeria.rule=Host(\"${FQDN}\")"
+        - "traefik.http.routers.galeria.entrypoints=websecure"
+        - "traefik.http.services.galeria.loadbalancer.server.port=2283"
+        - "traefik.http.routers.galeria.service=galeria"
+        - "traefik.http.routers.galeria.tls.certresolver=cloudflare"
+        - "traefik.http.routers.galeria.middlewares=rede-admin@file"
+
+  immich-machine-learning:
+    image: ghcr.io/gleitoncampos/gallery-ml:v6.0.1-r10@sha256:898533a0be391dd8930c175036c78a9581be174bf55fe7417c6fe0a0ea16905c
+    user: "1000:1000"
+    environment:
+      # Descarrega o modelo após 5 min ocioso: devolve a RAM do node02.
+      MACHINE_LEARNING_MODEL_TTL: "300"
+    volumes:
+      - /srv/containers/galeria/model-cache:/cache
+    networks: [galeria]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD-SHELL", "python3 healthcheck.py"]
+      interval: 30s
+      timeout: 10s
+      start_period: 120s
+      retries: 5
+    deploy:
+      <<: *no
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2560M
+          pids: 512
+
+  redis:
+    image: ghcr.io/gleitoncampos/valkey:9.2.2-alpine-r10@sha256:9031f079b9cd96e5db86030c495c3d03a0498838a61d3828dcd7dd05a70b6b3c
+    volumes:
+      - /srv/containers/galeria/redis:/data
+    networks: [galeria]
+    read_only: true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    deploy:
+      <<: *no
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+          pids: 64
+
+  database:
+    image: ghcr.io/gleitoncampos/postgres-vectorchord:19-vectorchord1.5.0-r10@sha256:5836733935c89a57311406ac7f64c71b5337f59faac1956af860731d84e4d913
+    environment:
+      POSTGRES_DB: galeria
+      POSTGRES_USER: galeria
+      POSTGRES_PASSWORD: "${DB_PASSWORD}"
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    # Postgres 19: PGDATA em /var/lib/postgresql/19/docker; o bind é a pasta-mãe.
+    # shm_size não vale no Swarm: /dev/shm vira tmpfs de 128 MB.
+    volumes:
+      - /srv/containers/galeria/pgdata:/var/lib/postgresql
+      - type: tmpfs
+        target: /dev/shm
+        tmpfs:
+          size: 134217728
+    networks: [galeria]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U galeria -d galeria"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      # O Swarm mata task unhealthy: o initdb da primeira subida não pode ser cortado.
+      start_period: 60s
+    deploy:
+      <<: *no
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 2048M
+          pids: 256
+
+networks:
+  traefik_public:
+    external: true
+  galeria:
+    driver: overlay

@@ -125,8 +125,8 @@
 # de autoload (`modinfo ipmi_devintf` sem `alias`, conferido no kernel do PVE em
 # 02/11/2026) — quem o carrega é o próprio init do openipmi. Num host novo com
 # BMC o diretório não existiria antes do primeiro boot com o serviço, e o play
-# mascararia justamente o host que precisa dele. `dmidecode` ausente ou com
-# erro → nada é mascarado.
+# mascararia justamente o host que precisa dele. Fora de container, `dmidecode`
+# ausente ou com erro → nada é mascarado.
 - name: Detectar o init script do openipmi
   ansible.builtin.stat:
     path: /etc/init.d/openipmi
@@ -140,6 +140,19 @@
   check_mode: false
   when: openipmi_init.stat.exists
 
+# Em container (CT LXC) o `dmidecode` não lê `/dev/mem` (Permission denied, rc=1)
+# e o `modprobe ipmi_si` do init também não roda: o serviço falha sempre, com ou
+# sem BMC no hipervisor. Por isso container mascara independente do SMBIOS
+# (medido no CT do Orca em 30/12/2026: `dmidecode -t 38` rc=1, unit `failed`).
+# Host físico segue a regra do SMBIOS acima.
+- name: Decidir se o openipmi deve ser mascarado
+  ansible.builtin.set_fact:
+    openipmi_mascarar: >-
+      {{ 'container' in (ansible_facts.virtualization_tech_guest | default([]))
+         or (openipmi_bmc.rc == 0
+             and 'DMI type 38' not in openipmi_bmc.stdout) }}
+  when: openipmi_init.stat.exists
+
 - name: Mascarar o openipmi em host sem BMC
   ansible.builtin.systemd_service:
     name: openipmi
@@ -147,9 +160,7 @@
     masked: true
     state: stopped
   when:
-    - openipmi_init.stat.exists
-    - openipmi_bmc.rc == 0
-    - "'DMI type 38' not in openipmi_bmc.stdout"
+    - openipmi_mascarar | default(false)
 
 # Unit mascarada continua listada em `systemctl --failed` até o próximo boot; o
 # `reset-failed` limpa já (o módulo systemd não tem is-failed nem reset-failed,
@@ -162,17 +173,13 @@
   failed_when: false
   check_mode: false
   when:
-    - openipmi_init.stat.exists
-    - openipmi_bmc.rc == 0
-    - "'DMI type 38' not in openipmi_bmc.stdout"
+    - openipmi_mascarar | default(false)
 
 - name: Limpar o estado failed do openipmi  # noqa: command-instead-of-module
   ansible.builtin.command: systemctl reset-failed openipmi.service
   changed_when: true
   when:
-    - openipmi_init.stat.exists
-    - openipmi_bmc.rc == 0
-    - "'DMI type 38' not in openipmi_bmc.stdout"
+    - openipmi_mascarar | default(false)
     - openipmi_failed.stdout == 'failed'
     - not ansible_check_mode
 

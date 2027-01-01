@@ -1,0 +1,14 @@
+---
+# Recusa rodar no CT da agenda durante a janela do cron (23:00-06:00, hora
+# local do CT): rebuild de imagem, troca de crontab ou apt no meio de um ciclo
+# deixam a noite pela metade. `always`: vale para qualquer tag que a inclua.
+- name: Recusar a janela da agenda (23:00-06:00)
+  ansible.builtin.assert:
+    that:
+      - (ansible_facts.date_time.hour | int) >= 6
+      - (ansible_facts.date_time.hour | int) < 23
+    fail_msg: >-
+      {{ ansible_facts.date_time.hour }}h no CT: dentro da janela da agenda
+      (23:00-06:00). Rode depois das 06:00.
+    quiet: true
+  tags: [always]

@@ -112,6 +112,72 @@
     # (group_vars/orca/10-defaults.yml); a senha é a mesma chave do vault.
     omv_homelab_local_user: homelab-local
     omv_homelab_local_share: homelab-local
+    # Pastas de uso pessoal no pool sem SSD, montadas pelas estações e pelo
+    # host de GPU com o mesmo usuário SMB do backup. Nasceram à mão, em disco
+    # cru e fora do pool; em 2026-12-28 a NEW foi reapontada para o pool (os
+    # dados já estavam no branch dele) e o HD-3TB migrado para o pool por rsync.
+    # `user` (opcional) dá a pasta a um usuário de serviço de omv_service_users
+    # em vez do usuário do backup: só ele lê e escreve.
+    omv_pool_shares:
+      - name: NEW
+        comment: ""
+      - name: HD-3TB
+        comment: ""
+      - name: paperless
+        comment: "Documentos do paperless-ngx"
+        user: paperless
+      - name: galeria
+        comment: "Biblioteca da galeria"
+        user: galeria
+      # Ponto de montagem do Google Drive (rclone, abaixo): o share SMB expõe o
+      # Drive, não o disco. Desmontado, a pasta do pool fica vazia e imutável.
+      - name: "{{ omv_gdrive_share }}"
+        comment: "Google Drive (rclone) para o CT da agenda"
+        user: "{{ omv_gdrive_user }}"
+
+    # Um usuário SMB por serviço, como o homelab-local. `segredo` é o nome da
+    # chave do vault com a senha; o host que monta o share usa a mesma chave.
+    omv_service_users:
+      - name: paperless
+        segredo: paperless_smb_password
+        comment: "paperless-ngx - share paperless"
+      - name: galeria
+        segredo: galeria_smb_password
+        comment: "Galeria - share galeria"
+      - name: triagem-ro
+        segredo: triagem_ro_smb_password
+        comment: "Galeria - leitura do share triagem"
+      - name: "{{ omv_gdrive_user }}"
+        segredo: scf_agenda_smb_password
+        comment: "Agenda do feeder - share do Google Drive"
+
+    # Share `triagem`: nasceu à mão num disco avulso fora do pool, com o
+    # conteúdo em triagem. O play ADOTA a pasta (nunca cria nem reaponta, porque
+    # o disco não é do pool) e fixa os privilégios: o usuário do backup segue
+    # com leitura e escrita, e `triagem-ro` só lê (a galeria o monta como
+    # biblioteca externa).
+    omv_triagem_share: triagem
+    omv_triagem_ro_user: triagem-ro
+
+    # Google Drive montado no NAS por rclone e exportado por SMB: o vault do
+    # Muse chega ao CT da agenda pelo share, e o login do Drive fica só aqui.
+    # O `rclone.conf` (token OAuth) é do dono, feito à mão no NAS UMA vez:
+    #   rclone config        # como root; remote "<omv_gdrive_remote>", tipo drive
+    # Nunca entra no repo nem no vault; o play só confere que ele existe, é de
+    # root e 0600, e lista os NOMES dos remotes (`rclone listremotes`). Sem o
+    # arquivo, o play avisa e segue sem montar (o resto do NAS não depende dele).
+    # A montagem cobre a pasta `omv_gdrive_share` do pool sem SSD; o share SMB é
+    # o dessa pasta, com privilégio só de `omv_gdrive_user`.
+    omv_gdrive_share: gdrive
+    omv_gdrive_user: scf-agenda
+    omv_gdrive_rclone_conf: /root/.config/rclone/rclone.conf
+    omv_gdrive_remote: gdrive
+    # Opções de conexão do remote (`remote,opção=valor:`): só o "Meu Drive".
+    omv_gdrive_remote_opcoes: "shared_with_me=false"
+    # Cache VFS em disco local (o SMB grava arquivo inteiro: sem `full`, a
+    # escrita aleatória falha).
+    omv_gdrive_cache_dir: /var/cache/rclone-gdrive
+    omv_gdrive_cache_max: 10G
 
     # Segundo administrador do NAS, além do `admin` que o OMV cria. Vive no
     # grupo `openmediavault-admin`, que é o que dá acesso à interface de
@@ -173,6 +239,10 @@
           - proxmox_backup_share_password
           - omv_admin_password
           - homelab_local_smb_password
+          - paperless_smb_password
+          - galeria_smb_password
+          - triagem_ro_smb_password
+          - scf_agenda_smb_password
   tasks:
     # Lido antes do apt: depois de instalado, as fontes do Debian passam a ser
     # do OMV (ver "Entregar as fontes do Debian ao OMV", mais abaixo).
@@ -625,6 +695,29 @@
       changed_when: true
       no_log: true
 
+    - name: "Criar os usuários SMB dos serviços"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - UserMgmt
+          - setUser
+          - "{{ {'name': item.name,
+                 'password': lookup('ansible.builtin.vars', item.segredo),
+                 'shell': '/usr/sbin/nologin', 'groups': [],
+                 'comment': item.comment, 'email': '',
+                 'disallowusermod': true, 'sshpubkeys': []} | to_json }}"
+      loop: "{{ omv_service_users }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when:
+        - omv_bin.stat.exists
+        - item.name not in (omv_users.stdout | default('[]') | from_json
+                            | map(attribute='name') | list)
+      changed_when: true
+      no_log: true
+
     # ⚠️ `groups` recebe `openmediavault-admin`, e é só isso que separa este
     # usuário do de compartilhamento: é o grupo que dá acesso à interface de
     # administração do OMV. `disallowusermod: false` porque um administrador
@@ -910,6 +1003,340 @@
         - omv_pasta_homelab_local_uuid not in ((omv_smb_shares.stdout | from_json).data
                                                | map(attribute='sharedfolderref') | list)
       changed_when: true
+
+    # Diferente do backup e do homelab-local, aqui a task também CONVERGE: a
+    # pasta que existe em outro sistema de arquivos ou em outro caminho é
+    # reapontada para o pool com o mesmo uuid; o ShareMgmt.set copia os
+    # privilégios do objeto antigo e só aplica `mode` em pasta que ainda não
+    # existe. ⚠️ O conteúdo NÃO se move: a pasta no pool tem de já ter os dados.
+    - name: "Criar ou reapontar para o pool sem SSD a pasta {{ item.name }}"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - ShareMgmt
+          - set
+          - "{{ {'uuid': omv_pasta_atual.uuid | default(mergerfs_new_object_uuid),
+                 'name': item.name,
+                 'reldirpath': item.name ~ '/',
+                 'comment': item.comment,
+                 'mntentref': omv_pool_mntentref,
+                 'mode': '775'} | to_json }}"
+      loop: "{{ omv_pool_shares }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when:
+        - omv_bin.stat.exists
+        - omv_pasta_atual.mntentref | default('') != omv_pool_mntentref
+          or omv_pasta_atual.reldirpath | default('') != item.name ~ '/'
+      vars:
+        omv_pool_mntentref: >-
+          {{ (omv_pools.stdout | from_json).data
+             | selectattr('name', 'equalto', mergerfs_base_pool_name)
+             | map(attribute='mntentref') | first }}
+        omv_pasta_atual: >-
+          {{ (omv_pastas.stdout | from_json).data
+             | selectattr('name', 'equalto', item.name) | first | default({}) }}
+      changed_when: true
+
+    - name: Levantar de novo as pastas, com as do pool já criadas
+      ansible.builtin.command: omv-rpc -u admin 'ShareMgmt' 'getList' '{"start":0,"limit":-1}'
+      register: omv_pastas_pool
+      changed_when: false
+      check_mode: false
+      when: omv_bin.stat.exists
+
+    - name: "Dar leitura e escrita só ao usuário da pasta {{ item.name }}"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - ShareMgmt
+          - setPrivileges
+          - "{{ {'uuid': omv_pasta.uuid,
+                 'privileges': [{'type': 'user', 'name': omv_dono, 'perms': 7}]} | to_json }}"
+      loop: "{{ omv_pool_shares }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when:
+        - omv_bin.stat.exists
+        - not ansible_check_mode
+        - not (omv_privs | length == 1
+               and omv_privs[0].type == 'user'
+               and omv_privs[0].name == omv_dono
+               and omv_privs[0].perms | int == 7)
+      vars:
+        omv_dono: "{{ item.user | default(omv_backup_user) }}"
+        omv_pasta: >-
+          {{ (omv_pastas_pool.stdout | from_json).data
+             | selectattr('name', 'equalto', item.name) | first }}
+        omv_privs: "{{ omv_pasta.privileges.privilege | default([], true) }}"
+      changed_when: true
+
+    - name: "Criar o compartilhamento SMB {{ item.name }}"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - SMB
+          - setShare
+          - "{{ {'uuid': mergerfs_new_object_uuid, 'enable': true,
+                 'sharedfolderref': omv_pasta.uuid,
+                 'comment': item.comment,
+                 'guest': 'no', 'readonly': false, 'browseable': true,
+                 'recyclebin': false, 'recyclemaxsize': 0, 'recyclemaxage': 0,
+                 'hidedotfiles': true, 'inheritacls': false,
+                 'inheritpermissions': false, 'easupport': false,
+                 'storedosattributes': false, 'hostsallow': '', 'hostsdeny': '',
+                 'audit': false, 'timemachine': false,
+                 'extraoptions': ''} | to_json }}"
+      loop: "{{ omv_pool_shares }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when:
+        - omv_bin.stat.exists
+        - not ansible_check_mode
+        - omv_pasta.uuid not in ((omv_smb_shares.stdout | from_json).data
+                                 | map(attribute='sharedfolderref') | list)
+      vars:
+        omv_pasta: >-
+          {{ (omv_pastas_pool.stdout | from_json).data
+             | selectattr('name', 'equalto', item.name) | first }}
+      changed_when: true
+
+    # Adoção, não criação: a pasta vive num disco avulso fora do pool, com o
+    # conteúdo em triagem. Faltando, o play para em vez de criar uma pasta vazia
+    # em outro disco com o mesmo nome.
+    - name: "Exigir a pasta da triagem, criada à mão fora do pool: {{ omv_triagem_share }}"
+      ansible.builtin.assert:
+        that:
+          - omv_triagem_share in ((omv_pastas_pool.stdout | from_json).data | map(attribute='name') | list)
+        fail_msg: >-
+          A pasta compartilhada '{{ omv_triagem_share }}' não existe no OMV. Ela é
+          adotada, não criada: crie-a pela interface no disco da triagem e rode de novo.
+        quiet: true
+      when: omv_bin.stat.exists
+
+    # `setPrivileges` grava só os privilégios do OMV, que viram `valid users`,
+    # `read list` e `write list` no smb.conf; não mexe em arquivo nem em ACL do
+    # disco. O usuário do backup mantém a escrita que já tinha.
+    - name: "Dar leitura e escrita ao usuário do backup e só leitura ao da galeria na pasta {{ omv_triagem_share }}"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - ShareMgmt
+          - setPrivileges
+          - "{{ {'uuid': omv_pasta.uuid,
+                 'privileges': [{'type': 'user', 'name': omv_backup_user, 'perms': 7},
+                                {'type': 'user', 'name': omv_triagem_ro_user, 'perms': 5}]} | to_json }}"
+      when:
+        - omv_bin.stat.exists
+        - not ansible_check_mode
+        - omv_privs_atual != ['user:' ~ omv_backup_user ~ ':7', 'user:' ~ omv_triagem_ro_user ~ ':5'] | sort
+      vars:
+        omv_pasta: >-
+          {{ (omv_pastas_pool.stdout | from_json).data
+             | selectattr('name', 'equalto', omv_triagem_share) | first }}
+        omv_privs_atual: >-
+          {%- set s = [] -%}
+          {%- for p in omv_pasta.privileges.privilege | default([], true) -%}
+          {%- set _ = s.append(p.type ~ ':' ~ p.name ~ ':' ~ (p.perms | int)) -%}
+          {%- endfor -%}
+          {{ s | sort }}
+      changed_when: true
+
+    # Só cria se faltar, com os parâmetros com que o share nasceu à mão; o share
+    # que existe não é tocado.
+    - name: "Criar, se faltar, o compartilhamento SMB {{ omv_triagem_share }}"
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - SMB
+          - setShare
+          - "{{ {'uuid': mergerfs_new_object_uuid, 'enable': true,
+                 'sharedfolderref': omv_pasta.uuid,
+                 'comment': 'Triagem do backup',
+                 'guest': 'no', 'readonly': false, 'browseable': true,
+                 'recyclebin': false, 'recyclemaxsize': 0, 'recyclemaxage': 0,
+                 'hidedotfiles': false, 'inheritacls': false,
+                 'inheritpermissions': false, 'easupport': false,
+                 'storedosattributes': false, 'hostsallow': '', 'hostsdeny': '',
+                 'audit': false, 'timemachine': false,
+                 'extraoptions': ''} | to_json }}"
+      when:
+        - omv_bin.stat.exists
+        - not ansible_check_mode
+        - omv_pasta.uuid not in ((omv_smb_shares.stdout | from_json).data
+                                 | map(attribute='sharedfolderref') | list)
+      vars:
+        omv_pasta: >-
+          {{ (omv_pastas_pool.stdout | from_json).data
+             | selectattr('name', 'equalto', omv_triagem_share) | first }}
+      changed_when: true
+
+    # ------------------------------------------------------------------
+    # Google Drive (rclone) sobre a pasta omv_gdrive_share do pool
+    # ------------------------------------------------------------------
+    # O OMV só compartilha pasta de filesystem que ele conhece: a pasta nasce
+    # no pool (omv_pool_shares, acima) e o rclone monta POR CIMA dela. O
+    # smbd entra no ponto de montagem como o usuário SMB; `--allow-other` e
+    # `--uid/--gid` dele dão a leitura e a escrita.
+    - name: Instalar o rclone e o FUSE 3
+      ansible.builtin.apt:
+        name: [rclone, fuse3]
+        state: present
+
+    # stat não lê o conteúdo: o token do Drive nunca passa pelo Ansible.
+    - name: Ver se o dono já fez o login do rclone no NAS
+      ansible.builtin.stat:
+        path: "{{ omv_gdrive_rclone_conf }}"
+        get_checksum: false
+      register: omv_gdrive_conf
+
+    - name: "AVISO: sem o login do rclone, o Drive não é montado"
+      ansible.builtin.debug:
+        msg: >-
+          ⚠️ {{ omv_gdrive_rclone_conf }} não existe: o share {{ omv_gdrive_share }}
+          fica com a pasta vazia do pool. No NAS, como root: `rclone config`
+          (remote "{{ omv_gdrive_remote }}", tipo drive), `chmod 600` no arquivo e
+          rode este play de novo.
+      when: not omv_gdrive_conf.stat.exists
+
+    - name: Exigir o rclone.conf de root e 0600
+      ansible.builtin.assert:
+        that:
+          - omv_gdrive_conf.stat.pw_name == 'root'
+          - omv_gdrive_conf.stat.mode == '0600'
+        fail_msg: >-
+          {{ omv_gdrive_rclone_conf }} tem de ser de root e 0600 (tem o token do
+          Drive): chown root:root e chmod 600.
+        quiet: true
+      when: omv_gdrive_conf.stat.exists
+
+    # Só os nomes dos remotes, nunca a configuração.
+    - name: Listar os remotes do rclone (só os nomes)
+      ansible.builtin.command:
+        argv: [rclone, listremotes, --config, "{{ omv_gdrive_rclone_conf }}"]
+      register: omv_gdrive_remotes
+      changed_when: false
+      check_mode: false
+      when: omv_gdrive_conf.stat.exists
+
+    - name: "Exigir no rclone.conf o remote {{ omv_gdrive_remote }}"
+      ansible.builtin.assert:
+        that:
+          - (omv_gdrive_remote ~ ':') in omv_gdrive_remotes.stdout_lines
+        fail_msg: >-
+          O rclone.conf não tem o remote "{{ omv_gdrive_remote }}": refaça o
+          `rclone config` com esse nome ou ajuste omv_gdrive_remote.
+        quiet: true
+      when: omv_gdrive_conf.stat.exists
+
+    - name: Ler o caminho da pasta do Drive no pool
+      ansible.builtin.command:
+        argv:
+          - omv-rpc
+          - -u
+          - admin
+          - ShareMgmt
+          - getPath
+          - "{{ {'uuid': omv_pasta.uuid} | to_json }}"
+      vars:
+        omv_pasta: >-
+          {{ (omv_pastas_pool.stdout | from_json).data
+             | selectattr('name', 'equalto', omv_gdrive_share) | first | default({'uuid': ''}) }}
+      register: omv_gdrive_path
+      changed_when: false
+      check_mode: false
+      when:
+        - omv_bin.stat.exists
+        - omv_pasta.uuid != ''
+
+    - name: Guardar o ponto de montagem do Drive
+      ansible.builtin.set_fact:
+        omv_gdrive_dir: "{{ omv_gdrive_path.stdout | from_json | regex_replace('/$', '') }}"
+      when: omv_gdrive_path is not skipped
+
+    - name: Ler o uid e o gid do usuário do Drive
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ omv_gdrive_user }}"
+      when: omv_gdrive_dir is defined and not ansible_check_mode
+
+    # findmnt (só mountinfo, sem stat): não trava num FUSE pendurado.
+    - name: Ver se o Drive já está montado
+      ansible.builtin.command: "findmnt -rn --mountpoint {{ omv_gdrive_dir }}"
+      register: omv_gdrive_montado
+      changed_when: false
+      failed_when: omv_gdrive_montado.rc not in [0, 1]
+      check_mode: false
+      when: omv_gdrive_dir is defined
+
+    # Imutável enquanto desmontado: sem o rclone, gravar pelo SMB falha em vez
+    # de cair no disco do pool e sumir quando o Drive voltar por cima.
+    # Sem `mode`: dono e modo da pasta são do ShareMgmt do OMV.
+    - name: Deixar a pasta do Drive imutável enquanto desmontada  # noqa: risky-file-permissions
+      ansible.builtin.file:
+        path: "{{ omv_gdrive_dir }}"
+        state: directory
+        attributes: "+i"
+      when:
+        - omv_gdrive_dir is defined
+        - omv_gdrive_montado.rc | default(0) != 0
+
+    - name: Criar a pasta do cache VFS do rclone
+      ansible.builtin.file:
+        path: "{{ omv_gdrive_cache_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Instalar a unit do rclone do Drive  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/omv/rclone-gdrive.service.j2"
+        dest: /etc/systemd/system/rclone-gdrive.service
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        _uid: "{{ ansible_facts.getent_passwd[omv_gdrive_user][1] }}"
+        _gid: "{{ ansible_facts.getent_passwd[omv_gdrive_user][2] }}"
+      register: omv_gdrive_unit
+      when:
+        - omv_gdrive_conf.stat.exists
+        - omv_gdrive_dir is defined
+        - not ansible_check_mode
+
+    - name: Habilitar e iniciar o rclone do Drive
+      ansible.builtin.systemd:
+        name: rclone-gdrive.service
+        enabled: true
+        state: "{{ 'restarted' if omv_gdrive_unit is changed else 'started' }}"
+        daemon_reload: true
+      when:
+        - omv_gdrive_conf.stat.exists
+        - omv_gdrive_dir is defined
+        - not ansible_check_mode
+
+    - name: Exigir o Drive montado
+      ansible.builtin.command: "findmnt -rn -t fuse.rclone --mountpoint {{ omv_gdrive_dir }}"
+      register: omv_gdrive_agora
+      until: omv_gdrive_agora.rc == 0
+      retries: 10
+      delay: 3
+      changed_when: false
+      when:
+        - omv_gdrive_conf.stat.exists
+        - omv_gdrive_dir is defined
+        - not ansible_check_mode
 
     - name: Ler a configuração do Samba
       ansible.builtin.command: omv-rpc -u admin 'SMB' 'getSettings' '{}'

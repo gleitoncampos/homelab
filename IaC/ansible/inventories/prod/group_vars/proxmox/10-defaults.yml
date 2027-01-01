@@ -1,0 +1,88 @@
+# Nós Proxmox — CAMADA VERSIONADA. Só o que o 11-metube-nas.yml, o
+# 12-nas-documentos-galeria.yml e o 13-scf-agenda.yml consomem.
+#
+# ⚠️ Sem dado real neste arquivo (repo público): endereço do NAS e usuário SMB
+# vivem no `99-local.yml` ao lado (gitignorado), que carrega depois e
+# sobrescreve. O 11 e o 12 recusam TROCAR.
+
+# --- MeTube: share NEW do NAS montado no nó e entregue ao CT do node02 (mp0) --
+# VMID e hostname do CT: os mesmos literais do `docker_swarm_node02` no main.tf
+# (já versionados lá; o 11 confere o hostname no pct config do nó).
+metube_vmid: 201
+metube_hostname: docker-swarm-node02
+# //<metube_nas_host>/<metube_nas_share>. Mesmo usuário SMB do hulk; a senha é
+# a `kamartaj_smb_password` do vault, sem cópia.
+metube_nas_host: TROCAR
+metube_nas_share: NEW
+metube_nas_user: TROCAR
+# O nó monta só a fila (//host/share/<metube_fila_subdir>, prefixpath do cifs)
+# em metube_pve_fila_dir, origem do bind mount do CT. Sem NAS o diretório existe
+# vazio e imutável: o CT sobe e a gravação falha em vez de cair no disco local.
+metube_pve_fila_dir: /mnt/nas-vibe-fila
+metube_fila_subdir: vibe/fila
+metube_fila_mountpoint: /mnt/vibe-fila
+
+# --- 12: shares paperless, galeria e triagem montados no nó e entregues aos ---
+# --- CTs do Swarm (mpN) -------------------------------------------------------
+# Mesmo NAS do MeTube: o endereço real vem do metube_nas_host (99-local.yml).
+nas_docs_host: "{{ metube_nas_host }}"
+# Por CT (vmid/hostname: os literais do main.tf). No nó, cada share monta em
+# /mnt/nas-<share> (origem do mpN, imutável desmontado), com credencial em
+# /root/.smb-<user> e a unit nas-<share>-mount.service. uid/gid 1000: o USER
+# das imagens da fábrica (paperless-ngx, gallery-*). Usuários e senhas são os
+# do 00-omv-setup.yml. `ro`: só leitura no CIFS e no mpN.
+# hookscript: um CT tem um só; o do CT 201 é o do 11 (mesmo template).
+nas_docs_cts:
+  - vmid: 200
+    hostname: docker-swarm-node01
+    hookscript: nas-pre-start.sh
+    shares:
+      - share: paperless
+        user: paperless
+        segredo: paperless_smb_password
+        mp: mp0
+        destino: /mnt/paperless
+        ro: false
+  - vmid: 201
+    hostname: docker-swarm-node02
+    hookscript: metube-pre-start.sh
+    shares:
+      - share: galeria
+        user: galeria
+        segredo: galeria_smb_password
+        mp: mp1
+        destino: /mnt/galeria
+        ro: false
+      - share: triagem
+        user: triagem-ro
+        segredo: triagem_ro_smb_password
+        mp: mp2
+        destino: /mnt/triagem
+        ro: true
+      # Stack vision (plano de 25/12/2026): o Orca no Swarm usa o mesmo share e o
+      # mesmo caminho do CT do Orca (orca_nas_mountpoint). Usuário e senha do
+      # 00-omv-setup.yml; a credencial no nó é a mesma que o 09 grava.
+      - share: homelab-local
+        user: homelab-local
+        segredo: homelab_local_smb_password
+        mp: mp3
+        destino: /mnt/homelab-local
+        ro: false
+
+# --- 13: shares NEW e gdrive montados no nó e entregues ao CT da agenda -------
+# Mesmo NAS do MeTube. CT SEM privilégio: uid/gid 101000 no CIFS = scf (1000)
+# no CT. A origem do mpN fica sob /mnt/nas- (o hookscript espera esse prefixo).
+# `destino`: caminhos fixos no código do feeder.
+scf_agenda_nas_shares:
+  - share: NEW
+    origem: /mnt/nas-scf-new
+    user: "{{ metube_nas_user }}"
+    segredo: kamartaj_smb_password
+    mp: mp0
+    destino: /mnt/kamartaj
+  - share: gdrive
+    origem: /mnt/nas-scf-gdrive
+    user: scf-agenda
+    segredo: scf_agenda_smb_password
+    mp: mp1
+    destino: /mnt/gdrive-meu

@@ -84,6 +84,20 @@ cloudflare_api_token: "TROCAR-token-cloudflare"
 postgres_paperless_password: "TROCAR-openssl-rand-base64-32"
 # Assina sessões e tokens de reset do Django. Trocar invalida todas as sessões.
 paperless_secret_key: "TROCAR-openssl-rand-hex-32"
+# Senha do Postgres do paperless-ngx v3 (substitui postgres_paperless_password).
+paperless_postgres_password: "TROCAR-openssl-rand-base64-32"
+# Usuário SMB com que o host monta o share `paperless` do NAS (CIFS). Cadastre a
+# MESMA senha no usuário SMB do OMV.
+paperless_smb_password: "TROCAR-senha-do-usuario-smb-do-nas"
+# Usuário SMB só leitura do share `triagem` (biblioteca externa da galeria).
+# Mesma senha no OMV.
+triagem_ro_smb_password: "TROCAR-senha-do-usuario-smb-do-nas"
+
+# --- Noodle Gallery ---------------------------------------------------------
+galeria_db_password: "TROCAR-openssl-rand-base64-32"
+# Usuário SMB com que o host monta o share `galeria` do NAS (CIFS). Mesma senha
+# no OMV.
+galeria_smb_password: "TROCAR-senha-do-usuario-smb-do-nas"
 
 # --- Vikunja ----------------------------------------------------------------
 postgres_vikunja_password: "TROCAR-openssl-rand-base64-32"
@@ -204,6 +218,13 @@ kamartaj_smb_password: "TROCAR-senha-do-usuario-smb-do-nas"
 # escrita). O usuário e o IP do NAS vão em group_vars/gpu/99-local.yml
 # (`gpu_nas_user`, `gpu_nas_host`), não aqui. O 08 a grava em
 # /etc/hulk/kamartaj.cred (root, 0600); sem ela o play aborta no início.
+# O 11-metube-nas.yml usa a mesma senha e a grava em /root/.smb-metube no nó.
+
+# --- CT da agenda (usado por playbooks/13-scf-agenda.yml e 00-omv-setup.yml) --
+scf_agenda_smb_password: "TROCAR-senha-do-usuario-smb-scf-agenda"
+# Senha do usuário SMB `scf-agenda`, dono do share gdrive do NAS (o Drive
+# montado pelo rclone no OMV). O 00-omv-setup.yml cria o usuário com ela; o 13
+# a grava em /root/.smb-scf-agenda (root, 0600) no nó do CT.
 
 # --- CT do Orca (usado por playbooks/09-orca-host.yml, tag nas, e 00-omv-setup.yml) --
 homelab_local_smb_password: "TROCAR-senha-do-usuario-smb-homelab-local"

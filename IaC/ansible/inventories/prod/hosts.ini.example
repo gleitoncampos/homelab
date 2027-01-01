@@ -2,7 +2,7 @@
 node1 ansible_host=<IP-DO-MANAGER> ansible_user=nuvidio
 
 [homelab_workers]
-node2 ansible_host=<IP-DO-WORKER-1> ansible_user=nuvidio
+node2 ansible_host=<IP-DO-WORKER-1> ansible_user=nuvidio homelab_vision_node=true
 
 [opnsense]
 # opnsense ansible_host=<IP-DA-OPNSENSE> ansible_user=root
@@ -31,6 +31,12 @@ orca-server ansible_host=<IP-DO-CT-DO-ORCA> ansible_user=root
 # o 01-bootstrap-os e o Swarm não se aplicam a ele.
 [hermes]
 hermes-server ansible_host=<IP-DO-CT-DO-HERMES> ansible_user=root
+
+# Agenda do segundo-cerebro-feeder (CT LXC sem privilégio, imagem OCI, nó
+# secundário). FORA de [homelab:children] de propósito: o 01-bootstrap-os e o
+# Swarm não se aplicam a ele (playbooks/13-scf-agenda.yml).
+[scf_agenda]
+scf-agenda ansible_host=<IP-DO-CT-DA-AGENDA> ansible_user=root
 
 [homelab:children]
 homelab_managers

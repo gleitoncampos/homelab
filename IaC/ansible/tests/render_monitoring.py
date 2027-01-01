@@ -379,6 +379,9 @@ publicadas = set()
 if bloco_alloy:
     for porta, proto in re.findall(r'-\s+"(\d+):\d+/(tcp|udp)"', bloco_alloy.group(0)):
         publicadas.add((porta, proto))
+    # Sintaxe longa (`mode: host`), em fluxo: `{ target: N, published: N, protocol: P, ... }`.
+    for porta, proto in re.findall(r"published:\s*(\d+),\s*protocol:\s*(tcp|udp)", bloco_alloy.group(0)):
+        publicadas.add((porta, proto))
 
 # Cada `listener { ... }` traz address, protocol e syslog_format.
 ouvintes = set()

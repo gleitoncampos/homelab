@@ -1,0 +1,98 @@
+# MeTube — fila de download (yt-dlp) que grava na pasta vibe/fila do NAS.
+# Trava em IaC/ansible/tests/gates_metube.py.
+#
+# - /downloads é a fila do NAS: o 11-metube-nas.yml monta o CIFS no nó Proxmox
+#   e o entrega ao CT do node02 por mp0 em /mnt/vibe-fila. Por isso a réplica
+#   fica presa ao node02, e o 04 recusa o deploy se lá não houver o share.
+# - Estado (fila, histórico, cookies enviados pela UI) no disco do node02, em
+#   /srv/containers/metube/state; o 04 o cria com o dono da imagem.
+# - Parcial em /downloads/.tmp, no mesmo filesystem da fila: o mp4 pronto entra
+#   por rename, nunca pela metade. Quem consome a fila ignora dotdirs. O
+#   entrypoint da imagem cria o diretório.
+# - Imagem da fábrica, sem root (USER 1001:100, o mesmo dono da fila no CT).
+#   A imagem aponta STATE_DIR para dentro de /downloads: aqui não.
+# - Raiz read_only e `cap_drop: [ALL]`, testados com a imagem (sobe, responde
+#   na 8081 e baixa); o entrypoint grava o log do POT provider em /tmp (tmpfs).
+#   `security_opt` o stack deploy descarta, como na securo.
+# - Cookies do YouTube entram só pela UI (vão para /state): nunca no repo,
+#   no vault nem no stack_env.
+# - Variáveis `${...}` vêm do playbook 04, sem padrão.
+
+services:
+  metube:
+    image: ghcr.io/gleitoncampos/metube:2026.12.24-r9@sha256:6fb66213ea671dc60b9e590c665db6c1911a2cafe70382558d31ea2d19fbd0d1
+    environment:
+      DOWNLOAD_DIR: /downloads
+      STATE_DIR: /state
+      TEMP_DIR: /downloads/.tmp
+      MAX_CONCURRENT_DOWNLOADS: "1"
+      YTDL_OPTIONS_FILE: /config/ytdl-options.json
+      YTDL_OPTIONS_PRESETS_FILE: /config/ytdl-presets.json
+      OUTPUT_TEMPLATE: "%(title)s.%(ext)s"
+      OUTPUT_TEMPLATE_PLAYLIST: "%(playlist_channel,playlist_uploader&[{}] - |)s%(playlist_title|.)s/%(playlist_index&{:02d} - |)s%(title)s.%(ext)s"
+      # O POT provider (bgutil) só escuta dentro do container.
+      POT_SERVER_HOST: 127.0.0.1
+      # Sem root não há chown; o dono certo vem do 11 (fila) e do 04 (binds).
+      CHOWN_DIRS: "false"
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS}"
+    configs:
+      - source: ytdl-options
+        target: /config/ytdl-options.json
+        mode: 0444
+      - source: ytdl-presets
+        target: /config/ytdl-presets.json
+        mode: 0444
+    volumes:
+      - /mnt/vibe-fila:/downloads
+      - /srv/containers/metube/state:/state
+      - type: tmpfs
+        target: /tmp
+    networks: [traefik_public]
+    read_only: true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.hostname == docker-swarm-node02
+      restart_policy:
+        condition: on-failure
+      # Medido com a imagem baixando um vídeo de 190 MB: pico de ~320 MiB e 27 pids.
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1024M
+          pids: 256
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.routers.metube.rule=Host(\"${FQDN}\")"
+        - "traefik.http.routers.metube.entrypoints=websecure"
+        - "traefik.http.services.metube.loadbalancer.server.port=8081"
+        - "traefik.http.routers.metube.service=metube"
+        - "traefik.http.routers.metube.tls.certresolver=cloudflare"
+        - "traefik.http.routers.metube.middlewares=rede-admin@file"
+
+# Config do Swarm é imutável: com o mesmo nome e conteúdo novo, o redeploy
+# falha ("only updates to Labels are allowed"). Mudou o ytdl-options.json ou o
+# ytdl-presets.json, suba o sufixo do `name` dele. Caminho relativo ao compose (o Portainer clona o repo).
+configs:
+  ytdl-options:
+    name: metube_ytdl_options_v1
+    file: ./ytdl-options.json
+  # Presets escolhidos por download em Advanced Options; nada vale para todos.
+  # hotmart: só Referer e Origin do player embutido, para aula comprada em HLS
+  # com AES-128 comum. Sem cookie, token nem URL; não contorna DRM.
+  ytdl-presets:
+    name: metube_ytdl_presets_v1
+    file: ./ytdl-presets.json
+
+networks:
+  traefik_public:
+    external: true

@@ -1,0 +1,332 @@
+---
+# =============================================================================
+# 12 - Shares paperless, galeria e triagem do NAS montados no nó e entregues
+#      aos CTs do Swarm por bind mount (mpN)
+# =============================================================================
+# FORA do site.yml DE PROPÓSITO, como o 11: na 1ª vez o play reinicia os CTs
+# do Swarm (as réplicas mudam de nó). `serial: 1`: um nó por vez, e cada CT
+# reiniciado só libera o próximo nó com o Swarm ativo nele de novo.
+#
+# Mesma forma do 11-metube-nas.yml, por share (nas_docs_cts no group_vars/
+# proxmox): credencial 0600, fstab noauto, unit com retentativa, ponto de
+# montagem imutável desmontado, mpN só se livre, hookscript pre-start (o mesmo
+# template do 11, que espera todo mpN sob /mnt/nas-).
+#
+# Repo público: o endereço do NAS vem do metube_nas_host (99-local.yml). As
+# senhas são as do vault usadas pelo 00-omv-setup.yml para criar os usuários.
+#
+#   ansible-playbook playbooks/12-nas-documentos-galeria.yml [--limit <nó>]
+# =============================================================================
+
+- name: "12 - nós dos CTs do Swarm: shares paperless, galeria e triagem montados no host e entregues aos CTs (mpN)"
+  hosts: proxmox
+  become: true
+  serial: 1
+  vars:
+    _hook_espera_s: 300
+  pre_tasks:
+    - name: Validar segredos do Vault exigidos por este play
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/../tasks/validate_vault.yml"
+      vars:
+        required_secrets:
+          - paperless_smb_password
+          - galeria_smb_password
+          - triagem_ro_smb_password
+          - homelab_local_smb_password
+
+  tasks:
+    # Os nós não são cluster: o .conf de um CT só existe no nó dono.
+    - name: Verificar quais CTs de nas_docs_cts residem neste nó
+      ansible.builtin.stat:
+        path: "/etc/pve/lxc/{{ item.vmid }}.conf"
+      loop: "{{ nas_docs_cts }}"
+      loop_control:
+        label: "{{ item.vmid }}"
+      register: _confs
+
+    - name: Encerrar nos nós que não hospedam nenhum desses CTs
+      ansible.builtin.meta: end_host
+      when: _confs.results | selectattr('stat.exists') | list | length == 0
+
+    - name: Guardar os CTs deste nó
+      ansible.builtin.set_fact:
+        _meus: "{{ _confs.results | selectattr('stat.exists') | map(attribute='item') | list }}"
+
+    - name: Exigir endereço do NAS real (99-local.yml)
+      ansible.builtin.assert:
+        that:
+          - nas_docs_host != 'TROCAR'
+        fail_msg: >-
+          nas_docs_host (metube_nas_host) ainda é TROCAR. Defina em
+          group_vars/proxmox/99-local.yml.
+        quiet: true
+
+    - name: Ler a configuração dos CTs deste nó
+      ansible.builtin.command: "pct config {{ item.vmid }}"
+      loop: "{{ _meus }}"
+      loop_control:
+        label: "{{ item.vmid }}"
+      register: _cfg
+      changed_when: false
+      check_mode: false
+
+    # O mesmo VMID pode ser outro CT em outro nó. Antes de qualquer mutação.
+    - name: Exigir hostname esperado e CT privilegiado (uid/gid sem deslocamento)
+      ansible.builtin.assert:
+        that:
+          - item.stdout is search('(?m)^hostname:\s*' ~ (item.item.hostname | regex_escape) ~ '$')
+          - not (item.stdout is search('(?m)^unprivileged:\s*1$'))
+        fail_msg: >-
+          O CT {{ item.item.vmid }} não tem o hostname {{ item.item.hostname }} ou é
+          não privilegiado: confira nas_docs_cts contra o main.tf.
+        quiet: true
+      loop: "{{ _cfg.results }}"
+      loop_control:
+        label: "{{ item.item.vmid }}"
+
+    - name: Guardar a configuração por VMID
+      ansible.builtin.set_fact:
+        _cfg_vmid: "{{ dict(_cfg.results | map(attribute='item.vmid') | zip(_cfg.results | map(attribute='stdout'))) }}"
+
+    - name: Instalar o cliente CIFS
+      ansible.builtin.apt:
+        name: cifs-utils
+        state: present
+
+    # `no_log` e `diff: false`: a senha não pode aparecer na saída nem no --diff.
+    - name: Gravar a credencial de cada share (root, 0600)
+      ansible.builtin.copy:
+        dest: "/root/.smb-{{ item.1.user }}"
+        content: |
+          username={{ item.1.user }}
+          password={{ lookup('ansible.builtin.vars', item.1.segredo) }}
+        owner: root
+        group: root
+        mode: "0600"
+      loop: "{{ _meus | subelements('shares') }}"
+      no_log: true
+      diff: false
+
+    # findmnt (só mountinfo, sem stat): não trava num CIFS pendurado.
+    - name: Ver se cada share já está montado no nó
+      ansible.builtin.command: "findmnt -rn --mountpoint /mnt/nas-{{ item.1.share }}"
+      loop: "{{ _meus | subelements('shares') }}"
+      loop_control:
+        label: "{{ item.1.share }}"
+      register: _montado
+      changed_when: false
+      failed_when: _montado.rc not in [0, 1]
+      check_mode: false
+
+    # Imutável (+i) enquanto desmontado: é a origem do mpN, e sem NAS o CT sobe
+    # com ele; gravar ali falha em vez de encher o disco do nó.
+    - name: Criar o ponto de montagem no nó, imutável enquanto desmontado
+      ansible.builtin.file:
+        path: "/mnt/nas-{{ item.item.1.share }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+        attributes: "+i"
+      loop: "{{ _montado.results }}"
+      loop_control:
+        label: "{{ item.item.1.share }}"
+      when: item.rc != 0
+
+    # `noauto`: quem monta é a unit com retentativa. SEM automount (travaria o
+    # start do CT com o NAS mudo). uid/gid 1000 = USER das imagens; sem +100000
+    # porque o CT é privilegiado. `ro` no CIFS do share só leitura.
+    # dir_mode com o 0 na frente: sem ele, o kernel (7.0) lê 2775 como decimal
+    # e monta com 05327 (o dono perde a leitura do diretório).
+    - name: Declarar cada share no fstab do nó
+      ansible.posix.mount:
+        src: "//{{ nas_docs_host }}/{{ item.1.share }}"
+        path: "/mnt/nas-{{ item.1.share }}"
+        fstype: cifs
+        opts: >-
+          {{ 'ro,' if item.1.ro else '' }}credentials=/root/.smb-{{ item.1.user }},uid=1000,gid=1000,file_mode=0664,dir_mode=02775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev
+        state: present
+      loop: "{{ _meus | subelements('shares') }}"
+      loop_control:
+        label: "{{ item.1.share }}"
+
+    - name: Instalar a unit que monta cada share com retentativa  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/nas/nas-share-mount.service.j2"
+        dest: "/etc/systemd/system/nas-{{ item.1.share }}-mount.service"
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        _share: "{{ item.1.share }}"
+        _dir: "/mnt/nas-{{ item.1.share }}"
+        _vmid: "{{ item.0.vmid }}"
+        _mp: "{{ item.1.mp }}"
+      loop: "{{ _meus | subelements('shares') }}"
+      loop_control:
+        label: "{{ item.1.share }}"
+
+    # Em --check a unit ainda não foi gravada: habilitar e iniciar falhariam.
+    - name: Habilitar a montagem de cada share
+      ansible.builtin.systemd:
+        name: "nas-{{ item.1.share }}-mount.service"
+        enabled: true
+        daemon_reload: true
+      loop: "{{ _meus | subelements('shares') }}"
+      loop_control:
+        label: "{{ item.1.share }}"
+      when: not ansible_check_mode
+
+    - name: Iniciar a montagem de cada share (só se desmontado)
+      ansible.builtin.systemd:
+        name: "nas-{{ item.item.1.share }}-mount.service"
+        state: started
+      loop: "{{ _montado.results }}"
+      loop_control:
+        label: "{{ item.item.1.share }}"
+      when: item.rc != 0 and not ansible_check_mode
+
+    # Sem o share montado, o mpN entraria sobre o diretório vazio. A unit é
+    # `simple` e volta antes de montar: espera aqui, com teto. Em --check nada
+    # foi montado: não espera.
+    - name: Esperar cada share montado no nó
+      ansible.builtin.command: "findmnt -rn --mountpoint /mnt/nas-{{ item.1.share }}"
+      loop: "{{ _meus | subelements('shares') }}"
+      loop_control:
+        label: "{{ item.1.share }}"
+      register: _agora
+      until: _agora.rc == 0
+      retries: 20
+      delay: 3
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Exigir cada share montado no nó
+      ansible.builtin.assert:
+        that:
+          - item.rc == 0
+        fail_msg: >-
+          /mnt/nas-{{ item.item.1.share }} não montou em 60 s (journalctl -u
+          nas-{{ item.item.1.share }}-mount): confira o NAS, o share e o usuário.
+        quiet: true
+      loop: "{{ _agora.results }}"
+      loop_control:
+        label: "{{ item.item.1.share }}"
+      when: not ansible_check_mode
+
+    # mpN pelo root do nó (o main.tf ignora `mount_point`). Só grava se livre;
+    # um mpN diferente é de outra pessoa, e falha em vez de sobrescrever.
+    - name: Exigir cada mpN livre ou já apontando para o share
+      ansible.builtin.assert:
+        that: >-
+          not (_cfg_vmid[item.0.vmid] is search('(?m)^' ~ item.1.mp ~ ': '))
+          or (_cfg_vmid[item.0.vmid] is search('(?m)^' ~ item.1.mp ~ ': ' ~ (_mp | regex_escape) ~ '$'))
+        fail_msg: "O CT {{ item.0.vmid }} já tem outro {{ item.1.mp }}; não sobrescrevo."
+        quiet: true
+      vars:
+        _mp: "/mnt/nas-{{ item.1.share }},mp={{ item.1.destino }}{{ ',ro=1' if item.1.ro else '' }}"
+      loop: "{{ _meus | subelements('shares') }}"
+      loop_control:
+        label: "{{ item.0.vmid }} {{ item.1.mp }}"
+
+    - name: Entregar cada share ao CT por bind mount (mpN)
+      ansible.builtin.command: >-
+        pct set {{ item.0.vmid }} -{{ item.1.mp }}
+        /mnt/nas-{{ item.1.share }},mp={{ item.1.destino }}{{ ',ro=1' if item.1.ro else '' }}
+      when: not (_cfg_vmid[item.0.vmid] is search('(?m)^' ~ item.1.mp ~ ':\s'))
+      changed_when: true
+      loop: "{{ _meus | subelements('shares') }}"
+      loop_control:
+        label: "{{ item.0.vmid }} {{ item.1.mp }}"
+
+    # Hookscript: o pre-start espera os shares montados no nó, com teto. O
+    # storage.cfg é do 00-proxmox-setup; aqui só se liga o mesmo valor.
+    - name: Ler os storages que aceitam snippets
+      ansible.builtin.command: pvesm status --content snippets
+      register: _snippets
+      changed_when: false
+      check_mode: false
+
+    - name: Ligar snippets no storage local (mesmo valor do proxmox_storage.j2)
+      ansible.builtin.command: pvesm set local --content iso,vztmpl,backup,snippets
+      when: not (_snippets.stdout is search('(?m)^local\s'))
+      changed_when: true
+
+    - name: Garantir a pasta de snippets do storage local
+      ansible.builtin.file:
+        path: /var/lib/vz/snippets
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Mesmo template e mesmo teto do 11: o conteúdo gravado é idêntico.
+    - name: Instalar o hookscript de cada CT  # noqa: no-relative-paths
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/nas/nas-pre-start.sh.j2"
+        dest: "/var/lib/vz/snippets/{{ item.hookscript }}"
+        owner: root
+        group: root
+        mode: "0755"
+      vars:
+        nas_hook_espera_s: "{{ _hook_espera_s }}"
+      loop: "{{ _meus }}"
+      loop_control:
+        label: "{{ item.vmid }}"
+
+    - name: Exigir hookscript livre ou já o esperado
+      ansible.builtin.assert:
+        that: >-
+          not (_cfg_vmid[item.vmid] is search('(?m)^hookscript:\s'))
+          or (_cfg_vmid[item.vmid] is search('(?m)^hookscript:\s' ~ ('local:snippets/' ~ item.hookscript | regex_escape) ~ '$'))
+        fail_msg: "O CT {{ item.vmid }} já tem outro hookscript; não sobrescrevo."
+        quiet: true
+      loop: "{{ _meus }}"
+      loop_control:
+        label: "{{ item.vmid }}"
+
+    - name: Associar o hookscript ao CT (vale no próximo start)
+      ansible.builtin.command: "pct set {{ item.vmid }} --hookscript local:snippets/{{ item.hookscript }}"
+      when: not (_cfg_vmid[item.vmid] is search('(?m)^hookscript:\s'))
+      changed_when: true
+      loop: "{{ _meus }}"
+      loop_control:
+        label: "{{ item.vmid }}"
+
+    - name: Ler a configuração em vigor dos CTs (sem o pendente)
+      ansible.builtin.command: "pct config {{ item.vmid }} --current"
+      loop: "{{ _meus }}"
+      loop_control:
+        label: "{{ item.vmid }}"
+      register: _atual
+      changed_when: false
+      check_mode: false
+
+    # mpN PENDENTE (CT ligado quando o pct set rodou): sem o reboot, o share não
+    # existe no CT. Só dispara na 1ª vez. ⚠️ O CT é nó do Swarm: no reboot as
+    # réplicas dele sobem em outro nó.
+    - name: Reiniciar o CT para os mpN pendentes valerem
+      ansible.builtin.command: "pct reboot {{ item.item.vmid }}"
+      when: >-
+        item.item.shares | map(attribute='mp')
+        | difference(item.stdout | regex_findall('(?m)^(mp\d+):')) | length > 0
+      changed_when: true
+      loop: "{{ _atual.results }}"
+      loop_control:
+        label: "{{ item.item.vmid }}"
+      register: _reboot
+
+    # Segura o próximo nó (serial: 1) até o Swarm voltar no CT reiniciado.
+    - name: Esperar o Swarm ativo no CT reiniciado
+      ansible.builtin.command: >-
+        pct exec {{ item.item.item.vmid }} -- docker info --format {% raw %}'{{ .Swarm.LocalNodeState }}'{% endraw %}
+      loop: "{{ _reboot.results }}"
+      loop_control:
+        label: "{{ item.item.item.vmid }}"
+      when: item is not skipped
+      register: _swarm
+      until: _swarm.rc == 0 and _swarm.stdout | trim == 'active'
+      retries: 40
+      delay: 6
+      changed_when: false

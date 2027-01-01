@@ -392,3 +392,74 @@ variable "hermes_node_disk_size" {
   description = "Disco (GB) do CT do Hermes. Divide o thin pool de ~54 GB do nó secundário."
   default     = 20
 }
+
+# ------------------------------------------------------------------------------
+# CT da agenda do segundo-cerebro-feeder (scf-agenda)
+# ------------------------------------------------------------------------------
+
+# Repo público: sem default, o valor real vive só no terraform.tfvars.
+variable "scf_agenda_vm_id" {
+  type        = number
+  description = "VMID do CT da agenda. Sem default: obrigatório no terraform.tfvars."
+
+  validation {
+    condition     = var.scf_agenda_vm_id >= 100 && floor(var.scf_agenda_vm_id) == var.scf_agenda_vm_id
+    error_message = "scf_agenda_vm_id tem de ser o VMID inteiro (>= 100) do CT da agenda, no terraform.tfvars."
+  }
+}
+
+variable "scf_agenda_hostname" {
+  type        = string
+  description = "Hostname do CT da agenda. Sem default: obrigatório no terraform.tfvars."
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9-]*$", var.scf_agenda_hostname))
+    error_message = "scf_agenda_hostname tem de ser um hostname (minúsculas, dígitos e hífen), no terraform.tfvars."
+  }
+}
+
+variable "scf_agenda_node_ip" {
+  type        = string
+  description = "IP estático (CIDR) do CT da agenda na VLAN homelab."
+
+  validation {
+    condition     = can(cidrhost(var.scf_agenda_node_ip, 0))
+    error_message = "scf_agenda_node_ip tem de ser IPv4 em notação CIDR (ex.: 192.0.2.10/24)."
+  }
+}
+
+# Tag e digest: o digest é o que o PVE baixa; a tag é só legenda. Trocar o
+# digest recria o CT.
+variable "scf_agenda_imagem" {
+  type        = string
+  description = "Imagem OCI da fábrica do CT da agenda (ghcr.io/gleitoncampos/scf-agenda:<tag>@sha256:<64>)."
+
+  validation {
+    condition     = can(regex("^ghcr\\.io/gleitoncampos/scf-agenda:[0-9A-Za-z._-]+@sha256:[0-9a-f]{64}$", var.scf_agenda_imagem))
+    error_message = "scf_agenda_imagem tem de ser ghcr.io/gleitoncampos/scf-agenda:<tag>@sha256:<64 hex>, no terraform.tfvars."
+  }
+}
+
+variable "scf_agenda_cores" {
+  type        = number
+  description = "CPU cores do CT da agenda."
+  default     = 2
+}
+
+variable "scf_agenda_memory" {
+  type        = number
+  description = "RAM dedicada (MB) do CT da agenda. O nó secundário já está sobrecomprometido; a agenda roda de madrugada."
+  default     = 3072
+}
+
+variable "scf_agenda_swap" {
+  type        = number
+  description = "Swap (MB) do CT da agenda."
+  default     = 2048
+}
+
+variable "scf_agenda_disk_size" {
+  type        = number
+  description = "Disco (GB) do CT da agenda: imagem, imagens scf-* do feeder e estado. Cresce depois com pct resize."
+  default     = 16
+}

@@ -105,7 +105,12 @@ def die(msg: str, *, hint: str = "") -> None:
 GENERATED = [
     ("portainer_admin_password", "senha", True, "Portainer — admin do cluster"),
     ("grafana_admin_password", "senha", True, "Grafana — admin"),
-    ("postgres_paperless_password", "senha", False, ""),
+    ("paperless_postgres_password", "senha", False, ""),
+    ("galeria_db_password", "senha", False, ""),
+    # Administradores do paperless e da galeria, criados pelo 04. Ficam só no
+    # vault (decisão do dono): não vão para o arquivo de credenciais.
+    ("paperless_admin_password", "senha", False, ""),
+    ("galeria_admin_password", "senha", False, ""),
     ("postgres_vikunja_password", "senha", False, ""),
     ("postgres_linkwarden_password", "senha", False, ""),
     ("paperless_secret_key", "hex", False, ""),
@@ -134,6 +139,15 @@ GENERATED = [
     # 00-omv-setup.yml cria o usuário com ela e o 09-orca-host.yml a grava na
     # credencial do CIFS).
     ("homelab_local_smb_password", "senha", False, ""),
+    # Usuário SMB `scf-agenda` do OMV, dono do share gdrive (Drive montado pelo
+    # rclone no NAS); o 13-scf-agenda.yml monta o share com ela no nó do CT.
+    ("scf_agenda_smb_password", "senha", False, ""),
+    # Usuários SMB dos shares `paperless`, `galeria` e `triagem` (este só
+    # leitura). Mesmo molde: o 00-omv-setup.yml cria os usuários com elas e o
+    # host que monta o share as grava na credencial do CIFS.
+    ("paperless_smb_password", "senha", False, ""),
+    ("galeria_smb_password", "senha", False, ""),
+    ("triagem_ro_smb_password", "senha", False, ""),
     # Dois usuários do NUT, duas senhas. Separar não é zelo: o usuário
     # `upsmon` primary pode declarar FSD e derrubar o parque inteiro, e o
     # secondary só obedece. Não há terceira para o exportador do Prometheus —
@@ -276,7 +290,10 @@ MINIMO_ADMIN = 12
 # não o separa sozinho.
 POR_AMBIENTE = {
     "cloudflare_api_token",
-    "postgres_paperless_password",
+    "paperless_postgres_password",
+    "galeria_db_password",
+    "paperless_admin_password",
+    "galeria_admin_password",
     "postgres_vikunja_password",
     "postgres_linkwarden_password",
     "portainer_admin_password",
@@ -1011,6 +1028,12 @@ def render_vault(env: str, resp: dict, seg: dict, ssh_pub: str) -> str:
         "",
         f"proxmox_alert_email: {resp['alerta_email']!r}",
         "",
+        "# Administradores do paperless e da galeria (04): o usuário do sistema e o",
+        "# e-mail de alerta, que é o login da galeria.",
+        f"paperless_admin_user: {resp['ssh_user']!r}",
+        f"galeria_admin_email: {resp['alerta_email']!r}",
+        f"galeria_admin_name: {resp['ssh_user']!r}",
+        "",
     ]
     return "\n".join(linhas)
 
@@ -1234,6 +1257,7 @@ def render_tfvars(resp: dict, seg: dict, ssh_pub: str) -> str:
 
     orca = resp.get("orca") or {}
     hermes = resp.get("hermes") or {}
+    scf_agenda = resp.get("scf_agenda") or {}
 
     return f"""\
 # Gerado por IaC/bootstrap/bootstrap.py em {date.today().isoformat()}
@@ -1274,6 +1298,12 @@ hermes_node_ip         = "{ip("hermes")}"
 # CT do Hermes: mesma regra do Orca.
 hermes_vm_id           = {hermes.get("vmid", 0)}
 hermes_hostname        = "{hermes.get("hostname", "")}"
+# CT da agenda (13-scf-agenda.yml): mesma regra do Orca. A imagem (tag e digest
+# publicados pela fábrica) é preenchida à mão: sem ela, a validation falha.
+scf_agenda_node_ip     = "{ip("scf_agenda")}"
+scf_agenda_vm_id       = {scf_agenda.get("vmid", 0)}
+scf_agenda_hostname    = "{scf_agenda.get("hostname", "")}"
+scf_agenda_imagem      = ""
 swarm_gateway          = "{alvo["gateway"]}"
 """
 

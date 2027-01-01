@@ -122,6 +122,27 @@
         state: present
         attachable: true
 
+    # Label da stack vision (Orca, Hermes, Muse): marca só os hosts com
+    # `homelab_vision_node=true` na linha do inventário, sem hostname no
+    # versionado. O nome do nó no Swarm é o hostname do host, não o nome do
+    # inventário: os facts vêm do próprio host, mesmo com --limit no manager.
+    - name: Coletar o hostname dos nós da stack vision
+      ansible.builtin.setup:
+        gather_subset: [min]
+      delegate_to: "{{ item }}"
+      delegate_facts: true
+      loop: "{{ groups['homelab'] }}"
+      when: hostvars[item].homelab_vision_node | default(false) | bool
+
+    - name: Aplicar a label homelab.vision nos nós da stack vision
+      community.docker.docker_node:
+        hostname: "{{ hostvars[item].ansible_hostname }}"
+        labels:
+          homelab.vision: "true"
+        labels_state: merge
+      loop: "{{ groups['homelab'] }}"
+      when: hostvars[item].homelab_vision_node | default(false) | bool
+
     - name: Criar diretório do manifest do Portainer no nó Manager
       ansible.builtin.file:
         path: "{{ stack_manifest_dir }}/portainer"
@@ -129,6 +150,31 @@
         owner: root
         group: root
         mode: "0755"
+
+    # Portainer e Traefik da fábrica rodam como 65532 e quem acerta o dono do
+    # /data é o 01. Sem ele o Portainer entra em crash loop ("permission
+    # denied" no portainer.db) e a gerência fica fora: parar antes de trocar.
+    - name: Ler o dono dos dados do Portainer e do Traefik
+      ansible.builtin.stat:
+        path: "{{ containers_base_dir }}/{{ item }}"
+      register: dono_dados
+      loop:
+        - portainer
+        - traefik/data
+        - traefik/data/acme.json
+
+    # O acme.json não existe em host novo: o Traefik o cria no primeiro ACME.
+    - name: Exigir dados do Portainer e do Traefik com dono 65532
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists or item.item == 'traefik/data/acme.json'
+          - not item.stat.exists or item.stat.uid == 65532
+        fail_msg: >-
+          {{ containers_base_dir }}/{{ item.item }} não existe ou não é do uid
+          65532. Rode o 01-bootstrap-os.yml antes deste playbook.
+      loop: "{{ dono_dados.results }}"
+      loop_control:
+        label: "{{ item.item }}"
 
     # O docker_stack sobe a cópia do compose do disco do control node: aqui o
     # disco é a fonte certa (no portainer_stack.yml é o ref remoto). Vem antes
@@ -227,6 +273,20 @@
       loop_control:
         label: "{{ item.dest }}"
 
+    # O Traefik roda como 65532 no grupo docker do nó; o GID varia por host.
+    - name: Obter o GID do grupo docker
+      ansible.builtin.getent:
+        database: group
+        key: docker
+
+    - name: Recusar GID do grupo docker vazio
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.getent_group['docker'][1] | default('') | length > 0
+        fail_msg: >-
+          GID do grupo docker vazio no nó manager: o Traefik subiria sem acesso
+          ao socket e às rotas.
+
     - name: Subir a Stack do Traefik Ingress via Portainer (create-or-update)
       ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
       vars:
@@ -244,6 +304,8 @@
             value: "{{ cloudflare_api_token }}"
           - name: "ACME_CASERVER"
             value: "{{ acme_caserver }}"
+          - name: "DOCKER_GID"
+            value: "{{ ansible_facts.getent_group['docker'][1] }}"
         portainer_endpoint_id: "{{ endpoint_id }}"
       no_log: true
 
@@ -261,6 +323,21 @@
       until: _traefik_portas.stdout.split() == ['host', 'host']
       retries: 12
       delay: 5
+
+    - name: Subir a Stack do socket-proxy via Portainer (create-or-update)
+      ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
+      vars:
+        stack_name: "socket-proxy"
+        stack_repo_url: "{{ github_repo_url }}"
+        stack_repo_ref: "{{ github_repo_branch }}"
+        stack_compose_path: "docker/socket-proxy/swarm/compose.yml"
+        # Sem segredo; o portainer_stack.yml exige lista não vazia.
+        stack_env:
+          - name: "TZ"
+            value: "{{ timezone }}"
+        portainer_endpoint_id: "{{ endpoint_id }}"
+      # Sem segredo no stack_env; no_log segue o padrão (as tasks levam o JWT).
+      no_log: true
 
     - name: Exibir confirmação do Bootstrap de Infraestrutura
       ansible.builtin.debug:

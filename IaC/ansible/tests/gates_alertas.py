@@ -50,7 +50,7 @@ ALL_YML = REPO / "IaC/ansible/inventories/_common/all.yml"
 SEVERIDADES = {"critico", "aviso"}
 OBRIGATORIOS = {"Watchdog", "AlvoFora", "NobreakNaBateria", "WanDpingerSemResposta",
                 "WanPerdaAlta", "WanTextfileParado", "WanCaiuPrincipal", "WanCaiuBackup", "WanInstavel", "DiscoQuaseCheio", "DiscoEnchendo", "MemoriaAlta",
-                "PveStorageQuaseCheio", "PveStorageEnchendo",
+                "PveStorageQuaseCheio", "PveStorageEnchendo", "PveStorageEnchendoRapido",
                 "NoDoSwarmSumiu", "NobreakLB", "NobreakTensaoEntradaCritica", "NobreakTensaoEntradaPrecaria",
                 "NobreakPotenciaAlta", "NobreakPotenciaCritica", "NobreakTemperaturaAlta", "NobreakTemperaturaCritica",
                 "NobreakTrocarBateria", "NobreakCargaBaixa", "RegraDeLogFalhando",
@@ -237,7 +237,7 @@ checar(any(e["src"] == "alertmanager.yml.j2" and e["servico"] == "alertmanager"
        "monitoring_sidecar_files renderiza alertmanager.yml.j2 em /srv/containers/alertmanager/alertmanager.yml")
 
 # --- playbook 03: a senha e o diretório de dados ---------------------------
-_play = yaml.safe_load(PLAYBOOK.read_text(encoding="utf-8"))[1]
+_play = next(p for p in yaml.safe_load(PLAYBOOK.read_text(encoding="utf-8")) if p.get("hosts") == "homelab_managers")
 _tasks = _play["tasks"]
 _senha = [t for t in _tasks if (t.get("ansible.builtin.copy") or {}).get("dest") == "/srv/containers/alertmanager/ntfy-senha"]
 _dados = [t for t in _tasks if (t.get("ansible.builtin.file") or {}).get("path") == "/srv/containers/alertmanager/data"]
