@@ -106,10 +106,11 @@
     # com a que o 00-proxmox-setup.yml grava em
     # /etc/pve/priv/storage/<id>.pw — as duas saem da mesma chave do vault.
     omv_backup_user: smb
-    # Share e usuário SMB próprios do CT do Orca (servidor do Orca): o state do
+    # Share e usuário SMB próprios do Orca (stack vision): o state do
     # Terraform e os arquivos locais do repo vivem aqui, e só este usuário lê e
-    # escreve. O nome do usuário tem de bater com `orca_nas_user`
-    # (group_vars/orca/10-defaults.yml); a senha é a mesma chave do vault.
+    # escreve. O nome do usuário tem de bater com o `user` do share
+    # homelab-local (group_vars/proxmox/10-defaults.yml); a senha é a mesma
+    # chave do vault.
     omv_homelab_local_user: homelab-local
     omv_homelab_local_share: homelab-local
     # Pastas de uso pessoal no pool sem SSD, montadas pelas estações e pelo
@@ -692,7 +693,7 @@
       changed_when: true
       no_log: true
 
-    - name: "Criar o usuário SMB do CT do Orca ({{ omv_homelab_local_user }})"
+    - name: "Criar o usuário SMB do share homelab-local ({{ omv_homelab_local_user }})"
       ansible.builtin.command:
         argv:
           - omv-rpc
@@ -703,7 +704,7 @@
           - "{{ {'name': omv_homelab_local_user,
                  'password': homelab_local_smb_password,
                  'shell': '/usr/sbin/nologin', 'groups': [],
-                 'comment': 'CT do Orca - state do Terraform e arquivos locais', 'email': '',
+                 'comment': 'Orca da stack vision - state do Terraform e arquivos locais', 'email': '',
                  'disallowusermod': true, 'sshpubkeys': []} | to_json }}"
       when:
         - omv_bin.stat.exists
@@ -930,7 +931,7 @@
 
     # Mesmo molde do backup, no pool sem SSD. `hidedotfiles: false`: metade dos
     # arquivos locais começa com ponto (.ansible_vault_pass, .githooks/).
-    - name: "Criar a pasta compartilhada do CT do Orca no pool sem SSD: {{ omv_homelab_local_share }}"
+    - name: "Criar a pasta compartilhada do share homelab-local no pool sem SSD: {{ omv_homelab_local_share }}"
       ansible.builtin.command:
         argv:
           - omv-rpc
@@ -941,7 +942,7 @@
           - "{{ {'uuid': mergerfs_new_object_uuid,
                  'name': omv_homelab_local_share,
                  'reldirpath': omv_homelab_local_share ~ '/',
-                 'comment': 'CT do Orca: state do Terraform e arquivos locais',
+                 'comment': 'Orca da stack vision: state do Terraform e arquivos locais',
                  'mntentref': ((omv_pools.stdout | from_json).data
                                | selectattr('name', 'equalto', mergerfs_base_pool_name)
                                | map(attribute='mntentref') | first),
@@ -952,7 +953,7 @@
         - omv_homelab_local_share not in ((omv_pastas.stdout | from_json).data | map(attribute='name') | list)
       changed_when: true
 
-    - name: Guardar o uuid da pasta do CT do Orca
+    - name: Guardar o uuid da pasta do share homelab-local
       ansible.builtin.set_fact:
         omv_pasta_homelab_local_uuid: >-
           {{ (omv_pasta_homelab_local.stdout | from_json).uuid
@@ -964,7 +965,7 @@
         - omv_bin.stat.exists
         - not ansible_check_mode
 
-    - name: Ler os privilégios atuais da pasta do CT do Orca
+    - name: Ler os privilégios atuais da pasta do share homelab-local
       ansible.builtin.command:
         argv: [omv-rpc, -u, admin, ShareMgmt, get, "{{ {'uuid': omv_pasta_homelab_local_uuid} | to_json }}"]
       register: omv_pasta_homelab_local_atual
@@ -973,7 +974,7 @@
         - omv_bin.stat.exists
         - not ansible_check_mode
 
-    - name: "Dar leitura e escrita na pasta do CT do Orca só ao usuário {{ omv_homelab_local_user }}"
+    - name: "Dar leitura e escrita na pasta do share homelab-local só ao usuário {{ omv_homelab_local_user }}"
       ansible.builtin.command:
         argv:
           - omv-rpc
@@ -996,7 +997,7 @@
              | default([], true) }}
       changed_when: true
 
-    - name: "Criar o compartilhamento SMB do CT do Orca ({{ omv_homelab_local_share }})"
+    - name: "Criar o compartilhamento SMB do share homelab-local ({{ omv_homelab_local_share }})"
       ansible.builtin.command:
         argv:
           - omv-rpc
@@ -1006,7 +1007,7 @@
           - setShare
           - "{{ {'uuid': mergerfs_new_object_uuid, 'enable': true,
                  'sharedfolderref': omv_pasta_homelab_local_uuid,
-                 'comment': 'CT do Orca: state do Terraform e arquivos locais',
+                 'comment': 'Orca da stack vision: state do Terraform e arquivos locais',
                  'guest': 'no', 'readonly': false, 'browseable': false,
                  'recyclebin': false, 'recyclemaxsize': 0, 'recyclemaxage': 0,
                  'hidedotfiles': false, 'inheritacls': false,

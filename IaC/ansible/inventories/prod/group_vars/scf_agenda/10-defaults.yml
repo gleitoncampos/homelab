@@ -5,7 +5,7 @@
 # feeder e caminhos do vault vivem no `99-local.yml` ao lado (gitignorado), que
 # carrega depois e sobrescreve. O 13 recusa TROCAR.
 #
-# FORA do grupo `homelab` de propósito, como o Orca e o Hermes: o
+# FORA do grupo `homelab` de propósito: o
 # 01-bootstrap-os e o Swarm não se aplicam a ele.
 
 # Hostname e VMID: os mesmos `scf_agenda_hostname`/`scf_agenda_vm_id` do

@@ -62,8 +62,6 @@ else
       -var 'proxmox_api_token_secret_primary=00000000-0000-0000-0000-000000000000' \
       -var 'proxmox_api_token_secret_secondary=00000000-0000-0000-0000-000000000000' \
       -var 'proxmox_node_primary=no1' -var 'proxmox_node_secondary=no2' \
-      -var 'orca_vm_id=990' -var 'orca_hostname=orca-teste' \
-      -var 'hermes_vm_id=991' -var 'hermes_hostname=hermes-teste' \
       -var 'scf_agenda_vm_id=992' -var 'scf_agenda_hostname=scf-teste' \
       -var "scf_agenda_imagem=$IMAGEM_EX" \
       -target=proxmox_virtual_environment_container.scf_agenda 2>&1

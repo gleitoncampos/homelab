@@ -134,10 +134,10 @@ GENERATED = [
     # OMV. A conta vive no config.xml, que a recriação da VM destrói — sem esta
     # chave, uma reconstrução devolve o NAS com um administrador a menos.
     ("omv_admin_password", "senha", True, "NAS — segundo administrador"),
-    # Usuário SMB `homelab-local`, dono único do share do CT do Orca (state do
+    # Usuário SMB `homelab-local`, dono único do share homelab-local (state do
     # Terraform e arquivos locais). Gerada, não humana: só máquina a usa (o
-    # 00-omv-setup.yml cria o usuário com ela e o 09-orca-host.yml a grava na
-    # credencial do CIFS).
+    # 00-omv-setup.yml cria o usuário com ela e o 12-nas-documentos-galeria.yml a
+    # grava na credencial do CIFS do nó da vision).
     ("homelab_local_smb_password", "senha", False, ""),
     # Usuário SMB `scf-agenda` do OMV, dono do share gdrive (Drive montado pelo
     # rclone no NAS); o 13-scf-agenda.yml monta o share com ela no nó do CT.
@@ -258,7 +258,7 @@ EXTERNAL = [
         "",
         "",
     ),
-    # Hermes: sem eles o 10-hermes-host.yml aborta no gate do vault.
+    # Hermes: sem eles o 14-stack-vision.yml aborta no gate do vault.
     (
         "hermes_api_key",
         "Chave do OpenRouter para o Hermes (vazio se não usar o Hermes)",
@@ -269,7 +269,7 @@ EXTERNAL = [
         "hermes_webapp_senha_hash",
         "Hash scrypt da senha do Webapp do Hermes (vazio se não usar o Hermes)",
         "",
-        "Cole o HASH, nunca a senha: comando em group_vars/hermes/10-defaults.yml",
+        "Cole o HASH, nunca a senha: comando em inventories/vault.yml.example",
     ),
     # Stack de mídia: sem ela o 14-midia.yml aborta no gate do vault.
     (
@@ -1276,8 +1276,6 @@ def render_tfvars(resp: dict, seg: dict, ssh_pub: str) -> str:
         v = alvo.get(chave, default)
         return f"{v}/{cidr}" if v else ""
 
-    orca = resp.get("orca") or {}
-    hermes = resp.get("hermes") or {}
     scf_agenda = resp.get("scf_agenda") or {}
     midia = resp.get("midia") or {}
 
@@ -1311,22 +1309,15 @@ docker_swarm_node01_ip = "{ip("manager")}"
 docker_swarm_node02_ip = "{ip("worker")}"
 omv_nas_ip             = "{ip("omv")}"
 dev_node_ip            = "{ip("dev")}"
-orca_node_ip           = "{ip("orca")}"
-# CT do Orca: VMID e hostname reais (repo público: só aqui e no 99-local.yml do
-# grupo orca). Sem resposta, 0 e "" falham na validation do variables.tf.
-orca_vm_id             = {orca.get("vmid", 0)}
-orca_hostname          = "{orca.get("hostname", "")}"
-hermes_node_ip         = "{ip("hermes")}"
-# CT do Hermes: mesma regra do Orca.
-hermes_vm_id           = {hermes.get("vmid", 0)}
-hermes_hostname        = "{hermes.get("hostname", "")}"
-# CT da agenda (13-scf-agenda.yml): mesma regra do Orca. A imagem (tag e digest
-# publicados pela fábrica) é preenchida à mão: sem ela, a validation falha.
+# CT da agenda (13-scf-agenda.yml): VMID e hostname reais (repo público: só aqui
+# e no 99-local.yml do grupo scf_agenda). Sem resposta, 0 e "" falham na
+# validation do variables.tf. A imagem (tag e digest publicados pela fábrica) é
+# preenchida à mão: sem ela, a validation falha.
 scf_agenda_node_ip     = "{ip("scf_agenda")}"
 scf_agenda_vm_id       = {scf_agenda.get("vmid", 0)}
 scf_agenda_hostname    = "{scf_agenda.get("hostname", "")}"
 scf_agenda_imagem      = ""
-# CT da mídia (14-midia.yml): mesma regra do Orca.
+# CT da mídia (14-midia.yml): mesma regra da agenda.
 midia_node_ip          = "{ip("midia")}"
 midia_vm_id            = {midia.get("vmid", 0)}
 midia_hostname         = "{midia.get("hostname", "")}"

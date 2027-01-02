@@ -1,7 +1,7 @@
 # Instalação
 
-Do hardware vazio às stacks no ar, em 15 passos, os hosts opcionais (Orca,
-Hermes, GPU) e como operar depois. As
+Do hardware vazio às stacks no ar, em 15 passos, o host opcional (GPU) e
+como operar depois. As
 premissas de arquitetura estão em [`CLAUDE.md`](../CLAUDE.md).
 
 **Só contribuir com código?** `make hooks` uma vez, depois
@@ -461,33 +461,11 @@ Conferência:
 ssh <no-primario> /usr/local/bin/upsc nobreak@localhost
 ```
 
-## Hosts opcionais, depois do passo 15
+## Host opcional, depois do passo 15
 
-Os três ficam fora de `site.yml` e não estão no grupo `homelab`. Antes de cada
-um, preencha o `group_vars/<grupo>/99-local.yml` do host e declare o grupo no
-`hosts.ini`. No Orca e no Hermes os defaults versionados são `TROCAR`; na GPU
-são valores de exemplo, e `gpu_mac` não tem default.
-
-### CT do Orca
-
-Num CT novo, depois do `terraform apply`, grave as features do CT (nesting e
-keyctl exigem root; o token do Terraform não pode):
-
-```bash
-ansible-playbook playbooks/00-proxmox-setup.yml --tags docker_ct
-ansible-playbook playbooks/09-orca-host.yml --tags base,ferramentas,orca,observabilidade,nas
-```
-
-⚠️ O link de pareamento do Orca é segredo e só aparece no journal do
-`orca-serve`, no host. Nenhuma task o lê.
-
-### CT do Hermes
-
-Depois do `terraform apply`. Os segredos vêm do vault:
-
-```bash
-ansible-playbook playbooks/10-hermes-host.yml --tags base,hermes,orca_cli,observabilidade
-```
+Fica fora de `site.yml` e não está no grupo `homelab`. Antes, preencha o
+`group_vars/gpu/99-local.yml` do host e declare o grupo no `hosts.ini`. Os
+defaults versionados são valores de exemplo, e `gpu_mac` não tem default.
 
 ### Host de GPU
 
@@ -575,8 +553,6 @@ isso restringe o **passo**. `--limit` restringe **hosts**, nunca playbooks:
 | stacks de utilitários | `ansible-playbook playbooks/05-stack-utilities.yml` | `homelab_managers` |
 | backup dos convidados | `ansible-playbook playbooks/06-backup.yml` | `proxmox` |
 | host de GPU | `ansible-playbook playbooks/08-gpu-host.yml --limit gpu,homelab_managers` | `gpu` |
-| CT do Orca | `ansible-playbook playbooks/09-orca-host.yml` | `orca` |
-| CT do Hermes | `ansible-playbook playbooks/10-hermes-host.yml` | `hermes` |
 | fila do MeTube no NAS | `ansible-playbook playbooks/11-metube-nas.yml` | `proxmox` |
 | shares do paperless e da galeria no NAS | `ansible-playbook playbooks/12-nas-documentos-galeria.yml` | `proxmox` |
 | CT da agenda do feeder | `ansible-playbook playbooks/13-scf-agenda.yml` (fora da janela 23:00-06:00) | `scf_agenda`, `proxmox`, `gpu`, `homelab_managers` |
@@ -614,8 +590,8 @@ storage pendentes (as duas passadas, acima), e o único aviso é o resumo final.
 
 Ficam **fora** de `site.yml`, disparados à mão: `00-node-bootstrap.yml`,
 `00-proxmox-api-token.yml`, `04-stack-management.yml`, `05-stack-utilities.yml`,
-`06-backup.yml`, `07-nut-ups.yml`, `08-gpu-host.yml`, `09-orca-host.yml`,
-`10-hermes-host.yml`, `11-metube-nas.yml`, `12-nas-documentos-galeria.yml`, `13-scf-agenda.yml` e os de `playbooks/network/`. O `04` e o `05`
+`06-backup.yml`, `07-nut-ups.yml`, `08-gpu-host.yml`,
+`11-metube-nas.yml`, `12-nas-documentos-galeria.yml`, `13-scf-agenda.yml` e os de `playbooks/network/`. O `04` e o `05`
 estão fora porque o catálogo deles ainda sobe serviço sem autenticação: rodar só
 depois de revisá-lo.
 

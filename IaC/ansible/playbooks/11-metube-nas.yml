@@ -6,8 +6,8 @@
 # node02 (worker do Swarm, as réplicas dele mudam de nó), e o 04 roda a cada
 # deploy de stack.
 #
-# Mesma forma do play do nó do 09-orca-host.yml (credencial 0600, fstab noauto,
-# unit com retentativa, mp0, hookscript pre-start), sem generalizar o 09.
+# Mesma forma do play do nó do antigo CT do Orca (credencial 0600, fstab
+# noauto, unit com retentativa, mp0, hookscript pre-start).
 # Diferença: o nó monta só a fila (//host/share/<subdir>, prefixpath do cifs),
 # não o share inteiro. A origem do mp0 é o próprio ponto de montagem, que existe
 # vazio sem NAS: o CT (worker do Swarm) sobe mesmo com o NAS fora.

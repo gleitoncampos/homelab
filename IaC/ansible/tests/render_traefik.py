@@ -36,17 +36,14 @@ GRUPOS = {
     "openwrt": ["ap-um"],
     "proxmox": ["hv-um", "hv-dois"],
     "omv": ["nas-um"],
-    "hermes": ["hermes-um"],
     "midia": ["midia-um"],
 }
 # ⚠️ O nome de inventário e o `*_hostname` são DE PROPÓSITO diferentes.
-IDENTIDADE = {"fw-um": "firewall-renomeado", "ap-um": "ponto-de-acesso", "nas-um": "nas-renomeado",
-              "hermes-um": "agente-renomeado"}
+IDENTIDADE = {"fw-um": "firewall-renomeado", "ap-um": "ponto-de-acesso", "nas-um": "nas-renomeado"}
 ENDERECOS = {
     "fw-um": "192.0.2.1", "ap-um": "192.0.2.2",
     "hv-um": "192.0.2.40", "hv-dois": "192.0.2.41",
     "nas-um": "192.0.2.20",
-    "hermes-um": "192.0.2.50",
     "midia-um": "192.0.2.60",
 }
 # O AP é alcançado pela gerência, não pelo `ansible_host` (endereço antigo).
@@ -63,8 +60,6 @@ CONTEXTO = {
         "hv-dois": {"ansible_host": ENDERECOS["hv-dois"]},
         "nas-um": {"ansible_host": ENDERECOS["nas-um"],
                    "omv_hostname": IDENTIDADE["nas-um"]},
-        "hermes-um": {"ansible_host": ENDERECOS["hermes-um"],
-                      "hermes_hostname": IDENTIDADE["hermes-um"]},
         "midia-um": {"ansible_host": ENDERECOS["midia-um"]},
     },
     "homelab_domain": "casa.example",
@@ -131,24 +126,17 @@ esperados = {
 } | MIDIA
 checar(set(routers) == esperados,
        f"uma rota por equipamento dos quatro grupos e por UI da mídia ({len(esperados)})")
-# O Hermes saiu do CT para a stack vision, com rota por label: o grupo hermes
-# continua no inventário (até o PR 5) e não pode voltar a gerar rota @file, que
-# colidiria com a do label.
-checar(IDENTIDADE["hermes-um"] not in texto and ENDERECOS["hermes-um"] not in texto,
-       "grupo hermes no inventário não gera rota (Hermes roda na stack vision)")
 if set(routers) != esperados:
     print(f"     obtido: {sorted(routers)}")
 
 # O CONTROLE NEGATIVO. Se o template voltar a usar o nome de inventário, estes
 # nomes aparecem no render e o gate fica vermelho.
-for inventario in ("fw-um", "ap-um", "nas-um", "hermes-um"):
+for inventario in ("fw-um", "ap-um", "nas-um"):
     checar(inventario not in texto,
            f"o nome de inventário '{inventario}' NÃO aparece no render "
            f"(a rota segue *_hostname, não o inventário)")
 
 for nome, ident in IDENTIDADE.items():
-    if nome == "hermes-um":
-        continue
     regra = (routers.get(ident) or {}).get("rule", "")
     checar(regra == f"Host(`{ident}.casa.example`)",
            f"Host() de {nome} usa a identidade '{ident}'")

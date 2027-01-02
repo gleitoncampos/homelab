@@ -113,8 +113,8 @@ checar(all(s.get("origem", "").startswith("/mnt/nas-") for s in sh.values()), "o
 
 vault = ler(RAIZ / "inventories/vault.yml.example")
 checar(re.search(r"^scf_agenda_smb_password:", vault, re.M) is not None, "vault.yml.example declara scf_agenda_smb_password")
-orca = yaml.safe_load(ler(RAIZ / "inventories/prod/group_vars/orca/10-defaults.yml")) or {}
-checar("IaC/ansible/inventories/prod/group_vars/scf_agenda/99-local.yml" in orca.get("orca_arquivos_locais", []),
+comum = yaml.safe_load(ler(RAIZ / "inventories/_common/all.yml")) or {}
+checar("IaC/ansible/inventories/prod/group_vars/scf_agenda/99-local.yml" in comum.get("vision_orca_arquivos_locais", []),
        "99-local da agenda visível no clone do Orca")
 
 # --- Playbook 13 ---

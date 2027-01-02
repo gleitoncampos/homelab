@@ -724,95 +724,10 @@ resource "proxmox_virtual_environment_container" "docker_dev_node" {
 }
 
 # ------------------------------------------------------------------------------
-# CT do Orca: servidor headless do Orca
-# ------------------------------------------------------------------------------
-#
-# Fica no nó secundário, como o CT 210. CT NOVO: sem colisão de VMID esperada
-# (confirme com `pvesh get /cluster/resources` antes do primeiro apply).
-# Repo público: VMID e hostname reais só no terraform.tfvars (orca_vm_id,
-# orca_hostname), iguais a orca_vmid/orca_hostname do group_vars/orca/99-local.yml.
-# Diferente de 200/201/210, é NÃO privilegiado: roda Docker (agentes do Orca),
-# mas não Swarm, então não há motivo para paridade de guest com o Swarm.
-resource "proxmox_virtual_environment_container" "orca_node" {
-  node_name = var.proxmox_node_secondary
-  provider  = proxmox.secondary
-  vm_id     = var.orca_vm_id
-
-  unprivileged = true
-
-  initialization {
-    hostname = var.orca_hostname
-
-    ip_config {
-      ipv4 {
-        address = var.orca_node_ip
-        gateway = var.swarm_gateway
-      }
-    }
-
-    dns {
-      domain  = var.guest_search_domain
-      servers = [var.swarm_gateway]
-    }
-
-    user_account {
-      keys = [var.ssh_public_key]
-    }
-  }
-
-  cpu {
-    cores = var.orca_node_cores
-  }
-
-  memory {
-    dedicated = var.orca_node_memory
-    swap      = var.orca_node_swap
-  }
-
-  # SEM bloco `features`: em CT não privilegiado o PVE só aceita `nesting`
-  # vindo do token, e o keyctl daria 403 na criação. nesting=1,keyctl=1 (sem
-  # fuse: o spike provou que não precisa) são gravados como root pelo
-  # 00-proxmox-setup (`--tags docker_ct`, logo depois do apply), como nos CTs
-  # 200/201/210.
-
-  network_interface {
-    name    = "eth0"
-    bridge  = var.network_bridge
-    vlan_id = var.vlan_homelab
-  }
-
-  disk {
-    datastore_id = var.vm_datastore_id
-    size         = var.orca_node_disk_size
-  }
-
-  operating_system {
-    template_file_id = proxmox_download_file.lxc_template_secondary.id
-    type             = "debian"
-  }
-
-  started = true
-
-  # Mesma ordem/tempo de desligamento dos CTs do nó secundário (ver CT 210).
-  startup {
-    order      = 3
-    down_delay = 30
-  }
-
-  # O share homelab-local entra como bind mount (mp0) e o hookscript que espera
-  # por ele no pre-start, os dois pelo Ansible (09-orca-host.yml, play do nó):
-  # o token não é root@pam e não cria bind mount nem hookscript. Sem ignorar, o
-  # plan tentaria tirar os dois (o provider lê o hookscript do CT desde a 0.9x).
-  lifecycle {
-    ignore_changes = [mount_point, hook_script_file_id, features] # features: do Ansible (docker_ct)
-  }
-}
-
-# ------------------------------------------------------------------------------
 # CT da mídia: Docker comum (sem Swarm) com as stacks de mídia
 # ------------------------------------------------------------------------------
 #
-# No nó secundário, como o CT do Orca. CT NOVO: confirme o VMID com `pvesh get
+# No nó secundário. CT NOVO: confirme o VMID com `pvesh get
 # /cluster/resources` antes do primeiro apply. Repo público: VMID e hostname
 # reais só no terraform.tfvars (midia_vm_id, midia_hostname), iguais a
 # midia_vmid/midia_hostname do group_vars/midia/99-local.yml.
@@ -855,7 +770,7 @@ resource "proxmox_virtual_environment_container" "midia_node" {
     swap      = var.midia_node_swap
   }
 
-  # SEM bloco `features`, como o CT do Orca: nesting=1,keyctl=1 são gravados
+  # SEM bloco `features`: nesting=1,keyctl=1 são gravados
   # como root pelo 00-proxmox-setup (`--tags docker_ct`) logo depois do apply.
 
   network_interface {
@@ -890,86 +805,6 @@ resource "proxmox_virtual_environment_container" "midia_node" {
   # nem passthrough de dispositivo; sem ignorar, o plan tentaria tirá-los.
   lifecycle {
     ignore_changes = [mount_point, hook_script_file_id, device_passthrough, features] # features: do Ansible (docker_ct)
-  }
-}
-
-# ------------------------------------------------------------------------------
-# CT do Hermes: CT descartável do Hermes Agent, sem Docker, sem bind mount
-# ------------------------------------------------------------------------------
-#
-# Irmão do CT do Orca, no nó secundário. CT NOVO: confirme o VMID com `pvesh get
-# /cluster/resources` antes do primeiro apply. Repo público: VMID e hostname
-# reais só no terraform.tfvars (hermes_vm_id, hermes_hostname).
-resource "proxmox_virtual_environment_container" "hermes_node" {
-  node_name = var.proxmox_node_secondary
-  provider  = proxmox.secondary
-  vm_id     = var.hermes_vm_id
-
-  unprivileged = true
-
-  initialization {
-    hostname = var.hermes_hostname
-
-    ip_config {
-      ipv4 {
-        address = var.hermes_node_ip
-        gateway = var.swarm_gateway
-      }
-    }
-
-    dns {
-      domain  = var.guest_search_domain
-      servers = [var.swarm_gateway]
-    }
-
-    user_account {
-      keys = [var.ssh_public_key]
-    }
-  }
-
-  cpu {
-    cores = var.hermes_node_cores
-  }
-
-  memory {
-    dedicated = var.hermes_node_memory
-    swap      = var.hermes_node_swap
-  }
-
-  # O systemd do Debian 13 em CT não privilegiado precisa de nesting, e o token
-  # aceita `nesting` nesse tipo de CT. Sem keyctl: não há Docker.
-  features {
-    nesting = true
-  }
-
-  network_interface {
-    name    = "eth0"
-    bridge  = var.network_bridge
-    vlan_id = var.vlan_homelab
-  }
-
-  disk {
-    datastore_id = var.vm_datastore_id
-    size         = var.hermes_node_disk_size
-  }
-
-  operating_system {
-    template_file_id = proxmox_download_file.lxc_template_secondary.id
-    type             = "debian"
-  }
-
-  started = true
-
-  # Mesma ordem/tempo de desligamento dos CTs do nó secundário (ver CT 210).
-  startup {
-    order      = 3
-    down_delay = 30
-  }
-
-  # `started` fora do controle do Terraform depois do primeiro apply: um apply
-  # não religa o CT que alguém desligou de propósito.
-  lifecycle {
-    ignore_changes = [started]
   }
 }
 
@@ -1084,11 +919,34 @@ resource "proxmox_virtual_environment_container" "scf_agenda" {
 
   # mp0/mp1 e hookscript: do 13-scf-agenda.yml (shares do NAS montados no nó).
   # features (nesting+keyctl, para o dockerd): do 00-proxmox-setup --tags
-  # docker_ct, como no CT do Orca. `started`: um apply não religa o CT que
+  # docker_ct, como nos CTs 200/201/210. `started`: um apply não religa o CT que
   # alguém desligou de propósito. `environment_variables`: o PVE copia o ENV
   # da imagem OCI para a config do CT (PATH, CLAUDE_CODE_VERSION); sem isto,
   # todo plan quer apagá-las.
   lifecycle {
     ignore_changes = [mount_point, hook_script_file_id, features, started, environment_variables]
+  }
+}
+
+# ------------------------------------------------------------------------------
+# CTs antigos do Orca e do Hermes: fora do state sem destroy
+# ------------------------------------------------------------------------------
+# Substituídos pela stack vision e já apagados no nó (pct destroy). O `removed`
+# só tira os endereços do state no próximo apply, sem tocar o nó: a ação é
+# esquecer, nunca destroy, mesmo que o refresh leia um CT que reaproveitou o
+# VMID. Pode sair depois desse apply.
+removed {
+  from = proxmox_virtual_environment_container.orca_node
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = proxmox_virtual_environment_container.hermes_node
+
+  lifecycle {
+    destroy = false
   }
 }

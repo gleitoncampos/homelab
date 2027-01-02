@@ -14,6 +14,7 @@ E depois (01/01/2027, revisão do Hades): Hermes numa overlay só com o Traefik
 """
 import ipaddress
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -283,12 +284,95 @@ checar(all(x in reinicio for x in ("_vision_hermes_cfg is changed", "_vision_her
                                    "vision_{{ item.svc }}", "not ansible_check_mode")),
        "14 reinicia Hermes e proxy quando arquivo muda")
 comum = yaml.safe_load(ler(RAIZ / "inventories" / "_common" / "all.yml")) or {}
-orca_def = yaml.safe_load(ler(RAIZ / "inventories" / "prod" / "group_vars" / "orca" / "10-defaults.yml")) or {}
-checar(bool(comum.get("vision_orca_arquivos_locais"))
-       and comum.get("vision_orca_arquivos_locais") == orca_def.get("orca_arquivos_locais"),
-       "vision_orca_arquivos_locais = orca_arquivos_locais do CT antigo (mesma lista do guard)")
+checar("IaC/ansible/.ansible_vault_pass" in (comum.get("vision_orca_arquivos_locais") or []),
+       "vision_orca_arquivos_locais traz a senha do vault (lista do guard)")
 for seg in ("hermes_api_key", "hermes_webapp_senha_hash", "hermes_webapp_segredo", "vision_muse_vnc_senha"):
     checar(f"- {seg}" in play, f"vault exige {seg}")
+
+# Skill do Orca entregue ao Hermes pelo 14 (veio do gate do CT antigo do Hermes).
+print("\n== skill do Orca no Hermes ==")
+skill = ler(RAIZ / "files" / "hermes" / "skills" / "orca" / "SKILL.md")
+partes = skill.split("---\n", 2)
+fm = (yaml.safe_load(partes[1]) if len(partes) == 3 else None) or {}
+checar(fm.get("name") == "orca" and 0 < len(str(fm.get("description", ""))) <= 60,
+       "skill: name orca e description de até 60 caracteres")
+checar(len(partes) == 3 and bool(partes[2].strip()), "skill: corpo não vazio")
+for trecho in ("--environment orca", "worktree create", "--repo", "--agent", "--prompt", "orca skills get orca-cli"):
+    checar(trecho in skill, f"skill: contém {trecho}")
+checar(any("worktree rm" in l and "pedido explícito no app" in l for l in skill.splitlines()),
+       "skill: worktree rm só com pedido explícito no app")
+checar(bool(skill) and "TROCAR" not in skill and "pair" not in skill.lower(), "skill: sem TROCAR nem pareamento")
+checar(bool(skill) and not re.search(r"\b(\d{1,3}\.){3}\d{1,3}\b", skill), "skill: sem IP")
+locais = REPO / ".githooks" / "secret-patterns.local.txt"
+if locais.is_file():
+    # grep -E, o mesmo motor do pre-commit; só o rótulo sai na tela.
+    for linha in locais.read_text(encoding="utf-8").splitlines():
+        campos = linha.split("%%")
+        if linha.startswith("#") or len(campos) < 2:
+            continue
+        rc = subprocess.run(["grep", "-qiE", "-e", campos[1]], input=skill, text=True).returncode
+        checar(rc == 1, f"skill: sem {campos[0]} (padrão local)")
+else:
+    print("  AVISO secret-patterns.local.txt ausente: skill não conferida contra os padrões locais")
+vault_ex = ler(RAIZ / "inventories" / "vault.yml.example")
+for seg in ("hermes_api_key", "hermes_webapp_senha_hash", "hermes_webapp_segredo"):
+    checar(re.search(rf"^{seg}:", vault_ex, re.M) is not None, f"vault.yml.example declara {seg}")
+
+
+def todos_rastreados():
+    """Texto de todo arquivo rastreado, menos este gate (que cita os nomes)."""
+    nomes = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"], capture_output=True,
+                           text=True, check=True).stdout.split("\0")
+    proprio = Path(__file__).resolve()
+    textos = []
+    for n in filter(None, nomes):
+        c = REPO / n
+        if c.resolve() == proprio or not c.is_file():
+            continue
+        try:
+            textos.append(c.read_text(encoding="utf-8"))
+        except UnicodeDecodeError:
+            continue
+    return "\n".join(textos)
+
+
+# PR 5: o CT antigo do Hermes saiu do código; a stack vision o substitui.
+print("\n== CT antigo do Hermes fora do código ==")
+TF = REPO / "IaC" / "terraform" / "proxmox"
+# Sem os blocos `removed` do main.tf, que tiram os dois CTs do state sem destroy.
+SEM_REMOVED = re.compile(r"^removed \{.*?^\}", re.M | re.S)
+tf_bruto = "".join(ler(TF / f) for f in ("main.tf", "variables.tf", "outputs.tf", "terraform.tfvars.example"))
+tf = SEM_REMOVED.sub("", tf_bruto)
+for _no in ("orca_node", "hermes_node"):
+    checar(re.search(rf"^removed \{{\s*from = proxmox_virtual_environment_container\.{_no}\s*lifecycle \{{\s*destroy = false", tf_bruto, re.M)
+           is not None, f"{_no} sai do state por removed com destroy = false")
+hosts_example = ler(RAIZ / "inventories" / "prod" / "hosts.ini.example")
+rastreados = SEM_REMOVED.sub("", todos_rastreados())
+# Pelo git, não pelo disco: o clone do dono ainda tem o 99-local.yml gitignorado
+# até a limpeza local depois do merge.
+nomes_rastreados = subprocess.run(["git", "-C", str(REPO), "ls-files"], capture_output=True,
+                                  text=True, check=True).stdout.splitlines()
+arquivos_locais = comum.get("vision_orca_arquivos_locais") or []
+checar(not (RAIZ / "playbooks" / "10-hermes-host.yml").exists(), "playbooks/10-hermes-host.yml removido")
+checar(not any("/group_vars/hermes/" in n for n in nomes_rastreados), "group_vars/hermes removido")
+checar(not any("/group_vars/hermes/" in a for a in arquivos_locais), "group_vars/hermes fora de vision_orca_arquivos_locais")
+checar(not re.search(r"\bhermes_(node|vm_id|hostname)\b", tf), "CT do Hermes fora do Terraform")
+checar(not re.search(r"^\[hermes\]", hosts_example, re.M), "grupo hermes fora do inventário de exemplo")
+checar(not re.search(r"groups\['hermes'\]", rastreados), "nenhum arquivo lê o grupo hermes")
+checar(not re.search(r"10-hermes-host|gates_hermes_host|hermes_vmid|hermes_node", rastreados),
+       "nenhuma referência ao playbook, ao gate ou ao CT antigo do Hermes")
+
+# PR 5: o CT antigo do Orca saiu do código; a stack vision o substitui.
+print("\n== CT antigo do Orca fora do código ==")
+checar(not (RAIZ / "playbooks" / "09-orca-host.yml").exists(), "playbooks/09-orca-host.yml removido")
+checar(not any("/group_vars/orca/" in n for n in nomes_rastreados), "group_vars/orca removido")
+checar(not any("/group_vars/orca/" in a for a in arquivos_locais), "group_vars/orca fora de vision_orca_arquivos_locais")
+checar(not (RAIZ / "templates" / "orca").exists(), "templates/orca removido")
+checar(not re.search(r"\borca_(node|vm_id|hostname)\b", tf), "CT do Orca fora do Terraform")
+checar(not re.search(r"^\[orca\]", hosts_example, re.M), "grupo orca fora do inventário de exemplo")
+checar(not re.search(r"groups\['orca'\]", rastreados), "nenhum arquivo lê o grupo orca")
+checar(not re.search(r"09-orca-host|gates_orca_host|orca-pre-start|orca_vmid|orca_hostname|orca_node", rastreados),
+       "nenhuma referência ao playbook, ao gate ou ao CT antigo do Orca")
 
 if falhas:
     sys.exit(f"\n✗ gates-vision: {len(falhas)} falha(s)")

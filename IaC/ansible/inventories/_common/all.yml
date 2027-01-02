@@ -555,9 +555,6 @@ traefik_certresolver: "cloudflare"
 traefik_porta_proxmox: 8006
 traefik_porta_omv: 80
 traefik_porta_openwrt: 80
-# Porta do Webapp do Hermes no CT antigo (10-hermes-host.yml, sai no PR 5). A
-# stack vision fixa a mesma 9120 no compose e no template vision/hermes-config.yaml.j2.
-hermes_porta: 9120
 # UIs do CT da mídia (docker/_catalog/midia-*/standalone), publicadas no IP do
 # CT e alcançadas pelo Traefik por IP:porta. Aqui, e não no group_vars/midia,
 # porque o rotas.yml.j2 e o prometheus.yml.j2 renderizam no manager; o
@@ -601,9 +598,8 @@ vision_hermes_webapp_usuario: TROCAR
 vision_vnc_cidrs:
   - 100.64.0.0/10
 # Arquivos ignorados pelo git que viram symlink para o share homelab-local no
-# clone do homelab dentro do home do Orca. Cópia de orca_arquivos_locais
-# (group_vars/orca, do CT antigo, que sai no PR 5); o gates-vision exige as
-# duas iguais. Só nomes: o conteúdo nunca é lido.
+# clone do homelab dentro do home do Orca (HOMELAB_ARQUIVOS_LOCAIS, lida pelo
+# homelab-guard da imagem). Só nomes: o conteúdo nunca é lido.
 vision_orca_arquivos_locais:
   - .githooks/secret-patterns.local.txt
   - IaC/.bootstrap-state.local.json
@@ -621,12 +617,10 @@ vision_orca_arquivos_locais:
   - IaC/ansible/inventories/prod/group_vars/all/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/all/vault.yml
   - IaC/ansible/inventories/prod/group_vars/gpu/99-local.yml
-  - IaC/ansible/inventories/prod/group_vars/hermes/99-local.yml
   # group_vars/midia/99-local.yml volta aqui no rollout da mídia: hoje não existe
   # no share, e o link sem force falha.
   - IaC/ansible/inventories/prod/group_vars/network/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/omv/99-local.yml
-  - IaC/ansible/inventories/prod/group_vars/orca/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/proxmox/99-local.yml
   - IaC/ansible/inventories/prod/group_vars/scf_agenda/99-local.yml
   - IaC/ansible/inventories/prod/hosts.ini
