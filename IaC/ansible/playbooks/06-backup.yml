@@ -29,6 +29,9 @@
     # sido criado ou atualizado.
     backup_prune_spec: "keep-daily={{ backup_keep_daily }},keep-weekly={{ backup_keep_weekly }}"
     backup_exclude_path: "/srv/containers/jellyfin/cache/?*"
+    # Login OAuth do Meridian (stack vision): fica fora do backup por decisão
+    # do dono. Restaurou o CT, refaz o `claude login`; o token não vai ao NAS.
+    backup_exclude_path_meridian: "/srv/containers/vision/meridian/claude/?*"
     backup_job_params:
       - "--schedule={{ backup_schedule }}"
       - "--storage={{ backup_storage }}"
@@ -41,6 +44,8 @@
       # Cache do Jellyfin no CT da mídia (14): regenerável e grande. Caminho
       # ancorado na raiz de cada CT; nos outros convidados não existe.
       - "--exclude-path={{ backup_exclude_path }}"
+      # Flag repetida vira lista na API (`exclude-path` é array).
+      - "--exclude-path={{ backup_exclude_path_meridian }}"
 
   pre_tasks:
     # `backup_vmids` deixou de ser obrigatória. Antes o playbook abortava sem
@@ -283,7 +288,11 @@
              or existing_backup_job.get('compress') != 'zstd'
              or (existing_backup_job.get('enabled', 0) | int) != 1
              or existing_backup_job.get('prune-backups', '') != backup_prune_spec
-             or existing_backup_job.get('exclude-path', '') != backup_exclude_path
+             or ((existing_backup_job.get('exclude-path', '') is string)
+                 | ternary((existing_backup_job.get('exclude-path', '') | string).splitlines(),
+                           existing_backup_job.get('exclude-path', []))
+                 | map('trim') | select | sort)
+                != ([backup_exclude_path, backup_exclude_path_meridian] | sort)
              or ((existing_backup_job.get('vmid', '') | string).split(',') | map('trim') | sort)
                 != (backup_vmids_deste_no | map('string') | sort) }}
 

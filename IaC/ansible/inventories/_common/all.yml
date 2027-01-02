@@ -585,7 +585,9 @@ midia_porta_agent: 9001
 # Repo público: modelo e usuário do Webapp reais vivem no
 # prod/group_vars/all/99-local.yml; o 14 recusa TROCAR. Segredos no vault:
 # hermes_api_key, hermes_webapp_senha_hash, hermes_webapp_segredo,
-# vision_muse_vnc_senha e, opcional, vision_muse4ai_api_key.
+# vision_muse_vnc_senha, vision_meridian_api_key e, opcional,
+# vision_muse4ai_api_key. Provedor openrouter ou meridian (o da stack; só depois
+# do `claude login` nele, com vision_hermes_modelo num id Claude no 99-local).
 vision_hermes_provedor: openrouter
 vision_hermes_modelo: TROCAR
 vision_hermes_webapp_usuario: TROCAR

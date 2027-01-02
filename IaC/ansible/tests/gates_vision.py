@@ -11,6 +11,8 @@ E depois (01/01/2027, revisão do Hades): Hermes numa overlay só com o Traefik
        sem rota no Traefik.
   E7 — MUSE4AI_NO_SANDBOX=1 com cap_drop ALL.
   E8 — Orca 1.4.323.
+E depois (01/01/2027): Meridian na stack, só pela vision_interna, com chave
+própria; o Hermes pode usá-lo como provedor.
 """
 import ipaddress
 import re
@@ -29,8 +31,8 @@ ROTAS = REPO / "docker" / "traefik" / "swarm" / "rotas.yml.j2"
 TRAEFIK = REPO / "docker" / "traefik" / "swarm" / "compose.yml"
 CLUSTER = RAIZ / "playbooks" / "02-bootstrap-cluster.yml"
 PROXY = RAIZ / "files" / "vision" / "tinyproxy"
-CONTRATO = {"FQDN_ORCA", "FQDN_HERMES", "VNC_PASSWORD", "TZ", "HOMELAB_ARQUIVOS_LOCAIS"}
-ESPERADOS = {"orca", "hermes", "muse4ai", "muse4ai-proxy", "muse4ai-vnc", "openbot"}
+CONTRATO = {"FQDN_ORCA", "FQDN_HERMES", "VNC_PASSWORD", "TZ", "HOMELAB_ARQUIVOS_LOCAIS", "MERIDIAN_API_KEY"}
+ESPERADOS = {"orca", "hermes", "muse4ai", "muse4ai-proxy", "muse4ai-vnc", "openbot", "meridian"}
 NAS = "/mnt/homelab-local"
 MIDIA = "/mnt/vision-midia"
 falhas = []
@@ -120,7 +122,7 @@ for n, s in svcs.items():
 
 if ESPERADOS <= set(svcs):
     o, h, m, p, v, b = (svcs[k] for k in ("orca", "hermes", "muse4ai", "muse4ai-proxy", "muse4ai-vnc", "openbot"))
-    for n in ("orca", "hermes", "muse4ai", "tinyproxy", "openbot"):
+    for n in ("orca", "hermes", "muse4ai", "tinyproxy", "openbot", "meridian"):
         s = svcs["muse4ai-proxy"] if n == "tinyproxy" else svcs[n]
         checar(re.fullmatch(rf"ghcr\.io/gleitoncampos/{n}:[\w.-]+@sha256:[0-9a-f]{{64}}", s.get("image", "")),
                f"{n}: imagem da fábrica, tag + digest")
@@ -128,11 +130,11 @@ if ESPERADOS <= set(svcs):
     checar(v.get("image") == m.get("image"), "muse4ai-vnc usa a imagem do muse4ai")
     for n in ("muse4ai-vnc", "openbot"):
         checar((svcs[n].get("deploy") or {}).get("replicas") == 0, f"{n}: replicas 0")
-    for n in ("orca", "hermes", "muse4ai", "muse4ai-proxy"):
+    for n in ("orca", "hermes", "muse4ai", "muse4ai-proxy", "meridian"):
         checar((svcs[n].get("deploy") or {}).get("replicas", 1) == 1, f"{n}: 1 réplica")
-    for n in ("muse4ai", "openbot", "muse4ai-proxy", "muse4ai-vnc"):
+    for n in ("muse4ai", "openbot", "muse4ai-proxy", "muse4ai-vnc", "meridian"):
         checar(not any("traefik" in lab for lab in labels(svcs[n])), f"{n}: sem Traefik")
-    for n in ("muse4ai", "openbot", "muse4ai-proxy", "orca", "hermes"):
+    for n in ("muse4ai", "openbot", "muse4ai-proxy", "orca", "hermes", "meridian"):
         checar("ports" not in svcs[n], f"{n}: sem porta publicada")
     for n, porta, rede in (("orca", "6768", "traefik_public"), ("hermes", "9120", "traefik_hermes")):
         lab = labels(svcs[n])
@@ -177,6 +179,15 @@ if ESPERADOS <= set(svcs):
            and "/srv/containers/vision/muse4ai-proxy:/etc/tinyproxy:ro" in (p.get("volumes") or [])
            and set(env_dict(p)) == {"TZ"}, "muse4ai-proxy: config própria só leitura, sem env de config")
     checar(set(redes_do(b)) == {"vision_interna"}, "openbot só na rede interna")
+    md = svcs["meridian"]
+    checar(set(redes_do(md)) == {"vision_interna", "vision_saida"}, "meridian: interna + saída, fora do Traefik")
+    checar(env_dict(md).get("MERIDIAN_API_KEY", "").startswith("${MERIDIAN_API_KEY:?")
+           and env_dict(md).get("MERIDIAN_HOST_ID"), "meridian: chave própria obrigatória por env e host id fixo")
+    checar(env_dict(md).get("MERIDIAN_PASSTHROUGH") == "1", "meridian: passthrough fixado (tools não rodam no container)")
+    bmd = {t: s for s, t in binds(md)}
+    checar(all((bmd.get(t) or "").startswith("/srv/containers/vision/meridian/")
+               for t in ("/home/claude/.claude", "/home/claude/.config/meridian", "/home/claude/.cache/meridian")),
+           "meridian: login, perfis e cache em disco local do nó")
     checar((redes.get("vision_interna") or {}).get("internal") is True, "vision_interna internal")
     checar((redes.get("vision_saida") or {}).get("internal") is not True, "vision_saida com saída")
     for ext in ("traefik_public", "traefik_hermes", "socket_proxy_orca"):
@@ -202,8 +213,11 @@ if ESPERADOS <= set(svcs):
            and m["healthcheck"]["start_period"] == "24h", "muse4ai: healthcheck com start_period 24h")
 
 checar("/var/run/docker.sock" not in texto, "nenhum serviço monta o socket")
-checar(not re.search(r"(?i)(password|token|secret|key)\w*\s*[:=]\s*[\"']?(?![$\"'{\s])\S", codigo), "nenhum segredo literal")
+# A mensagem do `${VAR:?msg}` não é valor: sai antes do regex.
+checar(not re.search(r"(?i)(password|token|secret|key)\w*\s*[:=]\s*[\"']?(?![$\"'{\s])\S",
+                     re.sub(r"\$\{\w+:\?[^}]*\}", "${}", codigo)), "nenhum segredo literal")
 checar(set(re.findall(r"(?<!\$)\$\{(\w+)", texto)) == CONTRATO, "interpolações = contrato")
+checar(not re.search(r"@sha256:0{64}", texto), "nenhum digest zerado (placeholder antes do publicar)")
 checar("groups['hermes']" not in ler(ROTAS), "rota antiga do Hermes saiu do rotas.yml.j2")
 trf = yaml.safe_load(ler(TRAEFIK)) or {}
 checar("traefik_hermes" in redes_do((trf.get("services") or {}).get("traefik") or {})
@@ -276,7 +290,13 @@ checar("traefik_traefik" in bloco(play, "traefik_traefik") and ".Endpoint.Virtua
 checar("follow: false" in bloco(play, "Dar o clone ao uid do Orca"), "chown recursivo do clone sem seguir link")
 checar("OPENROUTER_API_KEY='{{ hermes_api_key }}'" in env_blk
        and "MUSE4AI_API_KEY='{{ vision_muse4ai_api_key }}'" in env_blk, ".env com valores entre aspas")
-checar("vision_hermes_provedor == 'openrouter'" in play, "provedor travado em openrouter (chave vai como OPENROUTER)")
+checar("vision_hermes_provedor in ['openrouter', 'meridian']" in play, "provedor só openrouter ou meridian")
+checar(re.search(r"\{% if vision_hermes_provedor == 'meridian' %\}\s*MERIDIAN_API_KEY='\{\{ vision_meridian_api_key \}\}'",
+                 env_blk), "chave do Meridian no .env do Hermes só com provedor meridian")
+checar('base_url: "http://meridian:3456/v1"' in tpl and 'api_key: "${MERIDIAN_API_KEY}"' in tpl,
+       "Hermes chega ao Meridian pela rede da stack, chave do .env")
+checar(re.search(r"mode:\s*['\"]?0700", bloco(play, "/meridian/")) and 'owner: "1000"' in bloco(play, "/meridian/"),
+       "dados do Meridian 1000 em 0700")
 checar("files/vision/tinyproxy/" in play, "14 entrega a config do proxy")
 reinicio = bloco(play, "--force")
 checar(all(x in reinicio for x in ("_vision_hermes_cfg is changed", "_vision_hermes_env is changed",
@@ -286,8 +306,15 @@ checar(all(x in reinicio for x in ("_vision_hermes_cfg is changed", "_vision_her
 comum = yaml.safe_load(ler(RAIZ / "inventories" / "_common" / "all.yml")) or {}
 checar("IaC/ansible/.ansible_vault_pass" in (comum.get("vision_orca_arquivos_locais") or []),
        "vision_orca_arquivos_locais traz a senha do vault (lista do guard)")
-for seg in ("hermes_api_key", "hermes_webapp_senha_hash", "hermes_webapp_segredo", "vision_muse_vnc_senha"):
+for seg in ("hermes_api_key", "hermes_webapp_senha_hash", "hermes_webapp_segredo", "vision_muse_vnc_senha",
+            "vision_meridian_api_key"):
     checar(f"- {seg}" in play, f"vault exige {seg}")
+
+bk = ler(RAIZ / "playbooks" / "06-backup.yml")
+checar('backup_exclude_path_meridian: "/srv/containers/vision/meridian/claude/?*"' in bk
+       and "--exclude-path={{ backup_exclude_path_meridian }}" in bk
+       and "backup_exclude_path_meridian] | sort" in bk,
+       "login OAuth do Meridian fora do vzdump (parâmetro e drift)")
 
 # Skill do Orca entregue ao Hermes pelo 14 (veio do gate do CT antigo do Hermes).
 print("\n== skill do Orca no Hermes ==")

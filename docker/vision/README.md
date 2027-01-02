@@ -10,6 +10,7 @@ Stack dos agentes, toda no nó com a label `homelab.vision=true` (o playbook
 | `muse4ai` | 1 | `vision_interna` | só interno: MCP em `http://muse4ai:47821/mcp` |
 | `muse4ai-proxy` | 1 | `vision_interna`, `vision_saida` | saída HTTP do Muse (tinyproxy na 8888, nega destino interno) |
 | `muse4ai-vnc` | 0 | `vision_interna` | cliente VNC na 5900 do nó (modo host, só de `vision_vnc_cidrs`), quando ligado |
+| `meridian` | 1 | `vision_interna`, `vision_saida` | só interno: `http://meridian:3456` (APIs Anthropic e OpenAI), exige `vision_meridian_api_key` |
 | `openbot` | 0 | `vision_interna` | nenhum (licença PolyForm Noncommercial; seccomp pendente) |
 
 - `vision_interna` é overlay `internal`: o Muse só sai pelo proxy.
@@ -39,6 +40,15 @@ Stack dos agentes, toda no nó com a label `homelab.vision=true` (o playbook
 - A chave da API do Muse, depois de gerada, entra no vault como
   `vision_muse4ai_api_key`. No rerun do `14`, ela vai para o `.env` do Hermes
   (MCP) e para `~/.config/muse4ai/api_key` do Orca.
+- Meridian (assinatura Claude como API): login uma vez, à mão, no container
+  (`docker exec -it <container> claude login` no nó); a credencial fica em
+  `/srv/containers/vision/meridian/` (disco do nó, 0700, uid 1000), fora do
+  vzdump (`06`): restaurou o CT, refaz o login. O
+  `~/.claude.json` do login fica na camada do container: copie para
+  `~/.claude/.claude.json` logo depois, senão some na recriação do task. Para o
+  Hermes usar: `vision_hermes_provedor: meridian` e `vision_hermes_modelo` com
+  um id Claude no `99-local.yml`, e rerun do `14`. Outro cliente na tailnet não
+  alcança: a `vision_interna` não é attachable.
 - Variáveis locais (`99-local.yml`): `vision_hermes_modelo`,
   `vision_hermes_webapp_usuario` e, se preciso, `vision_vnc_cidrs`.
 - Config, `.env` ou skill do Hermes e filtro do proxy novos: o `14` reinicia o

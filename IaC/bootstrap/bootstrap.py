@@ -189,6 +189,9 @@ GENERATED = [
     # Humana: é digitada no cliente VNC. O protocolo VNC só usa os 8 primeiros
     # caracteres.
     ("vision_muse_vnc_senha", "senha", True, "Muse4AI — VNC (só os 8 primeiros caracteres contam)"),
+    # Chave do Meridian da stack vision (MERIDIAN_API_KEY): o Hermes e os outros
+    # clientes mandam em x-api-key/Bearer.
+    ("vision_meridian_api_key", "hex", False, ""),
 ]
 
 # Impossíveis de gerar: vêm do console de um terceiro. O valor está em imprimir

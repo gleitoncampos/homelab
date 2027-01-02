@@ -33,6 +33,7 @@
           - hermes_webapp_senha_hash
           - hermes_webapp_segredo
           - vision_muse_vnc_senha
+          - vision_meridian_api_key
       tags: [always]
 
     # Mesmo filtro do 02 (`| bool`): no INI o valor chega como a string "true".
@@ -52,14 +53,14 @@
       ansible.builtin.assert:
         that:
           - _vision_nos | length == 1
-          - vision_hermes_provedor == 'openrouter'
+          - vision_hermes_provedor in ['openrouter', 'meridian']
           - vision_hermes_modelo != 'TROCAR'
           - vision_hermes_webapp_usuario != 'TROCAR'
         fail_msg: >-
           Precisa de exatamente um host do grupo homelab com homelab_vision_node=true
           (achados: {{ _vision_nos }}) e de vision_hermes_modelo e
-          vision_hermes_webapp_usuario no 99-local.yml. Provedor só openrouter:
-          a chave vai ao .env como OPENROUTER_API_KEY.
+          vision_hermes_webapp_usuario no 99-local.yml. Provedor openrouter (chave
+          no .env como OPENROUTER_API_KEY) ou meridian (o da stack, pela vision_interna).
         quiet: true
       tags: [always]
   tasks:
@@ -199,6 +200,21 @@
         - muse4ai/data
         - muse4ai/x11
 
+    # Estado do login do Meridian (uid 1000 da imagem): credencial do Claude,
+    # perfis e cache. Disco local do nó, fora do git e do NAS.
+    - name: Criar os dados do Meridian (claude, config e cache) no nó
+      delegate_to: "{{ _vision_nos | first }}"
+      ansible.builtin.file:
+        path: "{{ vision_dir }}/meridian/{{ item }}"
+        state: directory
+        owner: "1000"
+        group: "1000"
+        mode: "0700"
+      loop:
+        - claude
+        - config
+        - cache
+
     # Clone do homelab que o Orca usa (HOMELAB_DIR); update false: quem atualiza
     # é o próprio Orca, com git pull.
     - name: Clonar o homelab na home do Orca
@@ -261,6 +277,9 @@
         mode: "0600"
         content: |
           OPENROUTER_API_KEY='{{ hermes_api_key }}'
+          {% if vision_hermes_provedor == 'meridian' %}
+          MERIDIAN_API_KEY='{{ vision_meridian_api_key }}'
+          {% endif %}
           HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH='{{ hermes_webapp_senha_hash }}'
           HERMES_DASHBOARD_BASIC_AUTH_SECRET='{{ hermes_webapp_segredo }}'
           {% if vision_muse4ai_api_key is defined %}
@@ -342,6 +361,8 @@
             value: "{{ timezone }}"
           - name: "HOMELAB_ARQUIVOS_LOCAIS"
             value: "{{ vision_orca_arquivos_locais | join(' ') }}"
+          - name: "MERIDIAN_API_KEY"
+            value: "{{ vision_meridian_api_key }}"
         portainer_url: "http://localhost:9000"
         portainer_endpoint_id: "{{ endpoint_id }}"
       no_log: true

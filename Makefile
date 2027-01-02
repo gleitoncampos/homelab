@@ -123,11 +123,11 @@ lint-workflows: ## actionlint e zizmor nos workflows (imagens pinadas, via docke
 	  "$${run[@]}" -e HOME=/tmp "$${rede[@]}" $(ZIZMOR_IMAGE) "$${modo[@]}" --no-progress .github/workflows/ && echo "✓ zizmor"; \
 	else echo "– docker ausente, pulado"; fi
 
-# DOCKER_GID é obrigatório (`:?`) no compose e vem do playbook; aqui basta um valor.
+# DOCKER_GID e MERIDIAN_API_KEY são obrigatórios (`:?`) no compose e vêm do playbook; aqui basta um valor.
 validate-compose: ## docker stack config nas stacks no ar
 	@if command -v docker >/dev/null; then \
 	  for f in $(COMPOSES); do \
-	    DOCKER_GID=0 docker stack config -c "$$f" >/dev/null || { echo "✗ $$f"; exit 1; }; \
+	    DOCKER_GID=0 MERIDIAN_API_KEY=x docker stack config -c "$$f" >/dev/null || { echo "✗ $$f"; exit 1; }; \
 	  done; \
 	  echo "✓ docker stack config ($(words $(COMPOSES)) stacks)"; \
 	else echo "– docker ausente, pulado"; fi

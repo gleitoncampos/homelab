@@ -169,6 +169,39 @@ services:
           cpus: '0.25'
           memory: 64M
 
+  # Meridian (rynfar/meridian 1.101.0): expõe a assinatura Claude como API
+  # Anthropic/OpenAI para o Hermes e outros testes, só pela vision_interna, sem
+  # Traefik nem porta publicada. MERIDIAN_API_KEY exige x-api-key/Bearer em toda
+  # rota de API e admin. Login (`claude login`) é manual, uma vez; credencial,
+  # perfis e cache ficam em disco local do nó.
+  meridian:
+    image: ghcr.io/gleitoncampos/meridian:f2e23cc@sha256:65a65860833c302fb48e03e141f813167d9eb659eeb9313e9422a0a3f3e048a2
+    environment:
+      # Vazia, o Meridian abriria a API: o deploy falha em vez disso.
+      MERIDIAN_API_KEY: "${MERIDIAN_API_KEY:?ausente}"
+      # Tool calls vão ao cliente, nunca executadas no container. Fixado aqui
+      # para troca de imagem não desligar em silêncio.
+      MERIDIAN_PASSTHROUGH: "1"
+      # Id estável: sem ele cada recriação do container vira outro host.
+      MERIDIAN_HOST_ID: vision-meridian
+      TZ: "${TZ}"
+    volumes:
+      - /srv/containers/vision/meridian/claude:/home/claude/.claude
+      - /srv/containers/vision/meridian/config:/home/claude/.config/meridian
+      - /srv/containers/vision/meridian/cache:/home/claude/.cache/meridian
+      - type: tmpfs
+        target: /tmp
+    # vision_saida: sai para a API da Anthropic.
+    networks: [vision_interna, vision_saida]
+    cap_drop: [ALL]
+    deploy:
+      <<: *vision
+      replicas: 1
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1536M
+
   # Sidecar de VNC (E6). Para configurar o Muse: escalar para 1 (Portainer ou
   # `docker service scale vision_muse4ai-vnc=1`), conectar um cliente VNC pela
   # tailnet na 5900 do nó e voltar a 0. Redeploy da stack volta a 0. Com 0
