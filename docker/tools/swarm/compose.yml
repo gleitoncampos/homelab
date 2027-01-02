@@ -9,7 +9,7 @@
 # - `traefik.swarm.lbswarm=true`: o Traefik roteia pelo VIP do serviço e não o
 #   descarta com 0 tasks; sem isso a rota some e o Sablier nunca é chamado.
 # - Middlewares do Sablier no file provider (docker/traefik/swarm/sablier.yml.j2),
-#   não em label: label de serviço a 0 réplicas some do Traefik, e label no
+#   não em label: o README do plugin desaconselha label no Swarm, e label no
 #   próprio Sablier criaria rota padrão para a API dele.
 # - `rede-admin@file` antes do Sablier: quem não pode acessar nem acorda o serviço.
 # - Ferramentas no node02 (o que não é crítico vai para lá). O Sablier

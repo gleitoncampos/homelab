@@ -35,6 +35,15 @@
       changed_when: false
       failed_when: false
 
+    # internal não muda numa rede existente: se a traefik_firefox nasceu sem
+    # ele, o Firefox sairia direto, sem passar pelo squid.
+    - name: Ler se a traefik_firefox é internal
+      ansible.builtin.command:
+        argv: [docker, network, inspect, --format, "{{ '{{' }}.Internal{{ '}}' }}", traefik_firefox]
+      register: _tools_ff_internal
+      changed_when: false
+      failed_when: false
+
     - name: Exigir o 02 aplicado, o nó das ferramentas e as stacks antigas fora
       vars:
         _redes: "{{ _tools_swarm.results[0].stdout_lines }}"
@@ -44,13 +53,15 @@
         that:
           - "'traefik_sablier' in _redes"
           - "'traefik_firefox' in _redes"
+          - _tools_ff_internal.stdout | trim == 'true'
           - "'socket_proxy_sablier' in _redes"
           - "'socket-proxy_sablier-api' in _servicos"
           - _tools_node.rc == 0
           - _tools_node.stdout | trim == 'ready'
           - _antigos | length == 0
         fail_msg: >-
-          Falta pré-requisito: redes traefik_sablier, traefik_firefox e socket_proxy_sablier e o
+          Falta pré-requisito: redes traefik_sablier, traefik_firefox (internal,
+          lido '{{ _tools_ff_internal.stdout | trim }}': se false, recriar) e socket_proxy_sablier e o
           serviço socket-proxy_sablier-api vêm do 02 (rode-o antes); o nó
           {{ tools_no }} tem de estar ready (rc={{ _tools_node.rc }},
           estado='{{ _tools_node.stdout | trim }}'); e as stacks antigas
@@ -59,13 +70,14 @@
 
     # O Firefox alcança o Traefik pela traefik_firefox com IP da overlay (pool
     # padrão 10.0.0.0/8); quem o impede de abrir as rotas internas é o
-    # rede-admin. Lista que aceite 10.x (ou tudo) abriria essa porta.
+    # rede-admin. Lista que aceite 10.x (ou tudo) abriria essa porta. Faixa com
+    # prefixo < 8 é recusada porque pode conter 10.0.0.0/8 (ex.: 8.0.0.0/6).
     - name: Exigir traefik_admin_cidrs fora do pool das overlays
       ansible.builtin.assert:
         that:
-          - traefik_admin_cidrs | select('match', '^(10\\.|0\\.0\\.0\\.0/)') | list | length == 0
+          - traefik_admin_cidrs | select('match', '^(10\\.|.*/[0-7]$)') | list | length == 0
         fail_msg: >-
-          traefik_admin_cidrs tem faixa dentro de 10.0.0.0/8 (ou 0.0.0.0/0):
+          traefik_admin_cidrs tem faixa dentro de 10.0.0.0/8 ou com prefixo < 8:
           o Firefox isolado passaria pelo rede-admin e alcançaria as rotas
           internas pelo Traefik.
 

@@ -129,6 +129,10 @@ checar(any((t.get("ansible.builtin.copy") or {}).get("src", "").endswith("files/
        "15 grava o squid.conf em /srv/containers/tools/firefox-proxy/")
 checar(any("traefik_admin_cidrs" in str((t.get("ansible.builtin.assert") or {}).get("that")) for t in t15),
        "15 barra traefik_admin_cidrs dentro do pool das overlays")
+checar(any("/[0-7]$" in str((t.get("ansible.builtin.assert") or {}).get("that")) for t in t15),
+       "15 barra traefik_admin_cidrs com prefixo < 8 (supernet de 10.0.0.0/8)")
+checar(any("_tools_ff_internal.stdout | trim == 'true'" in str((t.get("ansible.builtin.assert") or {}).get("that"))
+           for t in t15), "15 exige traefik_firefox internal (rede existente não muda)")
 
 sab = svcs.get("sablier") or {}
 sd = sab.get("deploy") or {}
@@ -155,6 +159,8 @@ for nome, m in sorted(mw.items()):
     checar(cfg.get("group") == nome.removeprefix("sablier-"), f"{nome}: grupo igual ao serviço")
     checar(cfg.get("sablierUrl") == f"http://{stack}_sablier:10000", f"{nome}: URL do serviço {stack}_sablier")
     checar("dynamic" in cfg and "blocking" not in cfg, f"{nome}: só dynamic (blocking não é confiável no Swarm)")
+checar(((mw.get("sablier-firefox") or {}).get("plugin") or {}).get("sablier", {}).get("keepAliveInterval") == "1m",
+       "sablier-firefox: keepAliveInterval (noVNC é WebSocket longo, sem request novo)")
 
 comum = yaml.safe_load(ler("IaC/ansible/inventories/_common/all.yml")) or {}
 checar(any(f.get("src") == "sablier.yml.j2" and f.get("dest") == "/srv/containers/traefik/config/sablier.yml"
@@ -164,6 +170,8 @@ traefik = ((yaml.safe_load(ler("docker/traefik/swarm/compose.yml")) or {}).get("
 cmd = traefik.get("command") or []
 checar("--experimental.plugins.sablier.modulename=github.com/sablierapp/sablier-traefik-plugin" in cmd
        and "--experimental.plugins.sablier.version=v1.5.1" in cmd, "Traefik: plugin sablier v1.5.1")
+checar(any(re.fullmatch(r"--experimental\.plugins\.sablier\.hash=[0-9a-f]{64}", str(c)) for c in cmd),
+       "Traefik: plugin sablier com hash sha256 do zip")
 checar(any(isinstance(v, dict) and v.get("type") == "tmpfs" and v.get("target") == "/plugins-storage"
            for v in traefik.get("volumes") or []), "Traefik: tmpfs em /plugins-storage (uid 65532 não grava em /)")
 checar("traefik_sablier" in (traefik.get("networks") or []), "Traefik: na rede traefik_sablier")

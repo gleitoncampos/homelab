@@ -128,7 +128,9 @@ services:
         constraints:
           - node.role == manager
       restart_policy:
-        condition: on-failure
+        # any: restart limpo do dockerd sai com 0 e, com on-failure, a task
+        # fica Complete; sem o proxy o Sablier não escala nada.
+        condition: any
       resources:
         limits:
           cpus: "0.25"

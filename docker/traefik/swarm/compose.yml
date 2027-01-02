@@ -45,10 +45,14 @@ services:
       - --entryPoints.web.http.redirections.entrypoint.permanent=true
       # Plugin do Sablier (ferramentas sob demanda, stack tools). A v1.6.0 exige
       # Traefik >= 3.8: fica na v1.5.1 até o Traefik subir. O Traefik baixa o
-      # plugin na subida (GitHub) para ./plugins-storage, relativo ao cwd `/`;
-      # sem saída para a internet, só os middlewares sablier-* falham.
+      # zip do plugin na subida (plugins.traefik.io) para ./plugins-storage,
+      # relativo ao cwd `/`, e confere o sha256 do zip contra `hash` (código do
+      # plugin roda dentro do Traefik, que tem o docker.sock). ⚠️ Sem saída para
+      # a internet na subida, os plugins ficam desligados até reiniciar o
+      # Traefik: só os middlewares sablier-* falham, o resto segue.
       - --experimental.plugins.sablier.modulename=github.com/sablierapp/sablier-traefik-plugin
       - --experimental.plugins.sablier.version=v1.5.1
+      - --experimental.plugins.sablier.hash=cc992fe4b05ba0cd9f2f3479b163d317dddb4bd365bdeadb5238bb983bc00771
     environment:
       - CF_DNS_API_TOKEN=${CLOUDFLARE_TOKEN} ## Passar essa env no Portainer
 
