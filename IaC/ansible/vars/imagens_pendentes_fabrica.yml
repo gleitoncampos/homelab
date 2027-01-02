@@ -17,6 +17,8 @@
 # linha em branco nem comentário no meio: o regex do Renovate para na
 # primeira linha que não é item.
 imagens_pendentes_fabrica:
+  # docker/_catalog/syncthing-darkhold/ (04)
+  - syncthing/syncthing:1.27
   # docker/_catalog/{cronicle,linkwarden,bytestash} (05)
   - cronicle/edge:v1.14.5
   - postgres:18.0-bookworm

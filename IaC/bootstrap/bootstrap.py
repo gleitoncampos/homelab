@@ -150,6 +150,10 @@ GENERATED = [
     ("vision_midia_smb_password", "senha", False, ""),
     # Usuário SMB `darkhold`, dono único do share do cofre do Obsidian.
     ("darkhold_smb_password", "senha", False, ""),
+    # Syncthing do cofre: chave da API (04 e resumo da agenda) e senha da GUI,
+    # que é você quem digita.
+    ("syncthing_darkhold_api_key", "token", False, ""),
+    ("syncthing_darkhold_gui_password", "senha", True, "Syncthing do cofre — GUI"),
     ("triagem_ro_smb_password", "senha", False, ""),
     # Dois usuários do NUT, duas senhas. Separar não é zelo: o usuário
     # `upsmon` primary pode declarar FSD e derrubar o parque inteiro, e o
@@ -329,6 +333,8 @@ POR_AMBIENTE = {
     "securo_agents_mcp_jwt_secret",
     "securo_plugins_runner_token",
     "securo_plugins_egress_secret",
+    "syncthing_darkhold_api_key",
+    "syncthing_darkhold_gui_password",
 }
 
 # Senha recusada em QUALQUER pergunta, além do nome de usuário da conta:

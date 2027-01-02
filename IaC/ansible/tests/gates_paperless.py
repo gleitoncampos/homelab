@@ -151,7 +151,7 @@ checar(len(blocos) == 1 and isinstance(blocos[0].get("block"), list), "04: um bl
 blk = blocos[0].get("block") if blocos else []
 fora = [t.get("name") for t in t04 if t not in blocos and "paperless" in str(t).lower()]
 checar(not fora, f"04: nada do paperless fora do bloco tagueado (achado: {fora})")
-tags_outros = [t.get("name") for t in t04 if t not in blocos and t is not login and t.get("tags") not in (None, ["galeria"])]
+tags_outros = [t.get("name") for t in t04 if t not in blocos and t is not login and t.get("tags") not in (None, ["galeria"], ["syncthing-darkhold"])]
 checar(not tags_outros, f"04: Securo e MeTube sem tag, ficam fora do --tags paperless (achado: {tags_outros})")
 
 dep_t = next((t for t in blk if (t.get("vars") or {}).get("stack_name") == "paperless"), {})
