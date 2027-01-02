@@ -148,6 +148,8 @@ GENERATED = [
     ("paperless_smb_password", "senha", False, ""),
     ("galeria_smb_password", "senha", False, ""),
     ("vision_midia_smb_password", "senha", False, ""),
+    # Usuário SMB `darkhold`, dono único do share do cofre do Obsidian.
+    ("darkhold_smb_password", "senha", False, ""),
     ("triagem_ro_smb_password", "senha", False, ""),
     # Dois usuários do NUT, duas senhas. Separar não é zelo: o usuário
     # `upsmon` primary pode declarar FSD e derrubar o parque inteiro, e o
