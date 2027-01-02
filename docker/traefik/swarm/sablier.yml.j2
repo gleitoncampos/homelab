@@ -1,0 +1,41 @@
+{#
+  Middlewares do Sablier (ferramentas sob demanda da stack tools).
+
+  Renderizado por playbooks/02-bootstrap-cluster.yml em
+  /srv/containers/traefik/config/sablier.yml (file provider), pela lista
+  `traefik_sidecar_files`.
+
+  Aqui, e não em label: o README do plugin (v1.5.1) desaconselha middleware
+  do Sablier em label no Swarm, e label no serviço do Sablier criaria uma rota
+  padrão para a API dele. Estratégia `dynamic` (página de espera): a `blocking` não é confiável
+  no Swarm (README do plugin, v1.5.1).
+
+  O nome `tools_sablier` é o do serviço na stack `tools`, alcançado pela rede
+  traefik_sablier. Um middleware por ferramenta: o grupo é o `sablier.group`
+  do serviço em docker/tools/swarm/compose.yml (o grupo firefox liga também o
+  firefox-proxy). O noVNC do Firefox é um WebSocket longo, sem request novo:
+  `keepAliveInterval` renova a sessão enquanto a aba está aberta.
+#}
+http:
+  middlewares:
+{% for m in [
+  {'grupo': 'it-tools', 'nome': 'IT-Tools'},
+  {'grupo': 'omnitools', 'nome': 'OmniTools'},
+  {'grupo': 'stirling-pdf', 'nome': 'Stirling PDF'},
+  {'grupo': 'librespeed', 'nome': 'LibreSpeed'},
+  {'grupo': 'web-check', 'nome': 'Web-Check'},
+  {'grupo': 'mermaid', 'nome': 'Mermaid Live'},
+  {'grupo': 'firefox', 'nome': 'Firefox isolado', 'keepalive': '1m'},
+] %}
+    sablier-{{ m.grupo }}:
+      plugin:
+        sablier:
+          sablierUrl: "http://tools_sablier:10000"
+          group: "{{ m.grupo }}"
+          sessionDuration: "30m"
+{% if m.keepalive is defined %}
+          keepAliveInterval: "{{ m.keepalive }}"
+{% endif %}
+          dynamic:
+            displayName: "{{ m.nome }}"
+{% endfor %}

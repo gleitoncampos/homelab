@@ -48,19 +48,6 @@
         portainer_endpoint_id: "{{ endpoint_id }}"
       no_log: true
 
-    - name: Deploy da Stack Stirling-PDF (Ferramentas de PDF)
-      ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
-      vars:
-        stack_name: "stirling-pdf"
-        stack_repo_url: "{{ github_repo_url }}"
-        stack_repo_ref: "{{ github_repo_branch }}"
-        stack_compose_path: "docker/_catalog/stirling-pdf/swarm/compose.yml"
-        stack_env:
-          - name: "FQDN"
-            value: "{{ fqdn_stirling }}"
-        portainer_url: "http://localhost:9000"
-        portainer_endpoint_id: "{{ endpoint_id }}"
-
     - name: Deploy da Stack ByteStash (Snippets de Codigo)
       ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
       vars:
@@ -77,19 +64,6 @@
         portainer_endpoint_id: "{{ endpoint_id }}"
       no_log: true
 
-    - name: Deploy da Stack IT-Tools (Utilitarios para Devs)
-      ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
-      vars:
-        stack_name: "it-tools"
-        stack_repo_url: "{{ github_repo_url }}"
-        stack_repo_ref: "{{ github_repo_branch }}"
-        stack_compose_path: "docker/_catalog/it-tools/swarm/compose.yml"
-        stack_env:
-          - name: "FQDN"
-            value: "{{ fqdn_ittools }}"
-        portainer_url: "http://localhost:9000"
-        portainer_endpoint_id: "{{ endpoint_id }}"
-
     - name: Exibir status de Utilitários
       ansible.builtin.debug:
-        msg: "🛠️ Stacks de Utilitários (Cronicle/Linkwarden/Stirling-PDF/ByteStash/IT-Tools) cadastradas no Portainer!"
+        msg: "🛠️ Stacks de Utilitários (Cronicle/Linkwarden/ByteStash) cadastradas no Portainer!"

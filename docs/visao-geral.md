@@ -34,9 +34,8 @@ Este documento descreve o que o repositório define. O estado em execução pode
 | MeTube | fila de downloads do YouTube para o NAS | `docker/_catalog/metube/swarm/compose.yml` | `04-stack-management.yml` |
 | Cronicle | agendador de tarefas | `docker/_catalog/cronicle/swarm/compose.yml` | `05-stack-utilities.yml` |
 | Linkwarden | favoritos | `docker/_catalog/linkwarden/swarm/compose.yml` | `05-stack-utilities.yml` |
-| Stirling-PDF | ferramentas de PDF | `docker/_catalog/stirling-pdf/swarm/compose.yml` | `05-stack-utilities.yml` |
 | ByteStash | trechos de código | `docker/_catalog/bytestash/swarm/compose.yml` | `05-stack-utilities.yml` |
-| IT-Tools | utilitários web | `docker/_catalog/it-tools/swarm/compose.yml` | `05-stack-utilities.yml` |
 | vision | agentes: Orca, Hermes, Muse4AI (OpenBot desligado) | `docker/vision/swarm/compose.yml` | `14-stack-vision.yml` |
+| tools | ferramentas sob demanda pelo Sablier: IT-Tools, OmniTools, Stirling PDF, LibreSpeed, Web-Check, Mermaid Live, Firefox isolado | `docker/tools/swarm/compose.yml` | `15-stack-tools.yml` |
 
 As demais definições (incluindo Dozzle, em `docker/dozzle/`) não têm playbook. A lista completa está em `docker/README.md` e `docker/_catalog/README.md`.
