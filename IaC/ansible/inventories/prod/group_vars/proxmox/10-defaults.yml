@@ -120,3 +120,5 @@ scf_agenda_nas_shares:
     segredo: darkhold_smb_password
     mp: mp2
     destino: /mnt/darkhold
+    file_mode: "0600"
+    dir_mode: "0700"

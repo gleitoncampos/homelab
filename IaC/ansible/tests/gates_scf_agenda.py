@@ -134,7 +134,13 @@ cred = [t for t in tasks_no if "/root/.smb-" in str(t.get("ansible.builtin.copy"
 checar(len(cred) == 1 and cred[0].get("no_log") is True and cred[0].get("diff") is False, "credencial SMB com no_log e diff: false")
 fstab = [t for t in tasks_no if "ansible.posix.mount" in t]
 opts = str(fstab[0]["ansible.posix.mount"].get("opts", "")) if fstab else ""
-checar("scf_agenda_uid_no_no" in opts and "dir_mode=02775" in opts and "noauto" in opts, "fstab: uid do scf, dir_mode=02775, noauto")
+checar("scf_agenda_uid_no_no" in opts and "noauto" in opts, "fstab: uid do scf, noauto")
+_j = jinja2.Environment(undefined=jinja2.StrictUndefined)
+def modos(item):
+    o = _j.from_string(opts).render(item=item, metube_nas_host="h", _scf={"scf_agenda_uid_no_no": 101000})
+    return re.search(r"file_mode=(\S+?),dir_mode=(\S+?),", o).groups()
+checar(all(modos(s) == (("0600", "0700") if n == "darkhold" else ("0664", "02775")) for n, s in sh.items()) and len(sh) == 3,
+       "fstab: darkhold 0600/0700 (cofre pessoal), os demais 0664/02775 com o 0 na frente")
 no_no = ler(RAIZ / "tasks/scf_agenda_ct_no_no.yml")
 checar("unprivileged" in no_no and "end_host" in no_no, "task do nó: encerra sem o CT, exige hostname e CT sem privilégio")
 for p in plays:

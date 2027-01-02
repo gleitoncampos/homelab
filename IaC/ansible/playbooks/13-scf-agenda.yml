@@ -180,14 +180,14 @@
 
     # `noauto`: quem monta é a unit com retentativa. uid/gid 101000 = scf no CT
     # sem privilégio. dir_mode com o 0 na frente (o kernel 7.0 lê 2775 como
-    # decimal).
+    # decimal). Modo por share: o cofre pessoal (darkhold) fica só para o dono.
     - name: Declarar cada share no fstab do nó
       ansible.posix.mount:
         src: "//{{ metube_nas_host }}/{{ item.share }}"
         path: "{{ item.origem }}"
         fstype: cifs
         opts: >-
-          credentials=/root/.smb-{{ item.user }},uid={{ _scf.scf_agenda_uid_no_no }},gid={{ _scf.scf_agenda_uid_no_no }},file_mode=0664,dir_mode=02775,iocharset=utf8,vers=3.0,noauto,nofail,_netdev
+          credentials=/root/.smb-{{ item.user }},uid={{ _scf.scf_agenda_uid_no_no }},gid={{ _scf.scf_agenda_uid_no_no }},file_mode={{ item.file_mode | default('0664') }},dir_mode={{ item.dir_mode | default('02775') }},iocharset=utf8,vers=3.0,noauto,nofail,_netdev
         state: present
       loop: "{{ scf_agenda_nas_shares }}"
       loop_control:
