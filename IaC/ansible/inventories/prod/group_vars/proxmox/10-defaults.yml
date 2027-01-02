@@ -45,6 +45,17 @@ nas_docs_cts:
         mp: mp0
         destino: /mnt/paperless
         ro: false
+      # Cofre do Obsidian (share darkhold do 00-omv-setup.yml): o Syncthing
+      # deste nó o sincroniza com o PC. Só o uid do Syncthing (1000) lê e
+      # escreve, como no homelab-local.
+      - share: darkhold
+        user: darkhold
+        segredo: darkhold_smb_password
+        mp: mp1
+        destino: /mnt/darkhold
+        ro: false
+        file_mode: "0600"
+        dir_mode: "0700"
   - vmid: 201
     hostname: docker-swarm-node02
     hookscript: metube-pre-start.sh

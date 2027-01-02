@@ -67,8 +67,8 @@ checar(set(por_vmid) == {200, 201}, "nas_docs_cts: CTs 200 e 201")
 for v, c in por_vmid.items():
     checar(literais.get(v) == c.get("hostname"), f"CT {v}: hostname = o do main.tf")
 shares = {s["share"]: (c["vmid"], s) for c in cts for s in c.get("shares", [])}
-checar(set(shares) == {"paperless", "galeria", "triagem", "homelab-local", "vision-midia"},
-       "shares: paperless, galeria, triagem, homelab-local, vision-midia")
+checar(set(shares) == {"paperless", "galeria", "triagem", "homelab-local", "vision-midia", "darkhold"},
+       "shares: paperless, galeria, triagem, homelab-local, vision-midia, darkhold")
 checar(shares.get("paperless", (0,))[0] == 200, "paperless vai ao CT 200")
 checar(shares.get("galeria", (0,))[0] == 201 and shares.get("triagem", (0,))[0] == 201, "galeria e triagem vão ao CT 201")
 # Stack vision (plano de 25/12/2026): o Orca no Swarm lê e grava no mesmo share do
@@ -88,6 +88,15 @@ omv = ler("playbooks/00-omv-setup.yml")
 checar(re.search(r"- name: vision-midia\n\s+comment: .*\n\s+user: vision-midia\n", omv) is not None
        and re.search(r"- name: vision-midia\n\s+segredo: vision_midia_smb_password\n", omv) is not None,
        "00-omv-setup: share vision-midia só do usuário vision-midia")
+# Cofre do Obsidian: o Syncthing do CT 200 o sincroniza com o PC. Só o uid dele (1000).
+dk = shares.get("darkhold", (0, {}))
+checar(dk[0] == 200 and dk[1].get("user") == "darkhold" and dk[1].get("segredo") == "darkhold_smb_password"
+       and dk[1].get("destino") == "/mnt/darkhold" and dk[1].get("ro") is False and "uid" not in dk[1]
+       and dk[1].get("file_mode") == "0600" and dk[1].get("dir_mode") == "0700",
+       "darkhold: CT 200, usuário próprio, uid 1000, 0600/0700, em /mnt/darkhold, leitura e escrita")
+checar(re.search(r"- name: darkhold\n\s+comment: .*\n\s+user: darkhold\n", omv) is not None
+       and re.search(r"- name: darkhold\n\s+segredo: darkhold_smb_password\n", omv) is not None,
+       "00-omv-setup: share darkhold só do usuário darkhold")
 tri = shares.get("triagem", (0, {}))[1]
 checar(tri.get("ro") is True and tri.get("user") == "triagem-ro" and tri.get("segredo") == "triagem_ro_smb_password",
        "triagem: ro, usuário triagem-ro")
