@@ -277,7 +277,9 @@
         mode: "0600"
         content: |
           OPENROUTER_API_KEY='{{ hermes_api_key }}'
+          {% if vision_hermes_provedor == 'meridian' %}
           MERIDIAN_API_KEY='{{ vision_meridian_api_key }}'
+          {% endif %}
           HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH='{{ hermes_webapp_senha_hash }}'
           HERMES_DASHBOARD_BASIC_AUTH_SECRET='{{ hermes_webapp_segredo }}'
           {% if vision_muse4ai_api_key is defined %}

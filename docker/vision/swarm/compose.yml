@@ -178,7 +178,11 @@ services:
     # TROCAR: digest da fábrica depois do publicar de images/meridian.
     image: ghcr.io/gleitoncampos/meridian:f2e23cc@sha256:0000000000000000000000000000000000000000000000000000000000000000
     environment:
-      MERIDIAN_API_KEY: "${MERIDIAN_API_KEY}"
+      # Vazia, o Meridian abriria a API: o deploy falha em vez disso.
+      MERIDIAN_API_KEY: "${MERIDIAN_API_KEY:?ausente}"
+      # Tool calls vão ao cliente, nunca executadas no container. Fixado aqui
+      # para troca de imagem não desligar em silêncio.
+      MERIDIAN_PASSTHROUGH: "1"
       # Id estável: sem ele cada recriação do container vira outro host.
       MERIDIAN_HOST_ID: vision-meridian
       TZ: "${TZ}"

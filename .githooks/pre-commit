@@ -133,8 +133,8 @@ if compose="$(staged_matching '^docker/.*compose\.ya?ml$')" && [[ -n "$compose" 
         else
           bad "compose config (catálogo): $f"; printf '      %s\n' "$(head -1 <<<"$err")"
         fi
-      # DOCKER_GID é obrigatório (`:?`) no compose e vem do playbook; aqui basta um valor.
-      elif err="$(DOCKER_GID=0 docker stack config -c "$f" 2>&1 >/dev/null)"; then
+      # DOCKER_GID e MERIDIAN_API_KEY são obrigatórios (`:?`) no compose e vêm do playbook; aqui basta um valor.
+      elif err="$(DOCKER_GID=0 MERIDIAN_API_KEY=x docker stack config -c "$f" 2>&1 >/dev/null)"; then
         ok "docker stack config: $f"
       else
         bad "docker stack config: $f"; printf '      %s\n' "$(head -1 <<<"$err")"

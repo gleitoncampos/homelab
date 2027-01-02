@@ -42,7 +42,9 @@ Stack dos agentes, toda no nó com a label `homelab.vision=true` (o playbook
   (MCP) e para `~/.config/muse4ai/api_key` do Orca.
 - Meridian (assinatura Claude como API): login uma vez, à mão, no container
   (`docker exec -it <container> claude login` no nó); a credencial fica em
-  `/srv/containers/vision/meridian/` (disco do nó, 0700, uid 1000). Para o
+  `/srv/containers/vision/meridian/` (disco do nó, 0700, uid 1000). O
+  `~/.claude.json` do login fica na camada do container: copie para
+  `~/.claude/.claude.json` logo depois, senão some na recriação do task. Para o
   Hermes usar: `vision_hermes_provedor: meridian` e `vision_hermes_modelo` com
   um id Claude no `99-local.yml`, e rerun do `14`. Outro cliente na tailnet não
   alcança: a `vision_interna` não é attachable.

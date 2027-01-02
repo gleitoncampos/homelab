@@ -180,8 +180,9 @@ if ESPERADOS <= set(svcs):
     checar(set(redes_do(b)) == {"vision_interna"}, "openbot só na rede interna")
     md = svcs["meridian"]
     checar(set(redes_do(md)) == {"vision_interna", "vision_saida"}, "meridian: interna + saída, fora do Traefik")
-    checar(env_dict(md).get("MERIDIAN_API_KEY") == "${MERIDIAN_API_KEY}" and env_dict(md).get("MERIDIAN_HOST_ID"),
-           "meridian: chave própria por env e host id fixo")
+    checar(env_dict(md).get("MERIDIAN_API_KEY", "").startswith("${MERIDIAN_API_KEY:?")
+           and env_dict(md).get("MERIDIAN_HOST_ID"), "meridian: chave própria obrigatória por env e host id fixo")
+    checar(env_dict(md).get("MERIDIAN_PASSTHROUGH") == "1", "meridian: passthrough fixado (tools não rodam no container)")
     bmd = {t: s for s, t in binds(md)}
     checar(all((bmd.get(t) or "").startswith("/srv/containers/vision/meridian/")
                for t in ("/home/claude/.claude", "/home/claude/.config/meridian", "/home/claude/.cache/meridian")),
@@ -211,7 +212,9 @@ if ESPERADOS <= set(svcs):
            and m["healthcheck"]["start_period"] == "24h", "muse4ai: healthcheck com start_period 24h")
 
 checar("/var/run/docker.sock" not in texto, "nenhum serviço monta o socket")
-checar(not re.search(r"(?i)(password|token|secret|key)\w*\s*[:=]\s*[\"']?(?![$\"'{\s])\S", codigo), "nenhum segredo literal")
+# A mensagem do `${VAR:?msg}` não é valor: sai antes do regex.
+checar(not re.search(r"(?i)(password|token|secret|key)\w*\s*[:=]\s*[\"']?(?![$\"'{\s])\S",
+                     re.sub(r"\$\{\w+:\?[^}]*\}", "${}", codigo)), "nenhum segredo literal")
 checar(set(re.findall(r"(?<!\$)\$\{(\w+)", texto)) == CONTRATO, "interpolações = contrato")
 checar(not re.search(r"@sha256:0{64}", texto), "nenhum digest zerado (placeholder antes do publicar)")
 checar("groups['hermes']" not in ler(ROTAS), "rota antiga do Hermes saiu do rotas.yml.j2")
@@ -287,7 +290,8 @@ checar("follow: false" in bloco(play, "Dar o clone ao uid do Orca"), "chown recu
 checar("OPENROUTER_API_KEY='{{ hermes_api_key }}'" in env_blk
        and "MUSE4AI_API_KEY='{{ vision_muse4ai_api_key }}'" in env_blk, ".env com valores entre aspas")
 checar("vision_hermes_provedor in ['openrouter', 'meridian']" in play, "provedor só openrouter ou meridian")
-checar("MERIDIAN_API_KEY='{{ vision_meridian_api_key }}'" in env_blk, "chave do Meridian no .env do Hermes")
+checar(re.search(r"\{% if vision_hermes_provedor == 'meridian' %\}\s*MERIDIAN_API_KEY='\{\{ vision_meridian_api_key \}\}'",
+                 env_blk), "chave do Meridian no .env do Hermes só com provedor meridian")
 checar('base_url: "http://meridian:3456/v1"' in tpl and 'api_key: "${MERIDIAN_API_KEY}"' in tpl,
        "Hermes chega ao Meridian pela rede da stack, chave do .env")
 checar(re.search(r"mode:\s*['\"]?0700", bloco(play, "/meridian/")) and 'owner: "1000"' in bloco(play, "/meridian/"),
