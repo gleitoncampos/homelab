@@ -85,6 +85,9 @@ SECURITY-AUDIT.local.md
 # Gitignorado pelo mesmo motivo do arquivo acima: a amostra de um padrão que
 # casa hostname/domínio real É esse hostname/domínio real.
 .githooks/secret-patterns.local.samples.txt
+# Literais reais do antigo CT do Orca (hostname, usuário e VMID). O CT saiu, mas o
+# arquivo pode seguir no clone: fica ignorado até ser apagado de todo clone.
+.githooks/literais-orca.local.txt
 
 # --- Bootstrap: fonte única de respostas e o que ele gera --------------------
 # O arquivo de respostas não tem segredo, mas tem a topologia inteira.

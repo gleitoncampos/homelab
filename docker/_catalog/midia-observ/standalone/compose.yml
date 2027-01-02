@@ -4,7 +4,7 @@
 #
 # - Sem Alloy: o Loki só existe na overlay monitoring. Os logs dos containers
 #   saem pelo driver journald (daemon.json do 14) e o rsyslog do CT os manda
-#   ao Alloy central, como no orca.
+#   ao Alloy central.
 # - Montagens iguais às do cAdvisor da stack monitoring (ver lá o motivo de
 #   cada uma e a ressalva do :ro no socket). Sem cap_drop: ele roda como root e
 #   lê /var/lib/docker; o da stack monitoring também não derruba capability.

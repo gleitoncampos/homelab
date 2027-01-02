@@ -927,3 +927,26 @@ resource "proxmox_virtual_environment_container" "scf_agenda" {
     ignore_changes = [mount_point, hook_script_file_id, features, started, environment_variables]
   }
 }
+
+# ------------------------------------------------------------------------------
+# CTs antigos do Orca e do Hermes: fora do state sem destroy
+# ------------------------------------------------------------------------------
+# Substituídos pela stack vision e já apagados no nó (pct destroy). O `removed`
+# só tira os endereços do state no próximo apply, sem tocar o nó: se o VMID
+# tiver sido reaproveitado, o refresh não confunde o CT novo com o antigo e o
+# plan não propõe destroy dele. Pode sair depois desse apply.
+removed {
+  from = proxmox_virtual_environment_container.orca_node
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = proxmox_virtual_environment_container.hermes_node
+
+  lifecycle {
+    destroy = false
+  }
+}

@@ -339,11 +339,23 @@ def todos_rastreados():
 # PR 5: o CT antigo do Hermes saiu do código; a stack vision o substitui.
 print("\n== CT antigo do Hermes fora do código ==")
 TF = REPO / "IaC" / "terraform" / "proxmox"
-tf = "".join(ler(TF / f) for f in ("main.tf", "variables.tf", "outputs.tf", "terraform.tfvars.example"))
+# Sem os blocos `removed` do main.tf, que tiram os dois CTs do state sem destroy.
+SEM_REMOVED = re.compile(r"^removed \{.*?^\}", re.M | re.S)
+tf_bruto = "".join(ler(TF / f) for f in ("main.tf", "variables.tf", "outputs.tf", "terraform.tfvars.example"))
+tf = SEM_REMOVED.sub("", tf_bruto)
+for _no in ("orca_node", "hermes_node"):
+    checar(re.search(rf"^removed \{{\s*from = proxmox_virtual_environment_container\.{_no}\s*lifecycle \{{\s*destroy = false", tf_bruto, re.M)
+           is not None, f"{_no} sai do state por removed com destroy = false")
 hosts_example = ler(RAIZ / "inventories" / "prod" / "hosts.ini.example")
-rastreados = todos_rastreados()
+rastreados = SEM_REMOVED.sub("", todos_rastreados())
+# Pelo git, não pelo disco: o clone do dono ainda tem o 99-local.yml gitignorado
+# até a limpeza local depois do merge.
+nomes_rastreados = subprocess.run(["git", "-C", str(REPO), "ls-files"], capture_output=True,
+                                  text=True, check=True).stdout.splitlines()
+arquivos_locais = comum.get("vision_orca_arquivos_locais") or []
 checar(not (RAIZ / "playbooks" / "10-hermes-host.yml").exists(), "playbooks/10-hermes-host.yml removido")
-checar(not (RAIZ / "inventories" / "prod" / "group_vars" / "hermes").exists(), "group_vars/hermes removido")
+checar(not any("/group_vars/hermes/" in n for n in nomes_rastreados), "group_vars/hermes removido")
+checar(not any("/group_vars/hermes/" in a for a in arquivos_locais), "group_vars/hermes fora de vision_orca_arquivos_locais")
 checar(not re.search(r"\bhermes_(node|vm_id|hostname)\b", tf), "CT do Hermes fora do Terraform")
 checar(not re.search(r"^\[hermes\]", hosts_example, re.M), "grupo hermes fora do inventário de exemplo")
 checar(not re.search(r"groups\['hermes'\]", rastreados), "nenhum arquivo lê o grupo hermes")
@@ -353,7 +365,8 @@ checar(not re.search(r"10-hermes-host|gates_hermes_host|hermes_vmid|hermes_node"
 # PR 5: o CT antigo do Orca saiu do código; a stack vision o substitui.
 print("\n== CT antigo do Orca fora do código ==")
 checar(not (RAIZ / "playbooks" / "09-orca-host.yml").exists(), "playbooks/09-orca-host.yml removido")
-checar(not (RAIZ / "inventories" / "prod" / "group_vars" / "orca").exists(), "group_vars/orca removido")
+checar(not any("/group_vars/orca/" in n for n in nomes_rastreados), "group_vars/orca removido")
+checar(not any("/group_vars/orca/" in a for a in arquivos_locais), "group_vars/orca fora de vision_orca_arquivos_locais")
 checar(not (RAIZ / "templates" / "orca").exists(), "templates/orca removido")
 checar(not re.search(r"\borca_(node|vm_id|hostname)\b", tf), "CT do Orca fora do Terraform")
 checar(not re.search(r"^\[orca\]", hosts_example, re.M), "grupo orca fora do inventário de exemplo")

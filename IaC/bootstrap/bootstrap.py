@@ -1317,7 +1317,7 @@ scf_agenda_node_ip     = "{ip("scf_agenda")}"
 scf_agenda_vm_id       = {scf_agenda.get("vmid", 0)}
 scf_agenda_hostname    = "{scf_agenda.get("hostname", "")}"
 scf_agenda_imagem      = ""
-# CT da mídia (14-midia.yml): mesma regra do Orca.
+# CT da mídia (14-midia.yml): mesma regra da agenda.
 midia_node_ip          = "{ip("midia")}"
 midia_vm_id            = {midia.get("vmid", 0)}
 midia_hostname         = "{midia.get("hostname", "")}"
