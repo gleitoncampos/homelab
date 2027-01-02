@@ -311,6 +311,12 @@ for seg in ("hermes_api_key", "hermes_webapp_senha_hash", "hermes_webapp_segredo
             "vision_meridian_api_key"):
     checar(f"- {seg}" in play, f"vault exige {seg}")
 
+bk = ler(RAIZ / "playbooks" / "06-backup.yml")
+checar('backup_exclude_path_meridian: "/srv/containers/vision/meridian/claude/?*"' in bk
+       and "--exclude-path={{ backup_exclude_path_meridian }}" in bk
+       and "backup_exclude_path_meridian] | sort" in bk,
+       "login OAuth do Meridian fora do vzdump (parâmetro e drift)")
+
 if falhas:
     sys.exit(f"\n✗ gates-vision: {len(falhas)} falha(s)")
 print("\n✓ gates-vision")
