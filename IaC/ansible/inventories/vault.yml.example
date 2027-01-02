@@ -258,6 +258,8 @@ midia_prowlarr_api_key: "TROCAR-hex"
 # Senha do VNC do Muse4AI (só os 8 primeiros caracteres contam). O
 # `make bootstrap` pergunta.
 vision_muse_vnc_senha: "TROCAR-senha-do-vnc-do-muse"
+# Chave do Meridian (MERIDIAN_API_KEY), exigida dos clientes. O `make bootstrap` gera.
+vision_meridian_api_key: "TROCAR-hex"
 # Usuário SMB `vision-midia`, dono único do share da mídia do Muse4AI. O
 # 00-omv-setup.yml cria o usuário com ela; o 12 a grava em
 # /root/.smb-vision-midia (root, 0600) no nó do CT 201.

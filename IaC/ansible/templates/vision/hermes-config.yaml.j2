@@ -2,8 +2,16 @@
 # Sem segredo aqui: chave do provedor, hash da senha, segredo de sessão e chave
 # do Muse vão no .env (0600) ao lado.
 model:
+{% if vision_hermes_provedor == 'meridian' %}
+  # Meridian da stack pela vision_interna; o Hermes resolve ${MERIDIAN_API_KEY} do .env.
+  provider: "custom"
+  default: "{{ vision_hermes_modelo }}"
+  base_url: "http://meridian:3456/v1"
+  api_key: "${MERIDIAN_API_KEY}"
+{% else %}
   provider: "{{ vision_hermes_provedor }}"
   default: "{{ vision_hermes_modelo }}"
+{% endif %}
 terminal:
   backend: "local"
 approvals:
