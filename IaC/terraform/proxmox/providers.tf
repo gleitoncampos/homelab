@@ -6,7 +6,7 @@
 # exato junto com este range.
 # ------------------------------------------------------------------------------
 terraform {
-  required_version = ">= 1.5.0, < 2.0.0"
+  required_version = ">= 1.7.0, < 2.0.0" # 1.7: bloco `removed` do main.tf
   required_providers {
     proxmox = {
       source  = "bpg/proxmox"
