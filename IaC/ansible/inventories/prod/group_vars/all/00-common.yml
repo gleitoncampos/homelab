@@ -134,6 +134,13 @@ fqdn_linkwarden: "links.{{ homelab_domain }}"
 fqdn_stirling: "pdf.{{ homelab_domain }}"
 fqdn_bytestash: "snippets.{{ homelab_domain }}"
 fqdn_ittools: "tools.{{ homelab_domain }}"
+# Stack tools (15), sob demanda pelo Sablier. Novas, sem valor digitado no
+# Portainer; o curinga do Unbound já resolve os nomes.
+fqdn_omnitools: "omnitools.{{ homelab_domain }}"
+fqdn_librespeed: "speedtest.{{ homelab_domain }}"
+fqdn_webcheck: "webcheck.{{ homelab_domain }}"
+fqdn_mermaid: "mermaid.{{ homelab_domain }}"
+fqdn_firefox: "firefox.{{ homelab_domain }}"
 fqdn_securo: "securo.{{ homelab_domain }}"
 fqdn_securo_mcp: "securo-mcp.{{ homelab_domain }}"
 fqdn_metube: "metube.{{ homelab_domain }}"
@@ -655,6 +662,13 @@ traefik_ntfy_cidrs: "{{ traefik_admin_cidrs }}"
 traefik_sidecar_files:
   - src: "rotas.yml.j2"
     dest: "/srv/containers/traefik/config/rotas.yml"
+    owner: "root"
+    group: "root"
+    mode: "0644"
+  # Middlewares do Sablier (stack tools): no file provider porque label de
+  # serviço com 0 réplicas some do Traefik no Swarm.
+  - src: "sablier.yml.j2"
+    dest: "/srv/containers/traefik/config/sablier.yml"
     owner: "root"
     group: "root"
     mode: "0644"

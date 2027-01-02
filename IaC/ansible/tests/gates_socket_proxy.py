@@ -4,7 +4,9 @@
 Trava o desenho do plano de 25/12/2026 (agentes no Swarm): `ro` é global e só
 lê (POST=0); `orca-api` fica com 1 réplica, consumida pelo Orca da stack vision, presa ao nó com a label homelab.vision,
 pode criar container, mas não toca exec, swarm, secrets, configs, plugins nem
-system. Nenhum dos dois publica porta; o socket entra `:ro`, o rootfs é
+system. `sablier-api` (1 réplica, manager) só liga/desliga serviço para o Sablier
+da stack tools: SERVICES, EVENTS e POST, nada de container, imagem ou rede.
+Nenhum publica porta; o socket entra `:ro`, o rootfs é
 read_only e sem capability. O 02.3 faz o deploy.
 """
 import re
@@ -39,7 +41,7 @@ svcs = compose.get("services") or {}
 redes = compose.get("networks") or {}
 play02 = (RAIZ / "playbooks" / "02-bootstrap-cluster.yml").read_text(encoding="utf-8")
 
-checar(set(svcs) == {"ro", "orca-api"}, f"serviços ro e orca-api (achado: {sorted(svcs)})")
+checar(set(svcs) == {"ro", "orca-api", "sablier-api"}, f"serviços ro, orca-api e sablier-api (achado: {sorted(svcs)})")
 for n, s in svcs.items():
     checar(re.fullmatch(r"ghcr\.io/gleitoncampos/docker-socket-proxy:[^@]+@sha256:[0-9a-f]{64}", s.get("image", "")),
            f"{n}: imagem da fábrica com tag + digest")
@@ -53,6 +55,8 @@ for n, s in svcs.items():
     proibidas = {"EXEC", "SWARM", "SECRETS", "CONFIGS", "PLUGINS", "SYSTEM"}
     if n == "orca-api":
         proibidas |= {"SERVICES", "TASKS", "NODES"}
+    if n == "sablier-api":
+        proibidas |= {"CONTAINERS", "IMAGES", "NETWORKS", "VOLUMES", "TASKS", "NODES", "INFO"}
     for k in sorted(proibidas):
         checar(env_dict(s).get(k, "0") == "0", f"{n}: {k}=0")
 
@@ -64,6 +68,15 @@ if {"ro", "orca-api"} <= set(svcs):
     checar((dep.get("placement") or {}).get("constraints") == ["node.labels.homelab.vision == true"],
            "orca-api: preso ao nó vision")
 
+if "sablier-api" in svcs:
+    dep = svcs["sablier-api"].get("deploy") or {}
+    checar(dep.get("replicas") == 1, "sablier-api: 1 réplica para o Sablier")
+    checar((dep.get("placement") or {}).get("constraints") == ["node.role == manager"],
+           "sablier-api: preso ao manager (API de serviços)")
+    checar(svcs["sablier-api"].get("networks") == ["socket_proxy_sablier"], "sablier-api: só a rede dele")
+
+sab = redes.get("socket_proxy_sablier") or {}
+checar(sab.get("internal") is True and not sab.get("attachable"), "rede do sablier: internal, sem attachable")
 orca = redes.get("socket_proxy_orca") or {}
 checar(orca.get("internal") is True and orca.get("attachable") is True, "rede do orca: internal + attachable")
 checar((redes.get("socket_proxy_ro") or {}).get("internal") is True, "rede ro: internal")

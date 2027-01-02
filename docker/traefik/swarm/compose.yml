@@ -43,6 +43,16 @@ services:
       - --entrypoints.web.http.redirections.entryPoint.to=websecure
       - --entrypoints.web.http.redirections.entryPoint.scheme=https
       - --entryPoints.web.http.redirections.entrypoint.permanent=true
+      # Plugin do Sablier (ferramentas sob demanda, stack tools). A v1.6.0 exige
+      # Traefik >= 3.8: fica na v1.5.1 até o Traefik subir. O Traefik baixa o
+      # zip do plugin na subida (plugins.traefik.io) para ./plugins-storage,
+      # relativo ao cwd `/`, e confere o sha256 do zip contra `hash` (código do
+      # plugin roda dentro do Traefik, que tem o docker.sock). ⚠️ Sem saída para
+      # a internet na subida, os plugins ficam desligados até reiniciar o
+      # Traefik: só os middlewares sablier-* falham, o resto segue.
+      - --experimental.plugins.sablier.modulename=github.com/sablierapp/sablier-traefik-plugin
+      - --experimental.plugins.sablier.version=v1.5.1
+      - --experimental.plugins.sablier.hash=cc992fe4b05ba0cd9f2f3479b163d317dddb4bd365bdeadb5238bb983bc00771
     environment:
       - CF_DNS_API_TOKEN=${CLOUDFLARE_TOKEN} ## Passar essa env no Portainer
 
@@ -68,6 +78,10 @@ services:
       - /srv/containers/traefik/data/:/data #Certificate storage
       - /srv/containers/traefik/config:/config:ro #Configuration storage
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Download do plugin do Sablier: o uid 65532 não grava em `/`. tmpfs
+      # nasce 1777 e volta vazio a cada subida (o plugin é baixado de novo).
+      - type: tmpfs
+        target: /plugins-storage
     deploy:
       mode: replicated
       replicas: 1
@@ -87,8 +101,18 @@ services:
       # Só Traefik e Hermes (stack vision): o trusted_proxies do Hermes confia
       # só nesta sub-rede. Criada pelo 02.
       - traefik_hermes
+      # Só Traefik e Sablier (stack tools): a API do Sablier liga serviço e não
+      # fica na traefik_public. Criada pelo 02.
+      - traefik_sablier
+      # Só Traefik, Firefox e o proxy dele (stack tools), internal: o Firefox
+      # não alcança as outras stacks. Criada pelo 02.
+      - traefik_firefox
 networks:
   traefik_public:
     external: true
   traefik_hermes:
+    external: true
+  traefik_sablier:
+    external: true
+  traefik_firefox:
     external: true

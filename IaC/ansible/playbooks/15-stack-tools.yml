@@ -1,0 +1,123 @@
+---
+# 15 - Stack tools: IT-Tools, OmniTools, Stirling PDF, LibreSpeed, Web-Check,
+# Mermaid Live e Firefox isolado sob demanda, ligadas pelo Sablier
+# (docker/tools/swarm/compose.yml). Pré-requisito: 02 com esta mudança (redes
+# traefik_sablier e traefik_firefox com o Traefik nelas, plugin do Sablier no Traefik,
+# middlewares sablier-* no file provider e a instância sablier-api do
+# socket-proxy). Gate: make gates-tools.
+- name: "15 - Deploy da stack tools"
+  hosts: homelab_managers
+  become: true
+  vars:
+    # O mesmo literal da constraint das ferramentas no compose; o gates_tools confere.
+    tools_no: docker-swarm-node02
+    # Stacks antigas do 05, com os mesmos Host(): as duas rotas disputariam o nome.
+    tools_stacks_antigas: [it-tools, stirling-pdf]
+  pre_tasks:
+    - name: Validar segredos do Vault exigidos por este play
+      ansible.builtin.include_tasks: "../tasks/validate_vault.yml"
+      vars:
+        required_secrets:
+          - portainer_admin_password
+          - homelab_domain
+  tasks:
+    - name: Ler redes e serviços do Swarm
+      ansible.builtin.command:
+        argv: [docker, "{{ item }}", ls, --format, "{{ '{{' }}.Name{{ '}}' }}"]
+      loop: [network, service]
+      register: _tools_swarm
+      changed_when: false
+
+    - name: Ler o nó das ferramentas
+      ansible.builtin.command:
+        argv: [docker, node, inspect, --format, "{{ '{{' }}.Status.State{{ '}}' }}", "{{ tools_no }}"]
+      register: _tools_node
+      changed_when: false
+      failed_when: false
+
+    # internal não muda numa rede existente: se a traefik_firefox nasceu sem
+    # ele, o Firefox sairia direto, sem passar pelo squid.
+    - name: Ler se a traefik_firefox é internal
+      ansible.builtin.command:
+        argv: [docker, network, inspect, --format, "{{ '{{' }}.Internal{{ '}}' }}", traefik_firefox]
+      register: _tools_ff_internal
+      changed_when: false
+      failed_when: false
+
+    - name: Exigir o 02 aplicado, o nó das ferramentas e as stacks antigas fora
+      vars:
+        _redes: "{{ _tools_swarm.results[0].stdout_lines }}"
+        _servicos: "{{ _tools_swarm.results[1].stdout_lines }}"
+        _antigos: "{{ _servicos | select('match', '^(' ~ (tools_stacks_antigas | join('|')) ~ ')_') | list }}"
+      ansible.builtin.assert:
+        that:
+          - "'traefik_sablier' in _redes"
+          - "'traefik_firefox' in _redes"
+          - _tools_ff_internal.stdout | trim == 'true'
+          - "'socket_proxy_sablier' in _redes"
+          - "'socket-proxy_sablier-api' in _servicos"
+          - _tools_node.rc == 0
+          - _tools_node.stdout | trim == 'ready'
+          - _antigos | length == 0
+        fail_msg: >-
+          Falta pré-requisito: redes traefik_sablier, traefik_firefox (internal,
+          lido '{{ _tools_ff_internal.stdout | trim }}': se false, recriar) e socket_proxy_sablier e o
+          serviço socket-proxy_sablier-api vêm do 02 (rode-o antes); o nó
+          {{ tools_no }} tem de estar ready (rc={{ _tools_node.rc }},
+          estado='{{ _tools_node.stdout | trim }}'); e as stacks antigas
+          {{ tools_stacks_antigas }} têm de sair do Portainer antes (achados:
+          {{ _antigos }}), senão duas rotas disputam o mesmo Host().
+
+    # O Firefox alcança o Traefik pela traefik_firefox com IP da overlay (pool
+    # padrão 10.0.0.0/8); quem o impede de abrir as rotas internas é o
+    # rede-admin. Lista que aceite 10.x (ou tudo) abriria essa porta. Faixa com
+    # prefixo < 8 é recusada porque pode conter 10.0.0.0/8 (ex.: 8.0.0.0/6).
+    - name: Exigir traefik_admin_cidrs fora do pool das overlays
+      ansible.builtin.assert:
+        that:
+          - traefik_admin_cidrs | select('match', '^(10\\.|.*/[0-7]$)') | list | length == 0
+        fail_msg: >-
+          traefik_admin_cidrs tem faixa dentro de 10.0.0.0/8 ou com prefixo < 8:
+          o Firefox isolado passaria pelo rede-admin e alcançaria as rotas
+          internas pelo Traefik.
+
+    # Config do proxy de saída do Firefox: o firefox-proxy roda no manager, o
+    # mesmo host deste play.
+    - name: Gravar a config do firefox-proxy (squid.conf)  # noqa: no-relative-paths
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../files/tools/squid/squid.conf"
+        dest: /srv/containers/tools/firefox-proxy/
+        owner: root
+        group: root
+        mode: "0644"
+        directory_mode: "0755"
+
+    - name: Fazer Login na API do Portainer
+      ansible.builtin.include_tasks: "../tasks/portainer_login.yml"
+
+    # Sem segredo no stack_env; no_log segue o padrão.
+    - name: Deploy da Stack tools
+      ansible.builtin.include_tasks: "../tasks/portainer_stack.yml"
+      vars:
+        stack_name: "tools"
+        stack_repo_url: "{{ github_repo_url }}"
+        stack_repo_ref: "{{ github_repo_branch }}"
+        stack_compose_path: "docker/tools/swarm/compose.yml"
+        stack_env:
+          - name: "FQDN_ITTOOLS"
+            value: "{{ fqdn_ittools }}"
+          - name: "FQDN_OMNITOOLS"
+            value: "{{ fqdn_omnitools }}"
+          - name: "FQDN_STIRLING"
+            value: "{{ fqdn_stirling }}"
+          - name: "FQDN_LIBRESPEED"
+            value: "{{ fqdn_librespeed }}"
+          - name: "FQDN_WEBCHECK"
+            value: "{{ fqdn_webcheck }}"
+          - name: "FQDN_MERMAID"
+            value: "{{ fqdn_mermaid }}"
+          - name: "FQDN_FIREFOX"
+            value: "{{ fqdn_firefox }}"
+        portainer_url: "http://localhost:9000"
+        portainer_endpoint_id: "{{ endpoint_id }}"
+      no_log: true
