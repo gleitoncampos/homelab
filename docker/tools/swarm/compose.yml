@@ -1,9 +1,10 @@
-# Tools — ferramentas web sob demanda: IT-Tools, OmniTools e Stirling PDF,
-# ligadas pelo Sablier no primeiro acesso e desligadas depois de 30 min sem uso.
+# Tools — ferramentas web sob demanda: IT-Tools, OmniTools, Stirling PDF,
+# LibreSpeed, Web-Check, Mermaid Live e Firefox isolado, ligadas pelo Sablier no
+# primeiro acesso e desligadas depois de 30 min sem uso.
 # Trava em IaC/ansible/tests/gates_tools.py. Implantada pelo 15-stack-tools.yml.
 #
 # - Ferramentas com `replicas: 0`: o `docker stack deploy` volta as réplicas ao
-#   valor do compose; com 1, todo redeploy ligaria as três até a sessão vencer.
+#   valor do compose; com 1, todo redeploy ligaria todas até a sessão vencer.
 #   Quem liga é o Sablier (label `sablier.enable`), escalando o serviço a 1.
 # - `traefik.swarm.lbswarm=true`: o Traefik roteia pelo VIP do serviço e não o
 #   descarta com 0 tasks; sem isso a rota some e o Sablier nunca é chamado.
@@ -146,6 +147,172 @@ services:
         - "traefik.http.routers.stirling-pdf.tls.certresolver=cloudflare"
         - "traefik.http.routers.stirling-pdf.middlewares=rede-admin@file,sablier-stirling-pdf@file"
 
+  librespeed:
+    image: ghcr.io/librespeed/speedtest:6.3.3-alpine@sha256:acf4ea631f78c3047f0edec4185ae55cea655895ec8cf3eb4ddd8d7a1928b698
+    environment:
+      MODE: standalone
+      TELEMETRY: "false"
+    networks: [traefik_public]
+    deploy:
+      mode: replicated
+      replicas: 0
+      placement:
+        constraints:
+          - node.hostname == docker-swarm-node02
+      restart_policy:
+        condition: on-failure
+      # PHP leve; o teste de upload soma buffer. Limite por estimativa.
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 128M
+      labels:
+        - "sablier.enable=true"
+        - "sablier.group=librespeed"
+        - "traefik.enable=true"
+        - "traefik.swarm.lbswarm=true"
+        - "traefik.http.routers.librespeed.rule=Host(\"${FQDN_LIBRESPEED}\")"
+        - "traefik.http.routers.librespeed.entrypoints=websecure"
+        - "traefik.http.services.librespeed.loadbalancer.server.port=8080"
+        - "traefik.http.routers.librespeed.service=librespeed"
+        - "traefik.http.routers.librespeed.tls.certresolver=cloudflare"
+        - "traefik.http.routers.librespeed.middlewares=rede-admin@file,sablier-librespeed@file"
+
+  # Consulta DNS, TLS, portas e headers do alvo a partir do homelab: o tráfego
+  # sai do nó, não do navegador.
+  web-check:
+    image: lissy93/web-check:2.4.0@sha256:3f46c4fdc6c41aac57b6e1965b6afaf4d19239ececdc7b4c12a89211890eaec8
+    networks: [traefik_public]
+    deploy:
+      mode: replicated
+      replicas: 0
+      placement:
+        constraints:
+          - node.hostname == docker-swarm-node02
+      restart_policy:
+        condition: on-failure
+      # Node com Chromium (captura de tela); limite por estimativa.
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+      labels:
+        - "sablier.enable=true"
+        - "sablier.group=web-check"
+        - "traefik.enable=true"
+        - "traefik.swarm.lbswarm=true"
+        - "traefik.http.routers.web-check.rule=Host(\"${FQDN_WEBCHECK}\")"
+        - "traefik.http.routers.web-check.entrypoints=websecure"
+        - "traefik.http.services.web-check.loadbalancer.server.port=3000"
+        - "traefik.http.routers.web-check.service=web-check"
+        - "traefik.http.routers.web-check.tls.certresolver=cloudflare"
+        - "traefik.http.routers.web-check.middlewares=rede-admin@file,sablier-web-check@file"
+
+  # Sem release nem tag versionada no ghcr (só latest e nightly): fixado pelo
+  # digest do latest de 01/01/2027.
+  mermaid:
+    image: ghcr.io/mermaid-js/mermaid-live-editor:latest@sha256:3a6e361771958a179267e21240a4d2876e5765491a44770d133c2be991bb4663
+    networks: [traefik_public]
+    deploy:
+      mode: replicated
+      replicas: 0
+      placement:
+        constraints:
+          - node.hostname == docker-swarm-node02
+      restart_policy:
+        condition: on-failure
+      # nginx estático; limite por estimativa.
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 64M
+      labels:
+        - "sablier.enable=true"
+        - "sablier.group=mermaid"
+        - "traefik.enable=true"
+        - "traefik.swarm.lbswarm=true"
+        - "traefik.http.routers.mermaid.rule=Host(\"${FQDN_MERMAID}\")"
+        - "traefik.http.routers.mermaid.entrypoints=websecure"
+        - "traefik.http.services.mermaid.loadbalancer.server.port=8080"
+        - "traefik.http.routers.mermaid.service=mermaid"
+        - "traefik.http.routers.mermaid.tls.certresolver=cloudflare"
+        - "traefik.http.routers.mermaid.middlewares=rede-admin@file,sablier-mermaid@file"
+
+  # Firefox descartável para abrir link suspeito, isolado da rede interna:
+  # - só na traefik_firefox (internal: sem saída), que tem só ele, o proxy e o
+  #   Traefik; nenhuma outra stack entra nela;
+  # - única saída é o firefox-proxy, que nega destino interno pelo IP resolvido
+  #   (IaC/ansible/files/tools/squid/squid.conf). Tirar o proxy nas preferências
+  #   não abre caminho: sem ele não há rota para fora;
+  # - /config em tmpfs: perfil, histórico e download somem a cada subida.
+  # ⚠️ Alcança o Traefik pela traefik_firefox; o rede-admin o barra porque o
+  # IP dele é da overlay (o 15 exige traefik_admin_cidrs fora de 10.0.0.0/8).
+  firefox:
+    image: jlesage/firefox:v26.12.2@sha256:1a9120b786a1c03521d91fa5977543947a33abe7c03462e40de6f320864610e9
+    environment:
+      TZ: America/Sao_Paulo
+      FF_PREF_PROXY_TIPO: 'network.proxy.type=1'
+      FF_PREF_PROXY_HTTP: 'network.proxy.http="tools_firefox-proxy"'
+      FF_PREF_PROXY_HTTP_PORTA: 'network.proxy.http_port=3128'
+      FF_PREF_PROXY_SSL: 'network.proxy.ssl="tools_firefox-proxy"'
+      FF_PREF_PROXY_SSL_PORTA: 'network.proxy.ssl_port=3128'
+    volumes:
+      - type: tmpfs
+        target: /config
+      - type: tmpfs
+        target: /dev/shm
+        tmpfs:
+          size: 536870912
+    networks: [traefik_firefox]
+    deploy:
+      mode: replicated
+      replicas: 0
+      placement:
+        constraints:
+          - node.hostname == docker-swarm-node02
+      restart_policy:
+        condition: on-failure
+      # Firefox + Xvnc + /dev/shm de 512 MB; limite por estimativa.
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1536M
+      labels:
+        - "sablier.enable=true"
+        - "sablier.group=firefox"
+        - "traefik.enable=true"
+        - "traefik.swarm.lbswarm=true"
+        - "traefik.swarm.network=traefik_firefox"
+        - "traefik.http.routers.firefox.rule=Host(\"${FQDN_FIREFOX}\")"
+        - "traefik.http.routers.firefox.entrypoints=websecure"
+        - "traefik.http.services.firefox.loadbalancer.server.port=5800"
+        - "traefik.http.routers.firefox.service=firefox"
+        - "traefik.http.routers.firefox.tls.certresolver=cloudflare"
+        - "traefik.http.routers.firefox.middlewares=rede-admin@file,sablier-firefox@file"
+
+  # Mesmo grupo do Firefox: o Sablier liga e desliga os dois juntos. No manager
+  # porque a config é gravada lá pelo 15.
+  firefox-proxy:
+    image: ubuntu/squid:7.2-26.04@sha256:05c940d848cccc2236dc4ddc936f31e7e24dde66c33142ef49ff594186bfae3e
+    volumes:
+      - /srv/containers/tools/firefox-proxy/squid.conf:/etc/squid/squid.conf:ro
+    networks: [traefik_firefox, firefox_saida]
+    deploy:
+      mode: replicated
+      replicas: 0
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 128M
+      labels:
+        - "sablier.enable=true"
+        - "sablier.group=firefox"
+
 networks:
   traefik_public:
     external: true
@@ -155,3 +322,9 @@ networks:
   # Declarada na stack socket-proxy (02).
   socket_proxy_sablier:
     external: true
+  # internal: sem saída. Só Traefik, Firefox e proxy; criada pelo 02.
+  traefik_firefox:
+    external: true
+  # Saída do proxy para a internet; só ele entra.
+  firefox_saida:
+    driver: overlay

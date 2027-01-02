@@ -12,7 +12,8 @@
 
   O nome `tools_sablier` é o do serviço na stack `tools`, alcançado pela rede
   traefik_sablier. Um middleware por ferramenta: o grupo é o `sablier.group`
-  do serviço em docker/tools/swarm/compose.yml.
+  do serviço em docker/tools/swarm/compose.yml (o grupo firefox liga também o
+  firefox-proxy).
 #}
 http:
   middlewares:
@@ -20,6 +21,10 @@ http:
   {'grupo': 'it-tools', 'nome': 'IT-Tools'},
   {'grupo': 'omnitools', 'nome': 'OmniTools'},
   {'grupo': 'stirling-pdf', 'nome': 'Stirling PDF'},
+  {'grupo': 'librespeed', 'nome': 'LibreSpeed'},
+  {'grupo': 'web-check', 'nome': 'Web-Check'},
+  {'grupo': 'mermaid', 'nome': 'Mermaid Live'},
+  {'grupo': 'firefox', 'nome': 'Firefox isolado'},
 ] %}
     sablier-{{ m.grupo }}:
       plugin:

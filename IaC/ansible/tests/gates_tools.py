@@ -12,7 +12,12 @@ Trava o que, se mudar, quebra em silêncio:
   `<stack_name>_sablier`; o 02 o entrega pela traefik_sidecar_files;
 - Traefik com o plugin na v1.5.1 (a v1.6 exige Traefik >= 3.8), tmpfs em
   /plugins-storage e a rede traefik_sablier, criada pelo 02 sem attachable;
-- toda `${VAR}` do compose vem do stack_env do 15.
+- toda `${VAR}` do compose vem do stack_env do 15;
+- Firefox isolado: só na traefik_firefox (internal, criada pelo 02, sem
+  attachable), onde só entram ele, o firefox-proxy e o Traefik, em todo o repo;
+  o proxy é a única ponte para fora e nega destino interno pelo IP resolvido
+  (squid `dst`), com `deny interno` antes de qualquer `allow`; o 15 grava a
+  config e barra traefik_admin_cidrs dentro do pool das overlays.
 """
 import re
 import sys
@@ -24,7 +29,9 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 RAIZ = Path(__file__).resolve().parents[1]
 REPO = RAIZ.parents[1]
 falhas = []
-FERRAMENTAS = {"it-tools", "omnitools", "stirling-pdf"}
+FERRAMENTAS = {"it-tools", "omnitools", "stirling-pdf", "librespeed", "web-check", "mermaid", "firefox"}
+INTERNO = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "0.0.0.0/8",
+           "169.254.0.0/16", "100.64.0.0/10", "::1", "fc00::/7", "fe80::/10", "::ffff:0:0/96"]
 
 
 def checar(condicao, msg):
@@ -51,7 +58,8 @@ checar(len(deploy) == 1 and deploy[0]["vars"]["stack_compose_path"] == "docker/t
 dv = deploy[0]["vars"] if deploy else {}
 stack = dv.get("stack_name")
 
-checar(set(svcs) == FERRAMENTAS | {"sablier"}, f"serviços sablier + ferramentas (achado: {sorted(svcs)})")
+checar(set(svcs) == FERRAMENTAS | {"sablier", "firefox-proxy"},
+       f"serviços sablier + firefox-proxy + ferramentas (achado: {sorted(svcs)})")
 for n in sorted(FERRAMENTAS & set(svcs)):
     s = svcs[n]
     d = s.get("deploy") or {}
@@ -67,6 +75,60 @@ for n in sorted(FERRAMENTAS & set(svcs)):
     checar("ports" not in s, f"{n}: sem porta publicada")
     checar((d.get("resources") or {}).get("limits", {}).get("memory"), f"{n}: limite de memória")
 checar("healthcheck" in (svcs.get("stirling-pdf") or {}), "stirling-pdf: healthcheck (o Sablier espera a JVM)")
+
+# Firefox isolado.
+ff = svcs.get("firefox") or {}
+fp = svcs.get("firefox-proxy") or {}
+fpd = fp.get("deploy") or {}
+checar(ff.get("networks") == ["traefik_firefox"], "firefox: só na traefik_firefox")
+checar("traefik.swarm.network=traefik_firefox" in ((ff.get("deploy") or {}).get("labels") or []),
+       "firefox: Traefik o alcança pela traefik_firefox")
+checar(set(fp.get("networks") or []) == {"traefik_firefox", "firefox_saida"}, "firefox-proxy: traefik_firefox + firefox_saida")
+checar(re.search(r"@sha256:[0-9a-f]{64}$", fp.get("image", "")), "firefox-proxy: imagem por tag + digest")
+checar(fpd.get("replicas") == 0 and "sablier.group=firefox" in (fpd.get("labels") or [])
+       and "sablier.enable=true" in (fpd.get("labels") or []), "firefox-proxy: replicas 0, liga junto no grupo firefox")
+checar(not any(l.startswith("traefik.") for l in fpd.get("labels") or []), "firefox-proxy: sem rota no Traefik")
+checar((fpd.get("placement") or {}).get("constraints") == ["node.role == manager"], "firefox-proxy: no manager (config do 15)")
+checar("/srv/containers/tools/firefox-proxy/squid.conf:/etc/squid/squid.conf:ro" in (fp.get("volumes") or []),
+       "firefox-proxy: squid.conf só leitura")
+checar(all(isinstance(v, dict) and v.get("type") == "tmpfs" for v in ff.get("volumes") or []),
+       "firefox: só tmpfs (perfil descartável)")
+fenv = ff.get("environment") or {}
+for pref in ('network.proxy.type=1', 'network.proxy.http="tools_firefox-proxy"', 'network.proxy.http_port=3128',
+             'network.proxy.ssl="tools_firefox-proxy"', 'network.proxy.ssl_port=3128'):
+    checar(pref in fenv.values(), f"firefox: {pref}")
+checar(stack == "tools", "stack tools (o nome tools_firefox-proxy das preferências depende dele)")
+redes_c = compose.get("networks") or {}
+checar((redes_c.get("traefik_firefox") or {}).get("external") is True, "traefik_firefox externa (do 02)")
+checar((redes_c.get("firefox_saida") or {}).get("internal") is not True, "firefox_saida com saída (só o proxy)")
+# Quem entra na traefik_firefox, em todo compose do repo: só firefox, proxy e Traefik.
+membros = set()
+for c in sorted(REPO.glob("docker/**/compose*.yml")):
+    for nome, s in ((yaml.safe_load(c.read_text(encoding="utf-8")) or {}).get("services") or {}).items():
+        r = s.get("networks") or []
+        if "traefik_firefox" in (r if isinstance(r, list) else list(r)):
+            membros.add(f"{c.relative_to(REPO).parts[1]}/{nome}")
+checar(membros == {"tools/firefox", "tools/firefox-proxy", "traefik/traefik"},
+       f"traefik_firefox: só firefox, firefox-proxy e Traefik (achado: {sorted(membros)})")
+
+squid = ler("IaC/ansible/files/tools/squid/squid.conf")
+linhas = [l.split("#")[0].strip() for l in squid.splitlines() if l.split("#")[0].strip()]
+dst = {v for l in linhas if l.startswith("acl interno dst ") for v in l.split()[3:]}
+checar(set(INTERNO) <= dst, f"squid: acl interno cobre {INTERNO}")
+acessos = [l for l in linhas if l.startswith("http_access ")]
+checar("http_access deny interno" in acessos, "squid: deny interno")
+i_allow = [i for i, l in enumerate(acessos) if l.startswith("http_access allow")]
+checar(acessos.index("http_access deny interno") < min(i_allow, default=0) if "http_access deny interno" in acessos else False,
+       "squid: deny interno antes de qualquer allow")
+checar(acessos and acessos[-1] == "http_access deny all", "squid: termina em deny all")
+checar("http_port 3128" in linhas, "squid: porta 3128 (a das preferências do Firefox)")
+checar(not any("cache_dir" in l for l in linhas) and "cache deny all" in linhas, "squid: sem cache")
+t15 = p15.get("tasks") or []
+checar(any((t.get("ansible.builtin.copy") or {}).get("src", "").endswith("files/tools/squid/squid.conf")
+           and (t.get("ansible.builtin.copy") or {}).get("dest") == "/srv/containers/tools/firefox-proxy/" for t in t15),
+       "15 grava o squid.conf em /srv/containers/tools/firefox-proxy/")
+checar(any("traefik_admin_cidrs" in str((t.get("ansible.builtin.assert") or {}).get("that")) for t in t15),
+       "15 barra traefik_admin_cidrs dentro do pool das overlays")
 
 sab = svcs.get("sablier") or {}
 sd = sab.get("deploy") or {}
@@ -105,11 +167,14 @@ checar("--experimental.plugins.sablier.modulename=github.com/sablierapp/sablier-
 checar(any(isinstance(v, dict) and v.get("type") == "tmpfs" and v.get("target") == "/plugins-storage"
            for v in traefik.get("volumes") or []), "Traefik: tmpfs em /plugins-storage (uid 65532 não grava em /)")
 checar("traefik_sablier" in (traefik.get("networks") or []), "Traefik: na rede traefik_sablier")
+checar("traefik_firefox" in (traefik.get("networks") or []), "Traefik: na rede traefik_firefox")
 
 play02 = yaml.safe_load(ler("IaC/ansible/playbooks/02-bootstrap-cluster.yml")) or []
 redes = [(t.get("community.docker.docker_network") or {}) for p in play02 for t in p.get("tasks") or []]
 checar(any(r.get("name") == "traefik_sablier" and r.get("attachable") is False for r in redes),
        "02 cria traefik_sablier sem attachable")
+checar(any(r.get("name") == "traefik_firefox" and r.get("attachable") is False and r.get("internal") is True
+           for r in redes), "02 cria traefik_firefox internal, sem attachable")
 
 if falhas:
     sys.exit(f"\n✗ gates-tools: {len(falhas)} falha(s)")

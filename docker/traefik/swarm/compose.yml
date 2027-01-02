@@ -100,10 +100,15 @@ services:
       # Só Traefik e Sablier (stack tools): a API do Sablier liga serviço e não
       # fica na traefik_public. Criada pelo 02.
       - traefik_sablier
+      # Só Traefik, Firefox e o proxy dele (stack tools), internal: o Firefox
+      # não alcança as outras stacks. Criada pelo 02.
+      - traefik_firefox
 networks:
   traefik_public:
     external: true
   traefik_hermes:
     external: true
   traefik_sablier:
+    external: true
+  traefik_firefox:
     external: true

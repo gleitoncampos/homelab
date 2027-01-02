@@ -141,6 +141,17 @@
         state: present
         attachable: false
 
+    # Só Traefik, Firefox isolado e o proxy de saída dele (stack tools).
+    # internal: sem rota para fora; a única saída do Firefox é o proxy, que nega
+    # destino interno. ⚠️ internal não muda numa rede existente: recriar.
+    - name: Criar rede overlay traefik_firefox
+      community.docker.docker_network:
+        name: traefik_firefox
+        driver: overlay
+        internal: true
+        state: present
+        attachable: false
+
     # Label da stack vision (Orca, Hermes, Muse): marca só os hosts com
     # `homelab_vision_node=true` na linha do inventário, sem hostname no
     # versionado. O nome do nó no Swarm é o hostname do host, não o nome do
