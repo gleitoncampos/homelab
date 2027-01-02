@@ -183,7 +183,8 @@
         mode: "{{ item.mode }}"
       loop:
         - { path: "{{ vision_orca_home }}", uid: "1000", mode: "0750" }
-        - { path: "{{ vision_hermes_data }}", uid: "10000", mode: "0750" }
+        # 0700: o Hermes fecha a própria pasta ao iniciar; 0750 aqui revertia a cada rodada.
+        - { path: "{{ vision_hermes_data }}", uid: "10000", mode: "0700" }
         - { path: "{{ vision_dir }}/openbot/data", uid: "1000", mode: "0750" }
       loop_control:
         label: "{{ item.path }}"
@@ -191,14 +192,20 @@
     - name: Criar os dados do Muse4AI (muse4ai/data e x11) no nó
       delegate_to: "{{ _vision_nos | first }}"
       ansible.builtin.file:
-        path: "{{ vision_dir }}/{{ item }}"
+        path: "{{ vision_dir }}/{{ item.path }}"
         state: directory
         owner: "10001"
         group: "10001"
-        mode: "0700"
+        mode: "{{ item.mode }}"
+      # x11 é o /tmp/.X11-unix do Muse: o servidor X exige 1777 (sticky) e o
+      # ajusta ao subir; 0700 aqui revertia a cada rodada. O pai (muse4ai) é
+      # 0700 do 10001, fechado para os outros usuários do nó, declarado aqui.
       loop:
-        - muse4ai/data
-        - muse4ai/x11
+        - { path: muse4ai, mode: "0700" }
+        - { path: muse4ai/data, mode: "0700" }
+        - { path: muse4ai/x11, mode: "1777" }
+      loop_control:
+        label: "{{ item.path }}"
 
     # Estado do login do Meridian (uid 1000 da imagem): credencial do Claude,
     # perfis e cache. Disco local do nó, fora do git e do NAS.
@@ -258,6 +265,9 @@
         group: "1000"
       loop: "{{ vision_orca_arquivos_locais }}"
 
+    # O fim do template (voice, _config_version) é o que o Hermes grava ao migrar a
+    # config, sem comentário: igual byte a byte, a rodada não o reverte nem o
+    # reinicia. _config_version acompanha a imagem fixada.
     - name: Gravar a config do Hermes  # noqa: no-relative-paths
       delegate_to: "{{ _vision_nos | first }}"
       ansible.builtin.template:
@@ -265,26 +275,36 @@
         dest: "{{ vision_hermes_data }}/config.yaml"
         owner: "10000"
         group: "10000"
-        mode: "0600"
+        # 0640: modo com que o Hermes regrava o arquivo; sem segredo, pasta 0700.
+        mode: "0640"
       register: _vision_hermes_cfg
 
+    # Uma linha por chave do IaC: o Hermes acrescenta ao .env chaves próprias
+    # (API_SERVER_KEY, gerada no primeiro início), que reescrever o arquivo
+    # inteiro apagava, reiniciando o Hermes a cada rodada.
     - name: Gravar os segredos do Hermes (hermes/data/.env)
       delegate_to: "{{ _vision_nos | first }}"
-      ansible.builtin.copy:
-        dest: "{{ vision_hermes_data }}/.env"
+      ansible.builtin.lineinfile:
+        path: "{{ vision_hermes_data }}/.env"
+        regexp: "^{{ item.chave }}="
+        line: "{{ item.chave }}='{{ item.valor }}'"
+        state: "{{ 'present' if item.ativo | bool else 'absent' }}"
+        create: true
         owner: "10000"
         group: "10000"
         mode: "0600"
-        content: |
-          OPENROUTER_API_KEY='{{ hermes_api_key }}'
-          {% if vision_hermes_provedor == 'meridian' %}
-          MERIDIAN_API_KEY='{{ vision_meridian_api_key }}'
-          {% endif %}
-          HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH='{{ hermes_webapp_senha_hash }}'
-          HERMES_DASHBOARD_BASIC_AUTH_SECRET='{{ hermes_webapp_segredo }}'
-          {% if vision_muse4ai_api_key is defined %}
-          MUSE4AI_API_KEY='{{ vision_muse4ai_api_key }}'
-          {% endif %}
+      loop:
+        - { chave: OPENROUTER_API_KEY, valor: "{{ hermes_api_key }}", ativo: true }
+        - chave: MERIDIAN_API_KEY
+          valor: "{{ vision_meridian_api_key }}"
+          ativo: "{{ vision_hermes_provedor == 'meridian' }}"
+        - { chave: HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH, valor: "{{ hermes_webapp_senha_hash }}", ativo: true }
+        - { chave: HERMES_DASHBOARD_BASIC_AUTH_SECRET, valor: "{{ hermes_webapp_segredo }}", ativo: true }
+        - chave: MUSE4AI_API_KEY
+          valor: "{{ vision_muse4ai_api_key | default('') }}"
+          ativo: "{{ vision_muse4ai_api_key is defined }}"
+      loop_control:
+        label: "{{ item.chave }}"
       no_log: true
       diff: false
       register: _vision_hermes_env
