@@ -257,9 +257,17 @@ tpl = ler(TPL)
 checar(bool(play) and bool(tpl), "existem o 14-stack-vision.yml e o template do Hermes")
 checar("homelab_vision_node" in play and "length == 1" in play, "nó da vision pela mesma chave da label, um só")
 checar(re.search(r"-\s*network\s*\n\s*-\s*inspect", play) and "trusted_proxies" in tpl, "trusted_proxies vem da rede real")
-checar(re.search(r"mode:\s*['\"]?0700", bloco(play, "muse4ai/data")), "dados do Muse em 0700")
+checar(re.search(r"path: muse4ai/data, mode: \"0700\"", bloco(play, "muse4ai/data")), "dados do Muse em 0700")
+checar(re.search(r"path: muse4ai/x11, mode: \"1777\"", bloco(play, "muse4ai/x11")), "socket do X do Muse em 1777, como o X exige")
+checar('vision_hermes_data }}", uid: "10000", mode: "0700"' in play, "pasta do Hermes em 0700, como o Hermes deixa")
+checar(re.search(r"mode:\s*\"0640\"", bloco(play, "/config.yaml")), "config do Hermes no modo que o Hermes regrava")
+checar(re.search(r"(?m)^voice:\n  voice_chat_mode: chained\n_config_version: \d+\n\Z", tpl),
+       "config do Hermes mantém o que o Hermes grava (voice, _config_version)")
 env_blk = bloco(play, "/.env")
 checar(re.search(r"mode:\s*['\"]?0600", env_blk) and "no_log: true" in env_blk, ".env do Hermes 0600 com no_log")
+checar("ansible.builtin.lineinfile" in env_blk and 'regexp: "^{{ item.chave }}="' in env_blk
+       and "line: \"{{ item.chave }}='{{ item.valor }}'\"" in env_blk,
+       ".env do Hermes por chave, sem apagar as que o Hermes acrescenta")
 checar(f'stack_compose_path: "{COMPOSE}"' in play, "deploy da stack vision")
 checar(set(env_names(play)) == CONTRATO, f"env da stack = contrato (achado: {sorted(env_names(play))})")
 checar("port: 9120" in tpl and "0.0.0.0" in tpl, "webapp do Hermes na 9120 em todas as interfaces")
@@ -288,11 +296,13 @@ checar("traefik_traefik" in bloco(play, "traefik_traefik") and ".Endpoint.Virtua
        == ["_vision_hermes_rede_id.stdout | trim in _vision_traefik_redes.stdout.split()"],
        "14 exige o Traefik na traefik_hermes")
 checar("follow: false" in bloco(play, "Dar o clone ao uid do Orca"), "chown recursivo do clone sem seguir link")
-checar("OPENROUTER_API_KEY='{{ hermes_api_key }}'" in env_blk
-       and "MUSE4AI_API_KEY='{{ vision_muse4ai_api_key }}'" in env_blk, ".env com valores entre aspas")
+checar('{ chave: OPENROUTER_API_KEY, valor: "{{ hermes_api_key }}", ativo: true }' in env_blk
+       and 'valor: "{{ vision_muse4ai_api_key | default(\'\') }}"' in env_blk
+       and 'ativo: "{{ vision_muse4ai_api_key is defined }}"' in env_blk, ".env com as chaves do Hermes e do Muse")
 checar("vision_hermes_provedor in ['openrouter', 'meridian']" in play, "provedor só openrouter ou meridian")
-checar(re.search(r"\{% if vision_hermes_provedor == 'meridian' %\}\s*MERIDIAN_API_KEY='\{\{ vision_meridian_api_key \}\}'",
-                 env_blk), "chave do Meridian no .env do Hermes só com provedor meridian")
+checar(re.search(r"chave: MERIDIAN_API_KEY\s*valor: \"\{\{ vision_meridian_api_key \}\}\"\s*"
+                 r"ativo: \"\{\{ vision_hermes_provedor == 'meridian' \}\}\"", env_blk),
+       "chave do Meridian no .env do Hermes só com provedor meridian")
 checar('base_url: "http://meridian:3456/v1"' in tpl and 'api_key: "${MERIDIAN_API_KEY}"' in tpl,
        "Hermes chega ao Meridian pela rede da stack, chave do .env")
 checar(re.search(r"mode:\s*['\"]?0700", bloco(play, "/meridian/")) and 'owner: "1000"' in bloco(play, "/meridian/"),
