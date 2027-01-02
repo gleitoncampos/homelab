@@ -164,10 +164,18 @@ ct_tasks = list(achatar(ct_play.get("tasks")))
 pac = next((i for i, t in enumerate(ct_tasks) if "ansible.builtin.command" in t
             and "apt-get install" in str(t["ansible.builtin.command"])
             and "docker-buildx-plugin" in str(t["ansible.builtin.command"])
-            and "python3-jsonschema" in str(t["ansible.builtin.command"])), None)
+            and "python3-jsonschema" in str(t["ansible.builtin.command"])
+            and "python3-yaml" in str(t["ansible.builtin.command"])), None)
 build = next((i for i, t in enumerate(ct_tasks) if "Construir as imagens do feeder" in t.get("name", "")), None)
 checar(pac is not None and build is not None and pac < build and "feeder" in ct_tasks[pac].get("tags", []),
-       "CT instala buildx e python3-jsonschema (apt-get, tag feeder) antes do build")
+       "CT instala buildx, python3-jsonschema e python3-yaml (apt-get, tag feeder) antes do build")
+# O when do apt-get conta os pacotes do dpkg-query: lista e número têm de andar juntos.
+ver = next((t for t in ct_tasks if "ansible.builtin.command" in t
+            and "dpkg-query" in str(t["ansible.builtin.command"])), {})
+lista = ver.get("ansible.builtin.command", {}).get("argv", [])[4:]
+checar(lista and pac is not None and all(x in str(ct_tasks[pac]["ansible.builtin.command"]) for x in lista)
+       and re.search(rf"!= {len(lista)}\b", str(ct_tasks[pac].get("when", ""))),
+       "dpkg-query confere os mesmos pacotes do apt-get e o when conta todos")
 checar(not any("ansible.builtin.apt" in t and "feeder" in t.get("tags", []) for t in ct_tasks),
        "tag feeder sem o módulo apt (CT sem python3-apt)")
 aut = [t for p in plays for t in achatar(p.get("tasks")) if "ansible.posix.authorized_key" in t]
