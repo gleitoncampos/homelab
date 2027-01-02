@@ -269,6 +269,13 @@ vision_midia_smb_password: "TROCAR-senha-do-usuario-smb-vision-midia"
 # agenda) a grava em /root/.smb-darkhold (root, 0600). O `make bootstrap` gera.
 darkhold_smb_password: "TROCAR-senha-do-usuario-smb-darkhold"
 
+# Syncthing do cofre (04-stack-management.yml, stack syncthing-darkhold).
+# Chave da API: o 04 a passa ao contêiner (STGUIAPIKEY) e configura a pasta por
+# ela; o 13 a grava para o resumo da agenda, só leitura. Senha da GUI do
+# usuário `syncthing_darkhold_gui_user` do 04. O `make bootstrap` gera as duas.
+syncthing_darkhold_api_key: "TROCAR-token-da-api-do-syncthing-darkhold"
+syncthing_darkhold_gui_password: "TROCAR-senha-da-gui-do-syncthing-darkhold"
+
 # Exporter do Proxmox: usuário DEDICADO só leitura (role PVEAuditor), criado nos
 # dois hosts pelo playbooks/00-proxmox-api-token.yml com esta senha. O
 # `make bootstrap` gera os dois. Senha e não token: os hosts não são cluster, e

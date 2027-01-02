@@ -31,6 +31,12 @@
     galeria_dir: /srv/containers/galeria
     galeria_share_mountpoint: /mnt/galeria
     galeria_triagem_mountpoint: /mnt/triagem
+    # syncthing-darkhold: cofre do Obsidian no node01 (mp1 do 12); o
+    # gates_syncthing_darkhold confere contra o compose e o 10-defaults.
+    syncthing_darkhold_no: docker-swarm-node01
+    syncthing_darkhold_dir: /srv/containers/syncthing-darkhold
+    syncthing_darkhold_mountpoint: /mnt/darkhold
+    syncthing_darkhold_gui_user: admin
   pre_tasks:
     # `apply` leva a tag às tasks incluídas: sem ele, `--tags paperless` roda o
     # include e pula tudo de dentro (ver 00-proxmox-setup.yml).
@@ -56,6 +62,8 @@
           - galeria_admin_email
           - galeria_admin_name
           - galeria_admin_password
+          - syncthing_darkhold_api_key
+          - syncthing_darkhold_gui_password
       tags: [always]
   tasks:
     # Backup antes de trocar de imagem, fail-closed: a migração 0.24–0.27 muda o
@@ -978,6 +986,205 @@
           register: _galeria_biblioteca
           changed_when: _galeria_biblioteca.stdout is search('^mudou')
           failed_when: _galeria_biblioteca.rc != 0 or not (_galeria_biblioteca.stdout | trim) is search('^(ok|mudou)')
+          no_log: true
+
+    # Syncthing do cofre: share darkhold no node01. Só esta parte tem a tag
+    # syncthing-darkhold: `--tags syncthing-darkhold` não toca outra stack.
+    - name: Deploy do Syncthing do cofre
+      tags: [syncthing-darkhold]
+      block:
+        - name: Ler o endereço do nó do Syncthing do cofre
+          ansible.builtin.command:
+            argv:
+              - docker
+              - node
+              - inspect
+              - --format
+              - '{{ "{{" }}.Status.Addr{{ "}}" }}'
+              - "{{ syncthing_darkhold_no }}"
+          register: _st_darkhold_node_addr
+          changed_when: false
+          check_mode: false
+
+        - name: Achar no inventário o nó do Syncthing do cofre
+          ansible.builtin.set_fact:
+            _st_darkhold_nos: >-
+              {{ groups['homelab'] | default([]) | map('extract', hostvars) | selectattr('ansible_host', 'defined')
+              | selectattr('ansible_host', 'equalto', _st_darkhold_node_addr.stdout | trim)
+              | map(attribute='inventory_hostname') | list }}
+
+        - name: Exigir o nó do Syncthing do cofre no inventário
+          ansible.builtin.assert:
+            that:
+              - _st_darkhold_nos | length == 1
+            fail_msg: >-
+              Nó {{ syncthing_darkhold_no }} ({{ _st_darkhold_node_addr.stdout | trim }}) sem host único no grupo
+              homelab (achados: {{ _st_darkhold_nos }}): confira o ansible_host do nó.
+            quiet: true
+
+        # Sem o share, o Syncthing veria o fs do CT: a pasta sem .stfolder para
+        # com erro, mas o .stignore abaixo iria para o lugar errado.
+        - name: Ler o fstype do share darkhold no nó
+          delegate_to: "{{ _st_darkhold_nos | first }}"
+          ansible.builtin.command:
+            argv:
+              - findmnt
+              - -rn
+              - -o
+              - FSTYPE
+              - --mountpoint
+              - "{{ syncthing_darkhold_mountpoint }}"
+          register: _st_darkhold_share
+          changed_when: false
+          failed_when: false
+          check_mode: false
+
+        - name: Exigir o share darkhold montado do NAS
+          ansible.builtin.assert:
+            that:
+              - _st_darkhold_share.rc == 0
+              - _st_darkhold_share.stdout | trim in ['cifs', 'smb3']
+            fail_msg: >-
+              {{ syncthing_darkhold_mountpoint }} no {{ syncthing_darkhold_no }} não é o share do NAS
+              (rc={{ _st_darkhold_share.rc }}, fstype='{{ _st_darkhold_share.stdout | trim }}'): rode o
+              12-nas-documentos-galeria.yml; se o NAS acabou de voltar, o CT pode precisar de `pct reboot`.
+            quiet: true
+
+        # Banco e chaves do aparelho: disco local, dono = user do compose.
+        - name: Criar a configuração local do Syncthing do cofre no nó
+          delegate_to: "{{ _st_darkhold_nos | first }}"
+          ansible.builtin.file:
+            path: "{{ syncthing_darkhold_dir }}/config"
+            state: directory
+            owner: "1000"
+            group: "1000"
+            mode: '0700'
+
+        # O .stignore não sincroniza: cada lado tem o seu. Este é o do share;
+        # dono e modo vêm do mount (uid 1000, file_mode 0600 do 12).
+        - name: Gravar o .stignore na raiz do share darkhold
+          delegate_to: "{{ _st_darkhold_nos | first }}"
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../../../docker/_catalog/syncthing-darkhold/swarm/stignore"
+            dest: "{{ syncthing_darkhold_mountpoint }}/.stignore"
+            owner: "1000"
+            group: "1000"
+            mode: '0600'
+
+        - name: Deploy da Stack syncthing-darkhold
+          ansible.builtin.include_tasks:
+            file: "../tasks/portainer_stack.yml"
+            apply:
+              tags: [syncthing-darkhold]
+          vars:
+            stack_name: "syncthing-darkhold"
+            stack_repo_url: "{{ github_repo_url }}"
+            stack_repo_ref: "{{ github_repo_branch }}"
+            stack_compose_path: "docker/_catalog/syncthing-darkhold/swarm/compose.yml"
+            stack_env:
+              - name: "FQDN"
+                value: "{{ fqdn_syncthing_darkhold }}"
+              - name: "STGUIAPIKEY"
+                value: "{{ syncthing_darkhold_api_key }}"
+            portainer_url: "http://localhost:9000"
+            portainer_endpoint_id: "{{ endpoint_id }}"
+          no_log: true
+
+        - name: Esperar o Syncthing do cofre saudável no nó
+          delegate_to: "{{ _st_darkhold_nos | first }}"
+          ansible.builtin.command:
+            argv:
+              - docker
+              - ps
+              - -q
+              - --filter
+              - label=com.docker.swarm.service.name=syncthing-darkhold_syncthing-darkhold
+              - --filter
+              - health=healthy
+          register: _st_darkhold_ctr
+          until: _st_darkhold_ctr.stdout | trim | length > 0
+          retries: 40
+          delay: 15
+          changed_when: false
+          check_mode: false
+
+        # Opções, pasta, aparelho do PC e GUI pela API de dentro do contêiner,
+        # com a chave que ele já tem no env: nada de segredo no argv, nem no
+        # do curl (o cabeçalho vai por arquivo temporário). O PUT da pasta
+        # substitui a configuração inteira (IaC é a fonte), e a lista de
+        # aparelhos dela é só o PC. As opções fixam a escuta na porta que o
+        # compose publica, porque o Syncthing anuncia a porta em que escuta, e
+        # desligam a descoberta local, que não atravessa o Swarm. A GUI vai
+        # por último: o PATCH a reinicia.
+        - name: Configurar a pasta darkhold, o PC e a GUI do Syncthing do cofre
+          delegate_to: "{{ _st_darkhold_nos | first }}"
+          ansible.builtin.command:
+            argv:
+              - docker
+              - exec
+              - -i
+              - "{{ _st_darkhold_ctr.stdout_lines | first }}"
+              - sh
+              - -c
+              - |
+                set -eu
+                IFS= read -r gui; IFS= read -r dev; IFS= read -r pasta; IFS= read -r opcoes
+                B=http://127.0.0.1:8384/rest
+                H=$(mktemp); trap 'rm -f "$H"' EXIT
+                printf 'X-API-Key: %s\n' "$STGUIAPIKEY" > "$H"
+                api() { curl -fsS -m 10 -H @"$H" "$@"; }
+                envia() {
+                  printf '%s' "$2" | api -X "$1" -H 'Content-Type: application/json' --data-binary @- "$3" >/dev/null
+                }
+                estado() {
+                  api "$B/config/folders/darkhold" 2>/dev/null || true
+                  api "$B/config/devices"; api "$B/config/options"
+                }
+                antes=$(estado)
+                envia PATCH "$opcoes" "$B/config/options"
+                if [ -n "$1" ]; then envia PUT "$dev" "$B/config/devices/$1"; fi
+                envia PUT "$pasta" "$B/config/folders/darkhold"
+                depois=$(estado)
+                envia PATCH "$gui" "$B/config/gui"
+                if [ "$antes" = "$depois" ]; then echo ok; else echo mudou; fi
+              - sh
+              - "{{ _st_darkhold_pc }}"
+            stdin: "{{ [_st_darkhold_gui, _st_darkhold_dev, _st_darkhold_pasta, _st_darkhold_opcoes] | map('to_json') | join('\n') }}"
+          vars:
+            _st_darkhold_opcoes:
+              listenAddresses: ["tcp://0.0.0.0:22002", "quic://0.0.0.0:22002"]
+              localAnnounceEnabled: false
+              globalAnnounceEnabled: true
+              relaysEnabled: true
+              natEnabled: false
+              crashReportingEnabled: false
+              urAccepted: -1
+            _st_darkhold_pc: "{{ syncthing_darkhold_pc_id | default('') }}"
+            _st_darkhold_gui:
+              user: "{{ syncthing_darkhold_gui_user }}"
+              password: "{{ syncthing_darkhold_gui_password }}"
+            _st_darkhold_dev:
+              deviceID: "{{ _st_darkhold_pc }}"
+              name: pc
+              addresses: [dynamic]
+              autoAcceptFolders: false
+            _st_darkhold_pasta:
+              id: darkhold
+              label: darkhold
+              path: /var/syncthing/darkhold
+              type: sendreceive
+              devices: "{{ [{'deviceID': _st_darkhold_pc}] if _st_darkhold_pc else [] }}"
+              fsWatcherEnabled: false
+              rescanIntervalS: 300
+              ignorePerms: true
+              modTimeWindowS: 2
+              versioning:
+                type: staggered
+                params:
+                  maxAge: "2592000"
+          register: _st_darkhold_cfg
+          changed_when: (_st_darkhold_cfg.stdout | trim) == 'mudou'
+          failed_when: _st_darkhold_cfg.rc != 0 or (_st_darkhold_cfg.stdout | trim) not in ['ok', 'mudou']
           no_log: true
 
     - name: Exibir status da Gestão e Finanças

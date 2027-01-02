@@ -23,7 +23,7 @@ A rede overlay `traefik_public` e o `docker swarm init` são feitos por `02-boot
 - **Statping** (`docker/_catalog/statping/`): Dashboard de status de serviços e alertas de uptime.
 
 ### 3. Demais stacks
-Das 30 no total, tirando Traefik e Portainer já apresentadas na §1 e o socket-proxy (também do `02`), sobram 27. Elas chegam ao cluster por um destes dois caminhos, nunca por edição manual do serviço já no ar: 8 são implantadas por playbook — 6 pelos `03` a `05` (5 de `_catalog/` mais a Monitoring Stack), a vision pelo `14` e a tools pelo `15`; as outras 19 — Dozzle inclusive, apesar de já estar fora de `_catalog/` — não têm playbook e sobem pelo formulário de Stacks do Portainer. `docker/` vs. `docker/_catalog/` não é "implantado" vs. "não implantado": é "convenção de Swarm ok para promover" vs. "ainda precisa adequação" — ver [`docker/_catalog/README.md`](./_catalog/README.md).
+Das 30 no total, tirando Traefik e Portainer já apresentadas na §1 e o socket-proxy (também do `02`), sobram 27. Elas chegam ao cluster por um destes dois caminhos, nunca por edição manual do serviço já no ar: 9 são implantadas por playbook — 7 pelos `03` a `05` (6 de `_catalog/` mais a Monitoring Stack), a vision pelo `14` e a tools pelo `15`; as outras 18 — Dozzle inclusive, apesar de já estar fora de `_catalog/` — não têm playbook e sobem pelo formulário de Stacks do Portainer. `docker/` vs. `docker/_catalog/` não é "implantado" vs. "não implantado": é "convenção de Swarm ok para promover" vs. "ainda precisa adequação" — ver [`docker/_catalog/README.md`](./_catalog/README.md).
 
 ---
 
