@@ -199,8 +199,9 @@
         mode: "{{ item.mode }}"
       # x11 é o /tmp/.X11-unix do Muse: o servidor X exige 1777 (sticky) e o
       # ajusta ao subir; 0700 aqui revertia a cada rodada. O pai (muse4ai) é
-      # 0700 do 10001, fechado para os outros usuários do nó.
+      # 0700 do 10001, fechado para os outros usuários do nó, declarado aqui.
       loop:
+        - { path: muse4ai, mode: "0700" }
         - { path: muse4ai/data, mode: "0700" }
         - { path: muse4ai/x11, mode: "1777" }
       loop_control:

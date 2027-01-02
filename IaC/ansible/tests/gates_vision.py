@@ -259,6 +259,7 @@ checar("homelab_vision_node" in play and "length == 1" in play, "nó da vision p
 checar(re.search(r"-\s*network\s*\n\s*-\s*inspect", play) and "trusted_proxies" in tpl, "trusted_proxies vem da rede real")
 checar(re.search(r"path: muse4ai/data, mode: \"0700\"", bloco(play, "muse4ai/data")), "dados do Muse em 0700")
 checar(re.search(r"path: muse4ai/x11, mode: \"1777\"", bloco(play, "muse4ai/x11")), "socket do X do Muse em 1777, como o X exige")
+checar(re.search(r"path: muse4ai, mode: \"0700\"", bloco(play, "muse4ai/x11")), "pai do x11 (muse4ai) declarado 0700")
 checar('vision_hermes_data }}", uid: "10000", mode: "0700"' in play, "pasta do Hermes em 0700, como o Hermes deixa")
 checar(re.search(r"mode:\s*\"0640\"", bloco(play, "/config.yaml")), "config do Hermes no modo que o Hermes regrava")
 checar(re.search(r"(?m)^voice:\n  voice_chat_mode: chained\n_config_version: \d+\n\Z", tpl),
