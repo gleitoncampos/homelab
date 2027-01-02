@@ -1082,7 +1082,7 @@ resource "proxmox_virtual_environment_container" "scf_agenda" {
     down_delay = 30
   }
 
-  # mp0/mp1 e hookscript: do 13-scf-agenda.yml (shares do NAS montados no nó).
+  # mp0/mp1/mp2 e hookscript: do 13-scf-agenda.yml (shares do NAS montados no nó).
   # features (nesting+keyctl, para o dockerd): do 00-proxmox-setup --tags
   # docker_ct, como no CT do Orca. `started`: um apply não religa o CT que
   # alguém desligou de propósito. `environment_variables`: o PVE copia o ENV

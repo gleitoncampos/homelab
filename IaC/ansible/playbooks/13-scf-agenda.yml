@@ -17,10 +17,11 @@
 #
 # Tags (uma de cada vez, um sim por tag):
 #   acesso    sshd, sudo e acl no CT (a imagem não traz) e a chave do root
-#   nas       shares NEW e gdrive no nó, mp0/mp1 e hookscript do CT
+#   nas       shares NEW, gdrive e darkhold no nó, mp0/mp1/mp2 e hookscript do CT
 #   ssh       chave do CT no usuário scf-agenda do hulk e do node1 (from=,
 #             restrict, command= com o wrapper dos comandos da agenda)
-#   feeder    clones do feeder e do DarkHold, maquina.conf e imagens scf-*
+#   feeder    clone do feeder, maquina.conf, chave da API do Syncthing e
+#             imagens scf-*
 #   claude    versão do Claude em /etc/default/scf-agenda + scf-primeiro-acesso
 #   cron      crontab do feeder (scf_agenda_ligada) ou nenhum
 #   atualizar apt no lugar + feeder no commit fixado
@@ -128,6 +129,7 @@
         required_secrets:
           - kamartaj_smb_password
           - scf_agenda_smb_password
+          - darkhold_smb_password
 
   tasks:
     - name: Instalar o cliente CIFS
@@ -547,6 +549,18 @@
         quiet: true
       tags: [feeder, claude, cron, atualizar]
 
+    # homelab_domain: o SCF_SYNCTHING_URL do maquina.conf sai do fqdn.
+    - name: Validar segredos do Vault exigidos pela tag feeder
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../tasks/validate_vault.yml"
+        apply:
+          tags: [feeder]
+      tags: [feeder]
+      vars:
+        required_secrets:
+          - syncthing_darkhold_api_key
+          - homelab_domain
+
     - name: Recusar a janela da agenda (23:00-06:00)
       ansible.builtin.import_tasks: "{{ playbook_dir }}/../tasks/scf_agenda_fora_da_janela.yml"
 
@@ -581,7 +595,7 @@
       tags: [feeder, atualizar]
 
     # ------------------------------------------------------------- feeder --
-    # Os dois clones vêm do NAS (mp0); sem ele o play para aqui.
+    # O clone vem do NAS (mp0); sem ele o play para aqui.
     - name: Exigir o bare do feeder no share NEW montado no CT
       ansible.builtin.stat:
         path: "{{ scf_agenda_feeder_origem }}/HEAD"
@@ -601,18 +615,6 @@
       register: _feeder
       tags: [feeder, atualizar]
 
-    # Remote `nas` (o vault-gravar faz `git push nas main`, sem force).
-    - name: Clonar o DarkHold com o remote nas
-      ansible.builtin.git:
-        repo: "{{ scf_agenda_darkhold_origem }}"
-        dest: "{{ _home }}/DarkHold"
-        remote: nas
-        version: main
-        update: false
-      become: true
-      become_user: "{{ scf_agenda_usuario }}"
-      tags: [feeder]
-
     - name: Criar as pastas de configuração e de estado (disco local, não CIFS)
       ansible.builtin.file:
         path: "{{ item }}"
@@ -625,9 +627,24 @@
         - "{{ _dados }}"
       tags: [feeder]
 
+    # Só leitura do estado da pasta pelo resumo; o gravador não usa a API.
+    # Mesma chave do 04 (STGUIAPIKEY). `no_log` e `diff: false`: é segredo.
+    - name: Gravar a chave da API do Syncthing do cofre (scf, 0600)
+      ansible.builtin.copy:
+        dest: "{{ _conf_dir }}/syncthing-api"
+        content: "{{ syncthing_darkhold_api_key }}\n"
+        owner: "{{ scf_agenda_usuario }}"
+        group: "{{ scf_agenda_usuario }}"
+        mode: "0600"
+      no_log: true
+      diff: false
+      tags: [feeder]
+
     # Só caminhos e nomes, nunca segredo. CLAUDE_CONFIG_DIR: a pasta de login
     # do verificar, montada no container redator; o redator usa CLAUDE_CRED_HOST.
     # SCF_CLAUDE_BIN: o muse_pos exige com provider claude mesmo sem --local.
+    # SCF_DARKHOLD: o cofre é o share darkhold (mp2), sem git; o feeder recusa
+    # outro caminho. SCF_SYNCTHING_API é o caminho da chave, não a chave.
     - name: Gravar o maquina.conf
       ansible.builtin.copy:
         dest: "{{ _conf_dir }}/maquina.conf"
@@ -643,7 +660,9 @@
           export CLAUDE_CRED_HOST={{ _conf_dir }}/claude-redator
           export CLAUDE_CONFIG_DIR={{ _conf_dir }}/claude-verificar
           export SCF_CLAUDE_BIN={{ _home }}/.local/bin/claude
-          export SCF_DARKHOLD={{ _home }}/DarkHold
+          export SCF_DARKHOLD={{ (scf_agenda_nas_shares | selectattr('share', 'equalto', 'darkhold') | first).destino }}
+          export SCF_SYNCTHING_URL=https://{{ fqdn_syncthing_darkhold }}
+          export SCF_SYNCTHING_API={{ _conf_dir }}/syncthing-api
         owner: "{{ scf_agenda_usuario }}"
         group: "{{ scf_agenda_usuario }}"
         mode: "0600"

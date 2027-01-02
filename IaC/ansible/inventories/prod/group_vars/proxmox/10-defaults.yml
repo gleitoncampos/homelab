@@ -95,7 +95,7 @@ nas_docs_cts:
         file_mode: "0600"
         dir_mode: "0700"
 
-# --- 13: shares NEW e gdrive montados no nó e entregues ao CT da agenda -------
+# --- 13: shares NEW, gdrive e darkhold montados no nó e entregues ao CT da agenda -------
 # Mesmo NAS do MeTube. CT SEM privilégio: uid/gid 101000 no CIFS = scf (1000)
 # no CT. A origem do mpN fica sob /mnt/nas- (o hookscript espera esse prefixo).
 # `destino`: caminhos fixos no código do feeder.
@@ -112,3 +112,11 @@ scf_agenda_nas_shares:
     segredo: scf_agenda_smb_password
     mp: mp1
     destino: /mnt/gdrive-meu
+  # Cofre do Obsidian sem git: o vault-gravar publica direto no share, e o
+  # SCF_DARKHOLD do maquina.conf sai deste `destino`.
+  - share: darkhold
+    origem: /mnt/nas-scf-darkhold
+    user: darkhold
+    segredo: darkhold_smb_password
+    mp: mp2
+    destino: /mnt/darkhold

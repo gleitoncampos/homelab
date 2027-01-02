@@ -362,7 +362,7 @@ gates-metube-nas: ## Confere o 11-metube-nas: subpasta da fila do share montada 
 gates-nas-docs-galeria: ## Confere o 12-nas-documentos-galeria: shares paperless, galeria e triagem (ro) montados no nó, entregues aos CTs por mpN, hookscript e ignore_changes no main.tf
 	@python3 $(ANSIBLE_DIR)/tests/gates_nas_docs_galeria.py
 
-gates-scf-agenda: ## Confere o CT da agenda (13): sem privilégio, imagem OCI com digest, shares NEW e gdrive por mp0/mp1, janela recusada, Drive do OMV sem ler o rclone.conf
+gates-scf-agenda: ## Confere o CT da agenda (13): sem privilégio, imagem OCI com digest, shares NEW, gdrive e darkhold por mp0/mp1/mp2, cofre sem git, chave do Syncthing em 0600, janela recusada, Drive do OMV sem ler o rclone.conf
 	@python3 $(ANSIBLE_DIR)/tests/gates_scf_agenda.py
 
 test-scf-agenda-oci: ## Plan offline do CT da agenda (o provider só aceita a tag na oci_image; controle negativo) e a conferência do digest contra oci-archive sintético

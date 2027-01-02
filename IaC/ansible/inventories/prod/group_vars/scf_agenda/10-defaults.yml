@@ -26,7 +26,6 @@ scf_agenda_ligada: false
 # Código do feeder: commit fixo, clonado do bare do NAS (sem data/ nem secrets/).
 scf_agenda_commit: TROCAR
 scf_agenda_feeder_origem: /mnt/kamartaj/git/segundo-cerebro-feeder.git
-scf_agenda_darkhold_origem: /mnt/kamartaj/git/DarkHold.git
 # Imagens do feeder construídas no CT (containers/build.sh <nome>) e as da
 # raspagem (raspagem/build.sh <fonte>).
 # bibliotecario: o `exportar` roda nele (CONTAINERS do orquestrador/rodar.py).
