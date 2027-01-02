@@ -138,6 +138,17 @@
       - name: vision-midia
         comment: "Mídia do Muse4AI (stack vision)"
         user: vision-midia
+      # Cofre do Obsidian (vault pessoal) sem git: o Syncthing do nó 1 do Swarm
+      # o sincroniza com o PC e a agenda do feeder publica nele pelo CT 222.
+      # Lixeira do Samba por 30 dias (`recycle*`, opcionais, padrão desligada):
+      # o que um cliente SMB apagar ou sobrescrever fica em `.recycle/`, que o
+      # Syncthing ignora.
+      - name: darkhold
+        comment: "Cofre do Obsidian (Syncthing e agenda do feeder)"
+        user: darkhold
+        recyclebin: true
+        recyclemaxage: 30
+        recyclemaxsize: 0
       # Ponto de montagem do Google Drive (rclone, abaixo): o share SMB expõe o
       # Drive, não o disco. Desmontado, a pasta do pool fica vazia e imutável.
       - name: "{{ omv_gdrive_share }}"
@@ -159,6 +170,9 @@
       - name: vision-midia
         segredo: vision_midia_smb_password
         comment: "Muse4AI - share vision-midia"
+      - name: darkhold
+        segredo: darkhold_smb_password
+        comment: "Cofre do Obsidian - share darkhold"
       - name: triagem-ro
         segredo: triagem_ro_smb_password
         comment: "Galeria - leitura do share triagem"
@@ -260,6 +274,7 @@
           - triagem_ro_smb_password
           - scf_agenda_smb_password
           - midia_smb_password
+          - darkhold_smb_password
   tasks:
     # Lido antes do apt: depois de instalado, as fontes do Debian passam a ser
     # do OMV (ver "Entregar as fontes do Debian ao OMV", mais abaixo).
@@ -1104,7 +1119,9 @@
                  'sharedfolderref': omv_pasta.uuid,
                  'comment': item.comment,
                  'guest': 'no', 'readonly': false, 'browseable': true,
-                 'recyclebin': false, 'recyclemaxsize': 0, 'recyclemaxage': 0,
+                 'recyclebin': item.recyclebin | default(false),
+                 'recyclemaxsize': item.recyclemaxsize | default(0),
+                 'recyclemaxage': item.recyclemaxage | default(0),
                  'hidedotfiles': true, 'inheritacls': false,
                  'inheritpermissions': false, 'easupport': false,
                  'storedosattributes': false, 'hostsallow': '', 'hostsdeny': '',

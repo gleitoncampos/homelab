@@ -263,6 +263,12 @@ vision_muse_vnc_senha: "TROCAR-senha-do-vnc-do-muse"
 # /root/.smb-vision-midia (root, 0600) no nó do CT 201.
 vision_midia_smb_password: "TROCAR-senha-do-usuario-smb-vision-midia"
 
+# --- Cofre do Obsidian (00-omv-setup.yml, share darkhold) ---------------------
+# Usuário SMB `darkhold`, dono único do share do cofre. O 00-omv-setup.yml cria
+# o usuário com ela; quem monta o share (nó do Swarm do Syncthing e nó do CT da
+# agenda) a grava em /root/.smb-darkhold (root, 0600). O `make bootstrap` gera.
+darkhold_smb_password: "TROCAR-senha-do-usuario-smb-darkhold"
+
 # Exporter do Proxmox: usuário DEDICADO só leitura (role PVEAuditor), criado nos
 # dois hosts pelo playbooks/00-proxmox-api-token.yml com esta senha. O
 # `make bootstrap` gera os dois. Senha e não token: os hosts não são cluster, e
