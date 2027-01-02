@@ -1,0 +1,22 @@
+// .stignore da pasta darkhold. O 04-stack-management.yml o grava na raiz do
+// share; editar aqui, nunca na GUI (a próxima execução sobrescreve).
+// originais: só no NAS
+/Brutos
+// scripts: git próprio em cada máquina
+/_scripts
+// gravador da agenda: existe só no share
+/.scf/trava
+/.scf/trava.orfa-*
+/.scf/lotes
+/.scf/antes
+.*.scf-tmp
+// lixeira do Samba (recyclebin do share): só no NAS
+/.recycle
+// estado local do Obsidian e de plugins
+/.obsidian/workspace*.json
+/.obsidian/cache
+/.trash
+/.smart-env
+(?d).DS_Store
+(?d)Thumbs.db
+__pycache__
