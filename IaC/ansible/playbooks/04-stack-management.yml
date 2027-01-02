@@ -1108,10 +1108,14 @@
           changed_when: false
           check_mode: false
 
-        # Pasta, aparelho do PC e GUI pela API de dentro do contêiner, com a
-        # chave que ele já tem no env: nada de segredo no argv. O PUT da pasta
+        # Opções, pasta, aparelho do PC e GUI pela API de dentro do contêiner,
+        # com a chave que ele já tem no env: nada de segredo no argv, nem no
+        # do curl (o cabeçalho vai por arquivo temporário). O PUT da pasta
         # substitui a configuração inteira (IaC é a fonte), e a lista de
-        # aparelhos dela é só o PC. A GUI vai por último: o PATCH a reinicia.
+        # aparelhos dela é só o PC. As opções fixam a escuta na porta que o
+        # compose publica, porque o Syncthing anuncia a porta em que escuta, e
+        # desligam a descoberta local, que não atravessa o Swarm. A GUI vai
+        # por último: o PATCH a reinicia.
         - name: Configurar a pasta darkhold, o PC e a GUI do Syncthing do cofre
           delegate_to: "{{ _st_darkhold_nos | first }}"
           ansible.builtin.command:
@@ -1124,14 +1128,20 @@
               - -c
               - |
                 set -eu
-                IFS= read -r gui; IFS= read -r dev; IFS= read -r pasta
+                IFS= read -r gui; IFS= read -r dev; IFS= read -r pasta; IFS= read -r opcoes
                 B=http://127.0.0.1:8384/rest
-                api() { curl -fsS -m 10 -H "X-API-Key: $STGUIAPIKEY" "$@"; }
+                H=$(mktemp); trap 'rm -f "$H"' EXIT
+                printf 'X-API-Key: %s\n' "$STGUIAPIKEY" > "$H"
+                api() { curl -fsS -m 10 -H @"$H" "$@"; }
                 envia() {
                   printf '%s' "$2" | api -X "$1" -H 'Content-Type: application/json' --data-binary @- "$3" >/dev/null
                 }
-                estado() { api "$B/config/folders/darkhold" 2>/dev/null || true; api "$B/config/devices"; }
+                estado() {
+                  api "$B/config/folders/darkhold" 2>/dev/null || true
+                  api "$B/config/devices"; api "$B/config/options"
+                }
                 antes=$(estado)
+                envia PATCH "$opcoes" "$B/config/options"
                 if [ -n "$1" ]; then envia PUT "$dev" "$B/config/devices/$1"; fi
                 envia PUT "$pasta" "$B/config/folders/darkhold"
                 depois=$(estado)
@@ -1139,8 +1149,16 @@
                 if [ "$antes" = "$depois" ]; then echo ok; else echo mudou; fi
               - sh
               - "{{ _st_darkhold_pc }}"
-            stdin: "{{ [_st_darkhold_gui, _st_darkhold_dev, _st_darkhold_pasta] | map('to_json') | join('\n') }}"
+            stdin: "{{ [_st_darkhold_gui, _st_darkhold_dev, _st_darkhold_pasta, _st_darkhold_opcoes] | map('to_json') | join('\n') }}"
           vars:
+            _st_darkhold_opcoes:
+              listenAddresses: ["tcp://0.0.0.0:22002", "quic://0.0.0.0:22002"]
+              localAnnounceEnabled: false
+              globalAnnounceEnabled: true
+              relaysEnabled: true
+              natEnabled: false
+              crashReportingEnabled: false
+              urAccepted: -1
             _st_darkhold_pc: "{{ syncthing_darkhold_pc_id | default('') }}"
             _st_darkhold_gui:
               user: "{{ syncthing_darkhold_gui_user }}"

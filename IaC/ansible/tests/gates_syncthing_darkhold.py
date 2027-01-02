@@ -4,15 +4,19 @@
 Trava o que, se mudar, quebra em silêncio:
 - tag fixa, sem root, raiz read_only e `cap_drop: [ALL]`;
 - a GUI sem porta publicada, só pelo Traefik atrás de `rede-admin@file`;
-- só as portas do protocolo, em modo host e fora das 22000/22001 das outras
-  instâncias (docker/_catalog/syncthing/);
+- só a porta do protocolo, em modo host, fora das 22000/22001 das outras
+  instâncias (docker/_catalog/syncthing/) e com a interna igual à publicada:
+  o Syncthing anuncia a porta em que escuta;
 - banco e chaves no disco local do node01, o share só como pasta sincronizada;
 - o .stignore deixa de fora o que não pode ir ao PC: originais (/Brutos), a
   trava e os lotes do gravador da agenda e a lixeira do Samba (/.recycle);
 - o 04 só faz o deploy no nó e com o share que o 12 monta (cifs), grava o
-  .stignore na raiz do share, e configura pasta, PC e GUI pela API de dentro
-  do contêiner, com os segredos do vault pelo stdin ou pelo env da stack,
-  nunca no argv, e no_log;
+  .stignore na raiz do share, e configura opções, pasta, PC e GUI pela API de
+  dentro do contêiner, com os segredos do vault pelo stdin ou pelo env da
+  stack, nunca no argv (nem no do curl: a chave vai por arquivo de
+  cabeçalho), e no_log;
+- as opções escutam na porta que o compose publica, sem descoberta local
+  (não atravessa o Swarm) nem NAT;
 - a pasta tem versões por 30 dias (staggered, maxAge) e varredura periódica
   sem watcher (inotify não funciona em share de rede);
 - só a parte do Syncthing do cofre tem a tag `syncthing-darkhold`.
@@ -77,9 +81,9 @@ checar(s.get("networks") == ["traefik_public"] and ((compose.get("networks") or 
 
 portas = sorted((p.get("published"), p.get("target"), p.get("protocol"), p.get("mode"))
                 for p in s.get("ports") or [] if isinstance(p, dict))
-ESP_P = sorted([(22002, 22000, "tcp", "host"), (22002, 22000, "udp", "host"), (21029, 21027, "udp", "host")])
+ESP_P = sorted([(22002, 22002, "tcp", "host"), (22002, 22002, "udp", "host")])
 checar(portas == ESP_P and len(portas) == len(s.get("ports") or []),
-       f"portas: só protocolo e descoberta, modo host, sem a GUI (achado: {portas})")
+       f"portas: só o protocolo, interna igual à publicada, modo host, sem a GUI nem descoberta local (achado: {portas})")
 
 vols = [v for v in s.get("volumes") or [] if isinstance(v, str)]
 checar(sorted(vols) == sorted(["/srv/containers/syncthing-darkhold/config:/var/syncthing/config",
@@ -189,8 +193,15 @@ checar(bool(esp) and bool(esp.get("until")) and esp.get("delegate_to") == NOS
 checar(bool(cfg) and bool(esp) and depois.index(esp) < depois.index(cfg), "04: configuração depois do deploy e da espera")
 ca = [str(x) for x in (modulo(cfg, "command") or {}).get("argv") or []]
 scr = next((x for x in ca if "/config/folders/darkhold" in x), "")
-checar(ca[:3] == ["docker", "exec", "-i"] and ca[4:6] == ["sh", "-c"] and "X-API-Key: $STGUIAPIKEY" in scr
-       and "127.0.0.1:8384" in scr and cfg.get("delegate_to") == NOS, "04: configuração por docker exec com a chave do env do contêiner")
+checar(ca[:3] == ["docker", "exec", "-i"] and ca[4:6] == ["sh", "-c"] and "127.0.0.1:8384" in scr
+       and cfg.get("delegate_to") == NOS, "04: configuração por docker exec, pela API local do contêiner")
+checar("printf 'X-API-Key: %s\\n' \"$STGUIAPIKEY\" > \"$H\"" in scr and '-H @"$H"' in scr
+       and "trap 'rm -f \"$H\"' EXIT" in scr and "X-API-Key: $STGUIAPIKEY\"" not in scr,
+       "04: chave do env do contêiner por arquivo de cabeçalho, fora do argv do curl")
+checar("$B/config/options" in scr and scr.find("envia PATCH \"$opcoes\"") != -1
+       and scr.find("antes=$(estado)") < scr.find("envia PATCH \"$opcoes\"") < scr.find("depois=$(estado)")
+       and "config/options" in scr[scr.find("estado()"):scr.find("antes=$(estado)")],
+       "04: opções aplicadas entre o antes e o depois, e comparadas no estado")
 checar(scr.rfind("config/gui") > scr.rfind("config/folders/darkhold") and "antes" in scr and "depois" in scr,
        "04: GUI por último (o PATCH reinicia a GUI); changed pelo antes/depois")
 cv = cfg.get("vars") or {}
@@ -201,11 +212,19 @@ checar(pasta.get("versioning") == {"type": "staggered", "params": {"maxAge": "25
 checar(pasta.get("fsWatcherEnabled") is False and int(pasta.get("rescanIntervalS") or 0) > 0, "04: sem watcher, varredura periódica")
 checar("_st_darkhold_pc" in str(pasta.get("devices")) and str(cv.get("_st_darkhold_pc")) == "{{ syncthing_darkhold_pc_id | default('') }}",
        "04: pasta compartilhada só com o PC do inventário (opcional)")
+op = cv.get("_st_darkhold_opcoes") or {}
+esc = [("tcp" if p[2] == "tcp" else "quic") + f"://0.0.0.0:{p[1]}" for p in portas]
+checar(bool(portas) and op.get("listenAddresses") == esc,
+       f"04: escuta na mesma porta que o compose publica, tcp e quic (esperado {esc})")
+checar(op.get("localAnnounceEnabled") is False and op.get("globalAnnounceEnabled") is True and op.get("relaysEnabled") is True
+       and op.get("natEnabled") is False and op.get("crashReportingEnabled") is False and op.get("urAccepted") == -1,
+       "04: sem descoberta local nem NAT; descoberta global e relay ligados; sem relatório de uso")
 gui = cv.get("_st_darkhold_gui") or {}
 checar(gui == {"user": "{{ syncthing_darkhold_gui_user }}", "password": "{{ syncthing_darkhold_gui_password }}"},
        "04: usuário e senha da GUI do play e do vault")
 stdin = str((modulo(cfg, "command") or {}).get("stdin"))
-checar(all(v in stdin for v in ("_st_darkhold_gui", "_st_darkhold_dev", "_st_darkhold_pasta")) and "to_json" in stdin
+checar(all(v in stdin for v in ("_st_darkhold_gui", "_st_darkhold_dev", "_st_darkhold_pasta", "_st_darkhold_opcoes"))
+       and "read -r opcoes" in scr and "to_json" in stdin
        and not any("syncthing_darkhold_gui_password" in x or "syncthing_darkhold_api_key" in x for x in ca)
        and cfg.get("no_log") is True, "04: segredos só pelo stdin, fora do argv, com no_log")
 fw = str(cfg.get("failed_when"))

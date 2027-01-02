@@ -14,6 +14,10 @@
 # - Sem root (1000:1000, o dono do share no mount), raiz read_only e
 #   `cap_drop: [ALL]`, testados com a imagem (sobe, responde e cria a pasta).
 # - Portas do protocolo em modo host, só no node01: o PC conecta direto no nó.
+#   Porta interna igual à publicada (22002): o Syncthing anuncia a porta em que
+#   escuta, e anunciar 22000 mandaria o PC para a instância errada. O 04 põe o
+#   listenAddresses em 22002. Sem descoberta local: ela só funciona na 21027,
+#   que já é de outra instância; o PC acha o nó pela descoberta global.
 #   A GUI não tem porta: só pelo Traefik, atrás de rede-admin.
 # - A chave da API vem do vault (STGUIAPIKEY): o 04 configura a pasta por ela e
 #   o resumo da agenda a lê, só leitura. Senha da GUI e configuração da pasta
@@ -36,16 +40,12 @@ services:
       - type: tmpfs
         target: /tmp
     ports:
-      - target: 22000
+      - target: 22002
         published: 22002
         protocol: tcp
         mode: host
-      - target: 22000
+      - target: 22002
         published: 22002
-        protocol: udp
-        mode: host
-      - target: 21027
-        published: 21029
         protocol: udp
         mode: host
     networks: [traefik_public]
