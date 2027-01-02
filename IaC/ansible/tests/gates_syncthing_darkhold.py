@@ -4,8 +4,9 @@
 Trava o que, se mudar, quebra em silêncio:
 - tag fixa, sem root, raiz read_only e `cap_drop: [ALL]`;
 - a GUI sem porta publicada, só pelo Traefik atrás de `rede-admin@file`;
-- só as portas do protocolo, em modo host e fora das 22000/22001 das outras
-  instâncias (docker/_catalog/syncthing/);
+- só a porta do protocolo, em modo host, fora das 22000/22001 das outras
+  instâncias (docker/_catalog/syncthing/) e com a interna igual à publicada:
+  o Syncthing anuncia a porta em que escuta;
 - banco e chaves no disco local do node01, o share só como pasta sincronizada;
 - o .stignore deixa de fora o que não pode ir ao PC: originais (/Brutos), a
   trava e os lotes do gravador da agenda e a lixeira do Samba (/.recycle).
@@ -57,9 +58,9 @@ checar(s.get("networks") == ["traefik_public"] and ((compose.get("networks") or 
 
 portas = sorted((p.get("published"), p.get("target"), p.get("protocol"), p.get("mode"))
                 for p in s.get("ports") or [] if isinstance(p, dict))
-ESP_P = sorted([(22002, 22000, "tcp", "host"), (22002, 22000, "udp", "host"), (21029, 21027, "udp", "host")])
+ESP_P = sorted([(22002, 22002, "tcp", "host"), (22002, 22002, "udp", "host")])
 checar(portas == ESP_P and len(portas) == len(s.get("ports") or []),
-       f"portas: só protocolo e descoberta, modo host, sem a GUI (achado: {portas})")
+       f"portas: só o protocolo, interna igual à publicada, modo host, sem a GUI nem descoberta local (achado: {portas})")
 
 vols = [v for v in s.get("volumes") or [] if isinstance(v, str)]
 checar(sorted(vols) == sorted(["/srv/containers/syncthing-darkhold/config:/var/syncthing/config",
