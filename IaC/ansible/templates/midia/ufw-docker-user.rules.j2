@@ -1,7 +1,6 @@
 {# Bloco do /etc/ufw/after.rules que persiste a chain DOCKER-USER no CT da mídia.
 
-   Mesmo mecanismo do CT do Orca (templates/orca/ufw-docker-user.rules.j2):
-   porta publicada pelo Docker passa pela FORWARD, por fora do UFW. Aqui as
+   Porta publicada pelo Docker passa pela FORWARD, por fora do UFW. Aqui as
    origens autorizadas NÃO são as redes de gerência: só os nós do Swarm (o
    Traefik, o Prometheus e o Portainer central saem com o IP do nó) e o hulk
    (node do Tdarr na 8266). Da LAN, as UIs entram só pelo Traefik, atrás de

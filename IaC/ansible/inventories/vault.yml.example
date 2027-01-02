@@ -226,17 +226,31 @@ scf_agenda_smb_password: "TROCAR-senha-do-usuario-smb-scf-agenda"
 # montado pelo rclone no OMV). O 00-omv-setup.yml cria o usuário com ela; o 13
 # a grava em /root/.smb-scf-agenda (root, 0600) no nó do CT.
 
-# --- CT do Orca (usado por playbooks/09-orca-host.yml, tag nas, e 00-omv-setup.yml) --
+# --- Share homelab-local (usado por 00-omv-setup.yml e 12-nas-documentos-galeria.yml) --
 homelab_local_smb_password: "TROCAR-senha-do-usuario-smb-homelab-local"
 # Senha do usuário SMB `homelab-local`, dono único do share homelab-local do NAS
 # (state do Terraform e arquivos locais do repo). O 00-omv-setup.yml cria o
-# usuário com ela; o 09 a grava em /root/.smb-homelab-local (root, 0600) no
-# CT do Orca. Sem ela os dois playbooks abortam no início.
+# usuário com ela; o 12 a grava na credencial do CIFS (root, 0600) no nó do
+# CT 201. Sem ela os dois playbooks abortam no início.
 
-# --- CT do Hermes (Hermes Agent) --------------------------------------------
-# Só o vault de prod. Como gerar cada uma:
-# inventories/prod/group_vars/hermes/10-defaults.yml.
-# O `make bootstrap` gera o segredo de sessão e pergunta as outras duas.
+# --- Hermes da stack vision (playbooks/14-stack-vision.yml) ----------------
+# Só o vault de prod. O `make bootstrap` gera o segredo de sessão e pergunta as
+# outras duas.
+# ⚠️ Os dois comandos abaixo usam a área de transferência: depois de colar no
+# vault, limpe o histórico do Klipper (ele guarda o valor copiado).
+#
+# hermes_api_key — chave do provedor (OPENROUTER_API_KEY), criada no painel do
+#   OpenRouter.
+# hermes_webapp_senha_hash — hash scrypt da senha do Webapp. Pede a senha duas
+#   vezes, sem argv nem eco, e manda o hash para a área de transferência:
+#
+#   python3 -I -c 'import base64,getpass,hashlib,os,sys; p=getpass.getpass("Senha: "); p == getpass.getpass("Repita: ") or sys.exit("senhas diferentes"); s=os.urandom(16); d=hashlib.scrypt(p.encode(),salt=s,n=16384,r=8,p=1,dklen=32); b=lambda x: base64.b64encode(x).decode(); sys.stdout.write(f"scrypt$16384$8$1${b(s)}${b(d)}")' | wl-copy
+#
+#   No vault, entre aspas simples (o hash tem `$`).
+# hermes_webapp_segredo — segredo de sessão, fixo (sem ele a sessão cai a cada
+#   restart):
+#
+#   python3 -I -c 'import secrets,sys; sys.stdout.write(secrets.token_urlsafe(32))' | wl-copy
 hermes_api_key: "TROCAR-chave-do-provedor-openrouter"
 hermes_webapp_senha_hash: 'TROCAR-hash-scrypt-da-senha-do-webapp'
 hermes_webapp_segredo: "TROCAR-segredo-de-sessao-do-webapp"

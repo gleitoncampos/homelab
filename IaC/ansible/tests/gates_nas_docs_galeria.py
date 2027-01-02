@@ -72,11 +72,11 @@ checar(set(shares) == {"paperless", "galeria", "triagem", "homelab-local", "visi
 checar(shares.get("paperless", (0,))[0] == 200, "paperless vai ao CT 200")
 checar(shares.get("galeria", (0,))[0] == 201 and shares.get("triagem", (0,))[0] == 201, "galeria e triagem vão ao CT 201")
 # Stack vision (plano de 25/12/2026): o Orca no Swarm lê e grava no mesmo share do
-# CT do Orca, no mesmo caminho (orca_nas_mountpoint), com o usuário do 00-omv-setup.
+# antigo CT do Orca, no mesmo caminho, com o usuário do 00-omv-setup.
 hl = shares.get("homelab-local", (0, {}))
 checar(hl[0] == 201 and hl[1].get("user") == "homelab-local" and hl[1].get("segredo") == "homelab_local_smb_password"
        and hl[1].get("destino") == "/mnt/homelab-local", "homelab-local: CT 201, usuário do 00-omv-setup, em /mnt/homelab-local")
-# Sem leitura para outros uids do CT (como o 09): só o dono, uid padrão 1000.
+# Sem leitura para outros uids do CT: só o dono, uid padrão 1000.
 checar(hl[1].get("file_mode") == "0600" and hl[1].get("dir_mode") == "0700" and "uid" not in hl[1],
        "homelab-local: uid 1000, 0600/0700")
 vm = shares.get("vision-midia", (0, {}))

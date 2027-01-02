@@ -31,7 +31,7 @@ REPO = RAIZ.parents[1]
 falhas = []
 FERRAMENTAS = {"it-tools", "omnitools", "stirling-pdf", "librespeed", "web-check", "mermaid", "firefox"}
 INTERNO = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "0.0.0.0/8",
-           "169.254.0.0/16", "100.64.0.0/10", "::1", "fc00::/7", "fe80::/10", "::ffff:0:0/96"]
+           "169.254.0.0/16", "100.64.0.0/10", "::1", "fc00::/7", "fe80::/10"]
 
 
 def checar(condicao, msg):
@@ -116,6 +116,8 @@ linhas = [l.split("#")[0].strip() for l in squid.splitlines() if l.split("#")[0]
 dst = {v for l in linhas if l.startswith("acl interno dst ") for v in l.split()[3:]}
 checar(set(INTERNO) <= dst, f"squid: acl interno cobre {INTERNO}")
 acessos = [l for l in linhas if l.startswith("http_access ")]
+checar("::ffff:0:0/96" not in dst,
+       "squid: sem ::ffff:0:0/96 (casa todo IPv4 e nega a saída inteira)")
 checar("http_access deny interno" in acessos, "squid: deny interno")
 i_allow = [i for i, l in enumerate(acessos) if l.startswith("http_access allow")]
 checar(acessos.index("http_access deny interno") < min(i_allow, default=0) if "http_access deny interno" in acessos else False,

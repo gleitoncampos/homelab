@@ -54,16 +54,6 @@ output "docker_dev_node_ip" {
   description = "IP estático (CIDR) do nó de desenvolvimento na VLAN homelab."
 }
 
-output "orca_node_id" {
-  value       = proxmox_virtual_environment_container.orca_node.vm_id
-  description = "CTID do Container LXC do Orca (servidor Orca, nó secundário)."
-}
-
-output "orca_node_ip" {
-  value       = proxmox_virtual_environment_container.orca_node.initialization[0].ip_config[0].ipv4[0].address
-  description = "IP estático (CIDR) do CT do Orca na VLAN homelab."
-}
-
 output "midia_node_id" {
   value       = proxmox_virtual_environment_container.midia_node.vm_id
   description = "CTID do Container LXC da mídia (stacks de mídia, nó secundário)."
@@ -72,16 +62,6 @@ output "midia_node_id" {
 output "midia_node_ip" {
   value       = proxmox_virtual_environment_container.midia_node.initialization[0].ip_config[0].ipv4[0].address
   description = "IP estático (CIDR) do CT da mídia na VLAN homelab."
-}
-
-output "hermes_node_id" {
-  value       = proxmox_virtual_environment_container.hermes_node.vm_id
-  description = "CTID do Container LXC do Hermes (Hermes Agent, nó secundário)."
-}
-
-output "hermes_node_ip" {
-  value       = proxmox_virtual_environment_container.hermes_node.initialization[0].ip_config[0].ipv4[0].address
-  description = "IP estático (CIDR) do CT do Hermes na VLAN homelab."
 }
 
 output "scf_agenda_id" {
