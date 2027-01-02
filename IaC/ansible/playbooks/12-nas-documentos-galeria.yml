@@ -34,6 +34,7 @@
           - triagem_ro_smb_password
           - homelab_local_smb_password
           - vision_midia_smb_password
+          - darkhold_smb_password
 
   tasks:
     # Os nós não são cluster: o .conf de um CT só existe no nó dono.
