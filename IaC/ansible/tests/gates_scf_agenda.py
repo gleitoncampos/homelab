@@ -4,7 +4,9 @@
 Trava: CT sem privilégio da imagem OCI com digest, no nó secundário, com
 `ignore_changes` do que o Ansible grava como root (mpN, hookscript, features);
 grupo `scf_agenda` fora do `homelab`; defaults TROCAR sem dado real; shares NEW
-(mp0) e gdrive (mp1) montados no nó com uid 101000 e credencial em `no_log`;
+(mp0), gdrive (mp1) e darkhold (mp2) montados no nó com uid 101000 e credencial
+em `no_log`; cofre sem git (SCF_DARKHOLD no destino do darkhold, sem clone) e a
+chave da API do Syncthing em 0600 com `no_log`;
 recusa da janela 23:00-06:00; Drive do OMV pelo rclone sem ler o rclone.conf;
 chave do CT no hulk/node1 só no usuário scf-agenda, presa ao wrapper (from=,
 restrict, command=), com o wrapper provado por comportamento.
@@ -104,7 +106,12 @@ checar(re.fullmatch(r"\d+\.\d+\.\d+", str(d.get("scf_agenda_claude_versao", ""))
 
 px = yaml.safe_load(ler(RAIZ / "inventories/prod/group_vars/proxmox/10-defaults.yml")) or {}
 sh = {s["share"]: s for s in px.get("scf_agenda_nas_shares", [])}
-checar(set(sh) == {"NEW", "gdrive"}, "shares da agenda: NEW e gdrive")
+checar(set(sh) == {"NEW", "gdrive", "darkhold"}, "shares da agenda: NEW, gdrive e darkhold")
+checar(sh.get("darkhold", {}).get("mp") == "mp2" and sh.get("darkhold", {}).get("destino") == "/mnt/darkhold"
+       and sh.get("darkhold", {}).get("segredo") == "darkhold_smb_password"
+       and sh.get("darkhold", {}).get("user") == "darkhold",
+       "darkhold: mp2 em /mnt/darkhold (VAULT_MNT), usuário darkhold")
+checar(len({s.get("mp") for s in sh.values()}) == len(sh), "um mpN por share")
 checar(sh.get("NEW", {}).get("mp") == "mp0" and sh.get("NEW", {}).get("destino") == "/mnt/kamartaj", "NEW: mp0 em /mnt/kamartaj")
 checar(sh.get("gdrive", {}).get("mp") == "mp1" and sh.get("gdrive", {}).get("destino") == "/mnt/gdrive-meu",
        "gdrive: mp1 em /mnt/gdrive-meu")
@@ -127,7 +134,13 @@ cred = [t for t in tasks_no if "/root/.smb-" in str(t.get("ansible.builtin.copy"
 checar(len(cred) == 1 and cred[0].get("no_log") is True and cred[0].get("diff") is False, "credencial SMB com no_log e diff: false")
 fstab = [t for t in tasks_no if "ansible.posix.mount" in t]
 opts = str(fstab[0]["ansible.posix.mount"].get("opts", "")) if fstab else ""
-checar("scf_agenda_uid_no_no" in opts and "dir_mode=02775" in opts and "noauto" in opts, "fstab: uid do scf, dir_mode=02775, noauto")
+checar("scf_agenda_uid_no_no" in opts and "noauto" in opts, "fstab: uid do scf, noauto")
+_j = jinja2.Environment(undefined=jinja2.StrictUndefined)
+def modos(item):
+    o = _j.from_string(opts).render(item=item, metube_nas_host="h", _scf={"scf_agenda_uid_no_no": 101000})
+    return re.search(r"file_mode=(\S+?),dir_mode=(\S+?),", o).groups()
+checar(all(modos(s) == (("0600", "0700") if n == "darkhold" else ("0664", "02775")) for n, s in sh.items()) and len(sh) == 3,
+       "fstab: darkhold 0600/0700 (cofre pessoal), os demais 0664/02775 com o 0 na frente")
 no_no = ler(RAIZ / "tasks/scf_agenda_ct_no_no.yml")
 checar("unprivileged" in no_no and "end_host" in no_no, "task do nó: encerra sem o CT, exige hostname e CT sem privilégio")
 for p in plays:
@@ -198,6 +211,30 @@ checar("_scf_papel != 'hulk' or gpu_dir | default('') == '/srv/containers/gpu'" 
        "hulk exige gpu_dir = /srv/containers/gpu (fixo no feeder)")
 checar("export ESCRIBA_IMAGEM={{ scf_agenda_escriba_imagem }}" in texto, "maquina.conf leva a mesma imagem do wrapper")
 checar("export SCF_CLAUDE_BIN={{ _home }}/.local/bin/claude" in texto, "maquina.conf leva SCF_CLAUDE_BIN (muse_pos exige)")
+# Cofre sem git: SCF_DARKHOLD sai do destino do share e avaliado tem de dar VAULT_MNT.
+mq = next((t for t in ct_tasks if t.get("name") == "Gravar o maquina.conf"), {})
+mq_c = str(mq.get("ansible.builtin.copy", {}).get("content", ""))
+linha_dh = next((x for x in mq_c.splitlines() if x.startswith("export SCF_DARKHOLD=")), "")
+def dh(shares):
+    return jinja2.Template(linha_dh).render(scf_agenda_nas_shares=shares)
+checar(dh(list(sh.values())) == "export SCF_DARKHOLD=/mnt/darkhold", "maquina.conf: SCF_DARKHOLD=/mnt/darkhold (do share)")
+outro = [dict(s, destino="/mnt/outro") if s["share"] == "darkhold" else s for s in sh.values()]
+checar(dh(outro) == "export SCF_DARKHOLD=/mnt/outro", "controle negativo: SCF_DARKHOLD segue o destino do share")
+checar("export SCF_SYNCTHING_URL=https://{{ fqdn_syncthing_darkhold }}" in mq_c
+       and "export SCF_SYNCTHING_API={{ _conf_dir }}/syncthing-api" in mq_c, "maquina.conf: URL e caminho da chave do Syncthing")
+checar("DarkHold" not in texto, "sem clone do DarkHold (cofre sem git)")
+api = [t for t in ct_tasks if str(t.get("ansible.builtin.copy", {}).get("dest", "")) == "{{ _conf_dir }}/syncthing-api"]
+api_c = api[0]["ansible.builtin.copy"] if len(api) == 1 else {}
+checar(len(api) == 1 and api_c.get("mode") == "0600" and api_c.get("owner") == "{{ scf_agenda_usuario }}"
+       and "syncthing_darkhold_api_key" in str(api_c.get("content")) and api[0].get("no_log") is True
+       and api[0].get("diff") is False and "feeder" in api[0].get("tags", []),
+       "chave da API: scf, 0600, no_log, diff: false, tag feeder")
+vv = [t for t in achatar(ct_play.get("pre_tasks")) if "validate_vault" in str(t)]
+checar(len(vv) == 1 and {"syncthing_darkhold_api_key", "homelab_domain"} <= set(vv[0].get("vars", {}).get("required_secrets", []))
+       and "feeder" in vv[0].get("tags", []), "play do CT valida syncthing_darkhold_api_key e homelab_domain")
+vn = [t for t in achatar(no.get("pre_tasks")) if "validate_vault" in str(t)]
+checar(bool(vn) and "darkhold_smb_password" in vn[0].get("vars", {}).get("required_secrets", []),
+       "play do nó valida darkhold_smb_password")
 checar("vault_origem" not in texto and "VAULT_ORIGEM" not in texto, "sem vault_origem (feeder bfaccfe removeu)")
 checar(d.get("scf_agenda_ssh_usuario") == "scf-agenda", "usuário dos hosts: scf-agenda")
 checar("User {{ scf_agenda_ssh_usuario }}" in texto, "ssh config do CT entra como scf-agenda")
